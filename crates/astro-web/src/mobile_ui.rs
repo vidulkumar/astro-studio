@@ -1,15 +1,17 @@
 use astro_core::{PipelineStep, SampleTarget};
 use astro_gpu::ChannelViewMode;
-use egui::{RichText, Vec2};
+use egui::{RichText, Stroke, Vec2};
 
 use crate::export::ExportFormat;
 use crate::file_dialog::trigger_open_file_dialog;
 use crate::gallery::render_journey_grid;
-use crate::inspector::render_step_controls;
+use crate::inspector::{
+    render_diagnostics_section, render_software_equivalents, render_step_controls,
+};
 use crate::sidebar::step_enable_mut;
 use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
 use crate::theme::ThemePreset;
-use crate::top_bar::navigate_home;
+use crate::top_bar::{compact_filename, navigate_home};
 use crate::viewport_panel::render_viewport_panel;
 
 pub fn render_mobile_studio(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
@@ -46,24 +48,41 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
                 let prev_sample = app.selected_sample;
                 let mut next_sample = prev_sample;
-                let short_target = match next_sample {
-                    SampleTarget::RhoOphiuchi => "Rho Oph",
-                    SampleTarget::OrionM42 => "M42 Orion",
-                    SampleTarget::AndromedaM31 => "M31 Gal",
+                let mut reload_sample = false;
+                let doc_label = if app.is_custom_upload {
+                    app.full_image
+                        .as_ref()
+                        .map(|img| compact_filename(&img.metadata.name, 12))
+                        .unwrap_or_else(|| "Custom".to_owned())
+                } else {
+                    match next_sample {
+                        SampleTarget::RhoOphiuchi => "Rho Oph".to_owned(),
+                        SampleTarget::OrionM42 => "M42 Orion".to_owned(),
+                        SampleTarget::AndromedaM31 => "M31 Gal".to_owned(),
+                    }
                 };
                 egui::ComboBox::from_id_salt("mobile_sample_picker")
-                    .selected_text(short_target)
+                    .selected_text(doc_label)
                     .width(96.0)
                     .show_ui(ui, |ui| {
                         for t in SampleTarget::ALL {
-                            ui.selectable_value(&mut next_sample, t, t.label());
+                            let selected = !app.is_custom_upload && next_sample == t;
+                            if ui.selectable_label(selected, t.label()).clicked() {
+                                next_sample = t;
+                                reload_sample = true;
+                            }
                         }
                     });
-                if next_sample != prev_sample {
+                if reload_sample || next_sample != prev_sample {
                     app.load_sample_target(next_sample, &ctx);
                 }
 
-                if ui.small_button("Open").clicked() {
+                let upload_btn = egui::Button::new(
+                    RichText::new("Upload").small().strong().color(theme.text_primary),
+                )
+                .fill(theme.accent_fill)
+                .stroke(Stroke::new(1.0, theme.border_active));
+                if ui.add(upload_btn).clicked() {
                     trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
                 }
 
@@ -93,20 +112,13 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                             .saturating_sub(app.pending_thumbnails.len());
                         ui.label(
                             RichText::new(format!(
-                                "DAG {}/{}",
+                                "{}/{}",
                                 done,
                                 PipelineStep::ACTIVE_CURRENT.len()
                             ))
                             .small()
                             .monospace()
                             .color(theme.accent),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new("P4")
-                                .small()
-                                .strong()
-                                .color(theme.success),
                         );
                     }
                 });
@@ -134,10 +146,9 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
 
                 let stage_text = format!(
-                    "S{}: {} [{}]",
+                    "{:02} · {}",
                     app.active_step.number(),
                     app.active_step.short_name(),
-                    app.active_step.phase().badge()
                 );
                 let adjust_open = app.mobile_tab == MobileTab::Adjust;
                 if ui
@@ -239,8 +250,8 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let heading = match app.mobile_tab {
-                    MobileTab::Steps => "15-STEP DAG PIPELINE",
-                    MobileTab::Adjust => "ADJUST ACTIVE STEP",
+                    MobileTab::Steps => "15-STEP PIPELINE",
+                    MobileTab::Adjust => "ADJUST & LEARN",
                     MobileTab::Compare => "COMPARE, WIPE & THEME",
                     _ => "",
                 };
@@ -276,6 +287,10 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         );
                         ui.add_space(4.0);
                         render_step_controls(app, ui, &ctx);
+                        ui.add_space(6.0);
+                        render_software_equivalents(app, ui);
+                        ui.add_space(4.0);
+                        render_diagnostics_section(app, ui);
                     }
                     MobileTab::Compare => render_mobile_compare_drawer(app, ui, &ctx),
                     _ => {}
@@ -299,14 +314,17 @@ fn render_mobile_steps_list(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             .unwrap_or("");
 
         ui.horizontal(|ui| {
-            let badge_color = if active { theme.success } else { theme.text_muted };
             ui.label(
-                RichText::new(step.phase().badge())
+                RichText::new(format!("{:02}", step.number()))
                     .small()
                     .monospace()
-                    .color(badge_color),
+                    .color(if selected { theme.accent } else { theme.text_muted }),
             );
-            let label = format!("{:>2}. {}", step.number(), step.name());
+            let label = if active {
+                step.name().to_owned()
+            } else {
+                format!("{} (soon)", step.name())
+            };
             if ui
                 .selectable_label(
                     selected,

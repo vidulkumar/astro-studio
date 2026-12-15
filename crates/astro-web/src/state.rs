@@ -3,23 +3,66 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use astro_core::{
-    AstroImage, BayerPattern, CurveChannel, DagPipelineCache, ImageStats, PipelineParams,
-    PipelineStep, SampleTarget, StfParams, apply_stf_cpu, build_combined_curve_lut_rgba,
-    compute_auto_stf, compute_stats, debayer_bilinear, generate_sample_target,
+    AstroImage, BayerPattern, ColorSpace, CurveChannel, DagPipelineCache, ImageDiagnostic,
+    ImageMetadata, ImageStats, PipelineParams, PipelineStep, SampleTarget, StfParams,
+    apply_stf_cpu, build_combined_curve_lut_rgba, compute_auto_stf, compute_stats,
+    debayer_bilinear, diagnose_image, generate_sample_target,
 };
 use astro_gpu::{CompareOverlayConfig, LiveFinishingConfig, ViewportState};
-use astro_io::{encode_fits_u16, load_image_from_bytes};
+use astro_io::{IoError, encode_fits_u16, load_image_from_bytes};
 
 use crate::ai_bridge::{
     AiEvent, AiStatus, has_webgpu, is_ai_available, refresh_cached_models_async,
 };
 use crate::export::{ExportFormat, export_image};
-use crate::file_dialog::PendingFileLoad;
+use crate::file_dialog::{
+    PendingFileLoad, consume_staged_upload_if_present, trigger_browser_image_fallback,
+};
 use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available, save_checkpoint_async};
 use crate::theme::{ThemePreset, ThemeTokens};
 
 pub const PROXY_MAX_LONG_EDGE: u32 = 2048;
 pub const MOBILE_PROXY_MAX_LONG_EDGE: u32 = 960;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerKind {
+    Info,
+    Success,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadBanner {
+    pub kind: BannerKind,
+    pub text: String,
+    pub created_at_sec: Option<f64>,
+}
+
+impl UploadBanner {
+    pub fn info(text: impl Into<String>, now_sec: Option<f64>) -> Self {
+        Self {
+            kind: BannerKind::Info,
+            text: text.into(),
+            created_at_sec: now_sec,
+        }
+    }
+
+    pub fn success(text: impl Into<String>, now_sec: Option<f64>) -> Self {
+        Self {
+            kind: BannerKind::Success,
+            text: text.into(),
+            created_at_sec: now_sec,
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            kind: BannerKind::Error,
+            text: text.into(),
+            created_at_sec: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceMode {
@@ -49,6 +92,10 @@ pub struct AstroStudioApp {
     pub mobile_tab: MobileTab,
     pub theme_preset: ThemePreset,
     pub selected_sample: SampleTarget,
+    pub is_custom_upload: bool,
+    pub loading_file_name: Option<String>,
+    pub upload_banner: Option<UploadBanner>,
+    pub diagnostics: Vec<ImageDiagnostic>,
 
     pub full_image: Option<AstroImage>,
     pub raw_mono_bayer: Option<Vec<f32>>,
@@ -97,7 +144,6 @@ pub struct AstroStudioApp {
 
     pub status_message: String,
     pub gpu_backend_label: String,
-    pub cross_origin_isolated: Option<bool>,
     pub opfs: OpfsStatus,
     pub ai: AiStatus,
 
@@ -122,6 +168,10 @@ impl AstroStudioApp {
             mobile_tab: MobileTab::View,
             theme_preset: ThemePreset::default(),
             selected_sample: SampleTarget::RhoOphiuchi,
+            is_custom_upload: false,
+            loading_file_name: None,
+            upload_banner: None,
+            diagnostics: Vec::new(),
             full_image: None,
             raw_mono_bayer: None,
             proxy_dag: None,
@@ -160,7 +210,6 @@ impl AstroStudioApp {
             stage_metrics: Vec::new(),
             status_message: "Ready".to_owned(),
             gpu_backend_label,
-            cross_origin_isolated: detect_cross_origin_isolated(),
             opfs: OpfsStatus {
                 available: is_opfs_available(),
                 ..Default::default()
@@ -181,6 +230,9 @@ impl AstroStudioApp {
         app.theme().apply(&cc.egui_ctx);
         refresh_cached_models_async(app.ai_tx.clone(), cc.egui_ctx.clone());
         app.load_sample_target(initial_sample_from_url(), &cc.egui_ctx);
+        if consume_staged_upload_if_present(app.file_tx.clone(), cc.egui_ctx.clone()) {
+            app.loading_file_name = Some("uploaded image".to_owned());
+        }
         app
     }
 
@@ -242,7 +294,8 @@ impl AstroStudioApp {
         let mut synthetic = generate_sample_target(target, w, h);
         synthetic.metadata.name = target.filename().to_owned();
         synthetic.metadata.bit_depth_label = "16-bit FITS (Sample)".to_owned();
-        self.set_loaded_image(synthetic, None, true, ctx);
+        self.upload_banner = None;
+        self.set_loaded_image(synthetic, None, true, false, ctx);
         self.status_message = format!("Loaded 16-bit FITS sample: {}", target.label());
     }
 
@@ -265,8 +318,11 @@ impl AstroStudioApp {
         image: AstroImage,
         raw_mono: Option<Vec<f32>>,
         reset_fit: bool,
-        _ctx: &egui::Context,
+        is_custom_upload: bool,
+        ctx: &egui::Context,
     ) {
+        self.loading_file_name = None;
+        self.is_custom_upload = is_custom_upload;
         self.selected_bayer = image.metadata.bayer;
         self.raw_mono_bayer = raw_mono;
         self.proxy_source_gen = self.proxy_source_gen.saturating_add(1);
@@ -279,6 +335,46 @@ impl AstroStudioApp {
 
         let before_rgba = Arc::new(proxy.to_rgba32f_interleaved());
         let before_stats = compute_stats(&proxy);
+        self.diagnostics = diagnose_image(&proxy, &before_stats);
+
+        let avg_med = (before_stats.channels[0].median
+            + before_stats.channels[1].median
+            + before_stats.channels[2].median)
+            / 3.0;
+        let is_linear_dark = image.color_space == ColorSpace::Linear && avg_med < 0.14;
+
+        if is_custom_upload && reset_fit {
+            self.workspace_mode = WorkspaceMode::Studio;
+            self.mobile_tab = MobileTab::View;
+            self.compare.blink_before = false;
+            self.compare.wipe_enabled = false;
+            self.compare.clipping_overlay = false;
+            self.tour_playing = false;
+            self.params = PipelineParams::default();
+            self.params.stf.enabled = is_linear_dark;
+            self.active_curve_channel = CurveChannel::Master;
+            self.active_step = PipelineStep::AutoStretch;
+            self.viewport.pan = [0.0, 0.0];
+
+            let now = Some(ctx.input(|i| i.time));
+            let msg = if is_linear_dark {
+                format!(
+                    "Loaded {} ({}x{}, {}) — Auto-STF active for linear data",
+                    image.metadata.name, image.width, image.height, image.metadata.bit_depth_label
+                )
+            } else {
+                format!(
+                    "Loaded {} ({}x{}, {}) — pre-stretched image (press A to toggle STF)",
+                    image.metadata.name, image.width, image.height, image.metadata.bit_depth_label
+                )
+            };
+            self.upload_banner = Some(if is_linear_dark {
+                UploadBanner::success(msg, now)
+            } else {
+                UploadBanner::info(msg, now)
+            });
+        }
+
         self.before_stf_params = compute_auto_stf(&before_stats, &self.params.stf);
         self.before_dims = [proxy.width, proxy.height];
         self.before_rgba_cache = Some(before_rgba);
@@ -291,7 +387,8 @@ impl AstroStudioApp {
         }
 
         self.pending_auto_ghs = true;
-        self.pending_opfs_checkpoint = self.opfs.available;
+        // Keep auto-OPFS checkpoints within ~32 MB so large 24MP+ DSLR uploads never risk browser OOM.
+        self.pending_opfs_checkpoint = self.opfs.available && image.pixel_count() <= 4_000_000;
         self.warmup_frames_seen = 0;
         self.ready_notified = false;
         set_body_ready_flag(false);
@@ -462,7 +559,8 @@ impl AstroStudioApp {
         };
         match debayer_bilinear(&raw, prev.width, prev.height, new_pattern, prev.metadata.clone()) {
             Ok(debayered) => {
-                self.set_loaded_image(debayered, Some(raw), false, ctx);
+                let is_custom = self.is_custom_upload;
+                self.set_loaded_image(debayered, Some(raw), false, is_custom, ctx);
                 self.status_message = format!("Re-debayered with {}", new_pattern.label());
             }
             Err(err) => {
@@ -500,23 +598,78 @@ impl AstroStudioApp {
     }
 
     pub fn poll_async_events(&mut self, ctx: &egui::Context) {
+        let mut received_file = false;
         while let Ok(msg) = self.file_rx.try_recv() {
-            match msg.bytes {
-                Ok(bytes) => match load_image_from_bytes(&msg.filename, &bytes) {
-                    Ok(loaded) => {
-                        let dims = format!("{}x{}", loaded.image.width, loaded.image.height);
-                        let fmt = loaded.image.metadata.bit_depth_label.clone();
-                        self.set_loaded_image(loaded.image, loaded.raw_mono, true, ctx);
-                        self.status_message = format!("Loaded {} ({dims}, {fmt})", msg.filename);
+            received_file = true;
+            match msg {
+                PendingFileLoad::RawBytes { filename, bytes } => {
+                    match load_image_from_bytes(&filename, &bytes) {
+                        Ok(loaded) => {
+                            let dims = format!("{}x{}", loaded.image.width, loaded.image.height);
+                            let fmt = loaded.image.metadata.bit_depth_label.clone();
+                            self.set_loaded_image(loaded.image, loaded.raw_mono, true, true, ctx);
+                            self.status_message = format!("Loaded {filename} ({dims}, {fmt})");
+                        }
+                        Err(err) => {
+                            let err_msg = err.to_string();
+                            let try_browser = matches!(
+                                err,
+                                IoError::JpegDecode(_) | IoError::PngDecode(_) | IoError::UnsupportedFormat(_)
+                            ) && !err_msg.contains("CR3")
+                                && !err_msg.contains("planetary video");
+                            if try_browser {
+                                self.loading_file_name = Some(filename.clone());
+                                self.status_message = format!("Trying browser decoder for {filename}...");
+                                trigger_browser_image_fallback(
+                                    filename,
+                                    bytes,
+                                    err_msg,
+                                    self.file_tx.clone(),
+                                    ctx.clone(),
+                                );
+                            } else {
+                                self.loading_file_name = None;
+                                let full_err = format!("Could not open {filename}: {err_msg}");
+                                self.upload_banner = Some(UploadBanner::error(full_err.clone()));
+                                self.status_message = full_err;
+                            }
+                        }
                     }
-                    Err(err) => {
-                        self.status_message = format!("Error loading {}: {err}", msg.filename);
+                }
+                PendingFileLoad::DecodedRgba {
+                    filename,
+                    width,
+                    height,
+                    rgba8,
+                    format_label,
+                } => {
+                    match rgba8_to_astro_image(&filename, width, height, &rgba8, format_label) {
+                        Ok(img) => {
+                            let fmt = img.metadata.bit_depth_label.clone();
+                            self.set_loaded_image(img, None, true, true, ctx);
+                            self.status_message = format!("Loaded {filename} ({width}x{height}, {fmt})");
+                        }
+                        Err(err) => {
+                            self.loading_file_name = None;
+                            let msg = format!("Could not open {filename}: {err}");
+                            self.upload_banner = Some(UploadBanner::error(msg.clone()));
+                            self.status_message = msg;
+                        }
                     }
-                },
-                Err(err) => {
-                    self.status_message = format!("File read failed for {}: {err}", msg.filename);
+                }
+                PendingFileLoad::Error { filename, message } => {
+                    self.loading_file_name = None;
+                    let msg = format!("Could not open {filename}: {message}");
+                    self.upload_banner = Some(UploadBanner::error(msg.clone()));
+                    self.status_message = msg;
+                }
+                PendingFileLoad::ClearLoading => {
+                    self.loading_file_name = None;
                 }
             }
+        }
+        if received_file {
+            ctx.request_repaint();
         }
 
         while let Ok(ev) = self.opfs_rx.try_recv() {
@@ -559,19 +712,6 @@ impl AstroStudioApp {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn detect_cross_origin_isolated() -> Option<bool> {
-    let window = web_sys::window()?;
-    js_sys::Reflect::get(&window, &"crossOriginIsolated".into())
-        .ok()
-        .and_then(|v| v.as_bool())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn detect_cross_origin_isolated() -> Option<bool> {
-    None
-}
-
-#[cfg(target_arch = "wasm32")]
 fn is_compact_viewport() -> bool {
     web_sys::window()
         .and_then(|w| w.inner_width().ok())
@@ -608,4 +748,32 @@ fn initial_sample_from_url() -> SampleTarget {
         }
     }
     SampleTarget::RhoOphiuchi
+}
+
+fn rgba8_to_astro_image(
+    filename: &str,
+    width: u32,
+    height: u32,
+    rgba8: &[u8],
+    format_label: String,
+) -> Result<AstroImage, String> {
+    let n = width as usize * height as usize;
+    if rgba8.len() < n * 4 {
+        return Err("truncated RGBA bitmap from browser decoder".to_owned());
+    }
+    let mut r = Vec::with_capacity(n);
+    let mut g = Vec::with_capacity(n);
+    let mut b = Vec::with_capacity(n);
+    for px in rgba8.as_chunks::<4>().0.iter().take(n) {
+        r.push(f32::from(px[0]) / 255.0);
+        g.push(f32::from(px[1]) / 255.0);
+        b.push(f32::from(px[2]) / 255.0);
+    }
+    let metadata = ImageMetadata {
+        name: filename.to_owned(),
+        bit_depth_label: format_label,
+        ..Default::default()
+    };
+    AstroImage::from_planes(width, height, r, g, b, ColorSpace::NonLinear, metadata)
+        .map_err(|err| err.to_string())
 }

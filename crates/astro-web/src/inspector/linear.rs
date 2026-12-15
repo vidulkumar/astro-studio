@@ -1,11 +1,66 @@
 use astro_core::{
-    BackgroundConfig, BackgroundMode, ColorCalConfig, DeconvolutionConfig, StarCorrectionConfig,
-    StfConfig, SurfaceModel,
+    BackgroundConfig, BackgroundMode, BayerPattern, ColorCalConfig, DeconvolutionConfig,
+    StarCorrectionConfig, StfConfig, SurfaceModel,
 };
-use egui::RichText;
+use egui::{RichText, Stroke};
 
+use crate::file_dialog::trigger_open_file_dialog;
 use crate::state::AstroStudioApp;
 use crate::widgets::draw_histogram;
+
+pub fn render_single_exposure(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    let theme = app.theme();
+    egui::Frame::group(ui.style())
+        .fill(theme.bg_card)
+        .stroke(Stroke::new(1.0, theme.border_subtle))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("STEP 1 — OPEN LOCAL EXPOSURE OR STACK")
+                    .small()
+                    .strong()
+                    .color(theme.accent),
+            );
+            ui.add_space(4.0);
+            let btn = egui::Button::new(
+                RichText::new("Open Image from Device")
+                    .strong()
+                    .color(theme.text_primary),
+            )
+            .fill(theme.accent_fill)
+            .stroke(Stroke::new(1.0, theme.border_active));
+            if ui.add_sized([ui.available_width(), 30.0], btn).clicked() {
+                trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+            }
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new("Supports FITS, FITS.GZ, XISF, DNG/CR2/NEF/ARW, TIFF, PNG, JPEG, or WebP. You can also drag & drop directly onto the canvas.")
+                    .small()
+                    .color(theme.text_secondary),
+            );
+        });
+
+    let mut bayer_to_apply: Option<BayerPattern> = None;
+    if app.raw_mono_bayer.is_some() {
+        ui.add_space(4.0);
+        let mut next_bayer = app.selected_bayer;
+        egui::ComboBox::from_id_salt("step1_bayer_cfa")
+            .selected_text(next_bayer.label())
+            .show_ui(ui, |ui| {
+                for pattern in BayerPattern::ALL {
+                    ui.selectable_value(&mut next_bayer, pattern, pattern.label());
+                }
+            });
+        if next_bayer != app.selected_bayer {
+            bayer_to_apply = Some(next_bayer);
+        }
+    }
+    if let Some(pattern) = bayer_to_apply {
+        app.apply_bayer_change(pattern, ctx);
+    }
+
+    ui.add_space(6.0);
+    render_stf(app, ui);
+}
 
 pub fn render_stf(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();

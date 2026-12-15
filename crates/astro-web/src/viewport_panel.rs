@@ -1,8 +1,8 @@
 use astro_core::PipelineStep;
 use astro_gpu::{AstroViewportCallback, PendingCurveLut, PendingGpuImage};
-use egui::{Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
-use crate::state::AstroStudioApp;
+use crate::state::{AstroStudioApp, BannerKind};
 
 pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
@@ -164,18 +164,89 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             ui.painter().rect_filled(rect, 0.0, theme.bg_app);
         }
 
+        render_upload_banner(app, ui, rect);
+
         let is_hovering_file = !ui.ctx().input(|i| i.raw.hovered_files.is_empty());
         if is_hovering_file {
             ui.painter()
-                .rect_filled(rect, 0.0, theme.border_active.linear_multiply(0.18));
+                .rect_filled(rect, 0.0, theme.bg_app.linear_multiply(0.85));
             ui.painter().rect_stroke(
-                rect.shrink(6.0),
+                rect.shrink(10.0),
                 8.0,
                 Stroke::new(2.0, theme.border_active),
                 egui::StrokeKind::Inside,
             );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Drop FITS, XISF, Camera RAW, TIFF, PNG, JPEG, or WebP to open locally",
+                egui::FontId::proportional(15.0),
+                theme.text_primary,
+            );
         }
     });
+}
+
+fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
+    let ctx = ui.ctx();
+    let theme = app.theme();
+    let now = ctx.input(|i| i.time);
+
+    if let Some(created) = app.upload_banner.as_ref().and_then(|b| b.created_at_sec)
+        && now - created > 6.5
+    {
+        app.upload_banner = None;
+    }
+
+    let (text, border_color, is_loading) = if let Some(name) = &app.loading_file_name {
+        (
+            format!("Reading and decoding {name}..."),
+            theme.border_active,
+            true,
+        )
+    } else if let Some(banner) = &app.upload_banner {
+        let col = match banner.kind {
+            BannerKind::Error => theme.danger,
+            BannerKind::Success => theme.success,
+            BannerKind::Info => theme.border_active,
+        };
+        (banner.text.clone(), col, false)
+    } else {
+        return;
+    };
+
+    let max_w = (rect.width() - 24.0).clamp(180.0, 680.0);
+    let mut dismiss = false;
+    egui::Area::new(ui.scope_id().with("viewport_upload_banner"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::new(rect.left() + 12.0, rect.top() + 8.0))
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme.bg_panel.linear_multiply(0.96))
+                .stroke(Stroke::new(1.2, border_color))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_max_width(max_w);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text)
+                                    .small()
+                                    .color(if is_loading { theme.accent } else { theme.text_primary }),
+                            )
+                            .wrap(),
+                        );
+                        if !is_loading && ui.small_button("✕").clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+        });
+
+    if dismiss {
+        app.upload_banner = None;
+    }
 }
 
 fn handle_background_sample_clicks(

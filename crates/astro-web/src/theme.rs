@@ -17,7 +17,7 @@ impl ThemePreset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::ObservatoryDark => "Observatory Dark",
+            Self::ObservatoryDark => "Pro Darkroom",
             Self::NightVisionRed => "Night Vision Red",
             Self::HighContrastSlate => "High-Contrast Slate",
         }
@@ -62,26 +62,26 @@ impl ThemeTokens {
     pub const fn from_preset(preset: ThemePreset) -> Self {
         match preset {
             ThemePreset::ObservatoryDark => Self {
-                bg_app: Color32::from_rgb(11, 13, 18),
-                bg_panel: Color32::from_rgb(15, 19, 28),
-                bg_card: Color32::from_rgb(13, 17, 26),
-                bg_card_selected: Color32::from_rgb(20, 32, 48),
-                bg_canvas: Color32::from_rgb(9, 12, 18),
-                border_subtle: Color32::from_rgb(38, 48, 68),
-                border_active: Color32::from_rgb(56, 189, 248),
-                text_primary: Color32::from_rgb(226, 232, 240),
-                text_secondary: Color32::from_rgb(148, 163, 184),
-                text_muted: Color32::from_rgb(100, 116, 139),
-                accent: Color32::from_rgb(125, 211, 252),
-                accent_fill: Color32::from_rgb(14, 116, 144),
-                success: Color32::from_rgb(74, 222, 128),
-                warning: Color32::from_rgb(251, 191, 36),
-                danger: Color32::from_rgb(244, 63, 94),
-                curve_master: Color32::from_rgb(226, 232, 240),
-                curve_r: Color32::from_rgb(248, 113, 113),
-                curve_g: Color32::from_rgb(74, 222, 128),
-                curve_b: Color32::from_rgb(96, 165, 250),
-                sp_marker: Color32::from_rgb(250, 204, 21),
+                bg_app: Color32::from_rgb(13, 14, 17),
+                bg_panel: Color32::from_rgb(20, 22, 26),
+                bg_card: Color32::from_rgb(27, 30, 36),
+                bg_card_selected: Color32::from_rgb(38, 42, 50),
+                bg_canvas: Color32::from_rgb(9, 10, 12),
+                border_subtle: Color32::from_rgb(42, 46, 55),
+                border_active: Color32::from_rgb(217, 155, 67),
+                text_primary: Color32::from_rgb(236, 238, 242),
+                text_secondary: Color32::from_rgb(154, 162, 177),
+                text_muted: Color32::from_rgb(101, 109, 124),
+                accent: Color32::from_rgb(224, 166, 80),
+                accent_fill: Color32::from_rgb(62, 48, 26),
+                success: Color32::from_rgb(72, 196, 120),
+                warning: Color32::from_rgb(230, 162, 60),
+                danger: Color32::from_rgb(224, 92, 104),
+                curve_master: Color32::from_rgb(236, 238, 242),
+                curve_r: Color32::from_rgb(239, 108, 108),
+                curve_g: Color32::from_rgb(72, 196, 120),
+                curve_b: Color32::from_rgb(104, 162, 244),
+                sp_marker: Color32::from_rgb(234, 186, 62),
             },
             ThemePreset::NightVisionRed => Self {
                 bg_app: Color32::from_rgb(14, 5, 6),
@@ -112,12 +112,12 @@ impl ThemeTokens {
                 bg_card_selected: Color32::from_rgb(35, 48, 70),
                 bg_canvas: Color32::from_rgb(14, 17, 24),
                 border_subtle: Color32::from_rgb(64, 78, 102),
-                border_active: Color32::from_rgb(56, 189, 248),
+                border_active: Color32::from_rgb(224, 166, 80),
                 text_primary: Color32::from_rgb(248, 250, 252),
                 text_secondary: Color32::from_rgb(203, 213, 225),
                 text_muted: Color32::from_rgb(148, 163, 184),
-                accent: Color32::from_rgb(103, 232, 249),
-                accent_fill: Color32::from_rgb(2, 132, 199),
+                accent: Color32::from_rgb(240, 184, 96),
+                accent_fill: Color32::from_rgb(76, 56, 26),
                 success: Color32::from_rgb(74, 222, 128),
                 warning: Color32::from_rgb(250, 204, 21),
                 danger: Color32::from_rgb(251, 113, 133),
@@ -138,10 +138,16 @@ impl ThemeTokens {
         visuals.extreme_bg_color = self.bg_canvas;
         visuals.selection.bg_fill = self.accent_fill;
         visuals.selection.stroke = egui::Stroke::new(1.0, self.border_active);
+        visuals.window_stroke = egui::Stroke::new(1.0, self.border_subtle);
         visuals.widgets.noninteractive.fg_stroke.color = self.text_primary;
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border_subtle);
         visuals.widgets.inactive.bg_fill = self.bg_card;
         visuals.widgets.inactive.fg_stroke.color = self.text_primary;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.border_subtle);
         visuals.widgets.hovered.bg_fill = self.bg_card_selected;
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, self.border_active);
+        visuals.widgets.active.bg_fill = self.accent_fill;
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, self.border_active);
         ctx.set_theme(egui::Theme::Dark);
         ctx.set_visuals_of(egui::Theme::Dark, visuals);
     }

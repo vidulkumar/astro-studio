@@ -8,6 +8,8 @@ const FITS_CARD_BYTES: usize = 80;
 
 #[derive(Debug, Clone)]
 struct HduHeader {
+    xtension: Option<String>,
+    zimage: bool,
     bitpix: i32,
     naxis: usize,
     axes: Vec<usize>,
@@ -41,6 +43,8 @@ fn parse_hdu_header(bytes: &[u8], start_offset: usize) -> Result<HduHeader, IoEr
         ));
     }
 
+    let mut xtension: Option<String> = None;
+    let mut zimage = false;
     let mut bitpix: Option<i32> = None;
     let mut naxis: Option<usize> = None;
     let mut axes: Vec<usize> = Vec::new();
@@ -67,6 +71,8 @@ fn parse_hdu_header(bytes: &[u8], start_offset: usize) -> Result<HduHeader, IoEr
             }
             let val_str = parse_card_value(&String::from_utf8_lossy(&card_bytes[10..]));
             match key.as_str() {
+                "XTENSION" => xtension = Some(val_str.to_ascii_uppercase()),
+                "ZIMAGE" => zimage = val_str.eq_ignore_ascii_case("T"),
                 "BITPIX" => bitpix = val_str.parse::<i32>().ok(),
                 "NAXIS" => {
                     let count = val_str.parse::<usize>().map_err(|_| {
@@ -122,6 +128,8 @@ fn parse_hdu_header(bytes: &[u8], start_offset: usize) -> Result<HduHeader, IoEr
     let naxis = naxis.ok_or_else(|| IoError::InvalidFitsHeader("missing NAXIS".to_owned()))?;
 
     Ok(HduHeader {
+        xtension,
+        zimage,
         bitpix,
         naxis,
         axes,
@@ -140,7 +148,13 @@ fn hdu_data_bytes(header: &HduHeader) -> usize {
     }
     let elem_bytes = (header.bitpix.unsigned_abs() as usize) / 8;
     let count: usize = header.axes.iter().copied().fold(1_usize, usize::saturating_mul);
-    count.saturating_mul(elem_bytes)
+    let pcount = header
+        .cards
+        .iter()
+        .find(|(k, _)| k == "PCOUNT")
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    count.saturating_mul(elem_bytes).saturating_add(pcount)
 }
 
 fn padded_fits_size(raw_bytes: usize) -> usize {
@@ -281,17 +295,26 @@ fn flip_rows_vertical(plane: &mut [f32], width: usize, height: usize) {
     }
 }
 
-/// Decodes a FITS file (primary HDU or first IMAGE extension) into normalized planar `f32`.
+/// Decodes a FITS file (primary HDU or first uncompressed IMAGE extension) into normalized planar `f32`.
 pub fn decode_fits(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
     let mut header = parse_hdu_header(bytes, 0)?;
+    let mut saw_compressed_tile = false;
 
-    // Support Multi-Extension FITS (MEF) where Primary HDU has NAXIS = 0.
-    while header.naxis == 0 {
+    loop {
+        let is_table = matches!(header.xtension.as_deref(), Some("TABLE" | "BINTABLE"));
+        if header.zimage {
+            saw_compressed_tile = true;
+        }
+        if !is_table && !header.zimage && header.naxis >= 2 {
+            break;
+        }
         let next_offset = header.data_offset + padded_fits_size(hdu_data_bytes(&header));
         if next_offset >= bytes.len() {
-            return Err(IoError::UnsupportedFits(
-                "no image HDU with NAXIS >= 2 found".to_owned(),
-            ));
+            return Err(IoError::UnsupportedFits(if saw_compressed_tile {
+                "Rice/tile-compressed FITS (ZIMAGE=T) is not supported directly yet — decompress first with funpack or Siril".to_owned()
+            } else {
+                "no image HDU with NAXIS >= 2 found".to_owned()
+            }));
         }
         header = parse_hdu_header(bytes, next_offset)?;
     }
@@ -311,9 +334,9 @@ pub fn decode_fits(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError>
         1
     };
 
-    if channels != 1 && channels != 3 {
+    if channels != 1 && channels != 3 && channels != 4 {
         return Err(IoError::UnsupportedFits(format!(
-            "unsupported NAXIS3 = {channels} (expected 1 or 3)"
+            "unsupported NAXIS3 = {channels} (expected 1, 3, or 4)"
         )));
     }
 
@@ -486,5 +509,65 @@ mod tests {
         assert!((p[0] - 0.8).abs() < 1e-5);
         assert!((p[1] - 0.4).abs() < 1e-5);
         assert!((p[2] - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn fits_skips_bintable_to_find_image_and_explains_zimage() {
+        let mut buf = Vec::new();
+        push_fits_card(&mut buf, "SIMPLE  =                    T");
+        push_fits_card(&mut buf, "BITPIX  =                    8");
+        push_fits_card(&mut buf, "NAXIS   =                    0");
+        push_fits_card(&mut buf, "END");
+        while buf.len() % FITS_BLOCK_BYTES != 0 {
+            buf.push(b' ');
+        }
+
+        // Non-image BINTABLE extension with 2880-byte payload
+        push_fits_card(&mut buf, "XTENSION= 'BINTABLE'");
+        push_fits_card(&mut buf, "BITPIX  =                    8");
+        push_fits_card(&mut buf, "NAXIS   =                    2");
+        push_fits_card(&mut buf, "NAXIS1  =                    4");
+        push_fits_card(&mut buf, "NAXIS2  =                    1");
+        push_fits_card(&mut buf, "PCOUNT  =                    0");
+        push_fits_card(&mut buf, "GCOUNT  =                    1");
+        push_fits_card(&mut buf, "END");
+        while buf.len() % FITS_BLOCK_BYTES != 0 {
+            buf.push(b' ');
+        }
+        buf.resize(buf.len() + FITS_BLOCK_BYTES, 0);
+
+        let mut zimg_only = buf.clone();
+        push_fits_card(&mut zimg_only, "XTENSION= 'BINTABLE'");
+        push_fits_card(&mut zimg_only, "ZIMAGE  =                    T");
+        push_fits_card(&mut zimg_only, "BITPIX  =                    8");
+        push_fits_card(&mut zimg_only, "NAXIS   =                    2");
+        push_fits_card(&mut zimg_only, "NAXIS1  =                    8");
+        push_fits_card(&mut zimg_only, "NAXIS2  =                    1");
+        push_fits_card(&mut zimg_only, "END");
+        while zimg_only.len() % FITS_BLOCK_BYTES != 0 {
+            zimg_only.push(b' ');
+        }
+        let zerr = decode_fits(&zimg_only, "fpack.fits").unwrap_err().to_string();
+        assert!(zerr.contains("funpack") || zerr.contains("ZIMAGE"), "{zerr}");
+
+        push_fits_card(&mut buf, "XTENSION= 'IMAGE   '");
+        push_fits_card(&mut buf, "BITPIX  =                   16");
+        push_fits_card(&mut buf, "NAXIS   =                    2");
+        push_fits_card(&mut buf, "NAXIS1  =                    2");
+        push_fits_card(&mut buf, "NAXIS2  =                    2");
+        push_fits_card(&mut buf, "BZERO   =              32768.0");
+        push_fits_card(&mut buf, "ROWORDER= 'TOP-DOWN'");
+        push_fits_card(&mut buf, "END");
+        while buf.len() % FITS_BLOCK_BYTES != 0 {
+            buf.push(b' ');
+        }
+        for _ in 0..4 {
+            buf.extend_from_slice(&0_i16.to_be_bytes());
+        }
+        while buf.len() % FITS_BLOCK_BYTES != 0 {
+            buf.push(0);
+        }
+        let loaded = decode_fits(&buf, "after_table.fits").unwrap();
+        assert_eq!((loaded.image.width, loaded.image.height), (2, 2));
     }
 }

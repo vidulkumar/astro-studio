@@ -13,6 +13,7 @@ camera-raw = ["dep:rawloader"]
 astro-core.workspace = true
 flate2.workspace = true
 jpeg-encoder.workspace = true
+lz4_flex.workspace = true
 png.workspace = true
 rawloader = { workspace = true, optional = true }
 thiserror.workspace = true

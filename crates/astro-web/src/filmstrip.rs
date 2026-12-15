@@ -23,7 +23,7 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                     ui.separator();
                     ui.checkbox(&mut app.show_all_filmstrip_steps, "Show All 15 Steps");
                     ui.label(
-                        RichText::new("Click any card to inspect that stage (P1-P4 active):")
+                        RichText::new("Click any stage card to inspect live:")
                             .small()
                             .color(theme.text_secondary),
                     );

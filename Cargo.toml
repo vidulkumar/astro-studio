@@ -27,6 +27,7 @@ flate2 = "1.1"
 jpeg-encoder = "0.6"
 js-sys = "0.3"
 log = "0.4"
+lz4_flex = { version = "0.11", default-features = false }
 png = "0.18.1"
 rayon = "1.12.0"
 rawloader = "0.37"

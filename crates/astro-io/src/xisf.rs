@@ -174,7 +174,12 @@ fn header_xml(bytes: &[u8]) -> Result<&str, IoError> {
 
 fn parse_image_header(xml: &str) -> Result<ImageHeader, IoError> {
     let start = xml
-        .find("<Image ")
+        .find("<Image")
+        .filter(|&i| {
+            xml.as_bytes()
+                .get(i + 6)
+                .is_some_and(u8::is_ascii_whitespace)
+        })
         .ok_or_else(|| xisf_err("no <Image> element in header".to_owned()))?;
     let image_xml = &xml[start..];
     let tag_end = image_xml.find('>').unwrap_or(image_xml.len());
@@ -329,16 +334,22 @@ fn read_payload(bytes: &[u8], header: &ImageHeader) -> Result<Vec<u8>, IoError> 
     let Some(compression) = &header.compression else {
         return Ok(block.to_vec());
     };
-    if compression.codec != "zlib" {
-        return Err(xisf_err(format!(
-            "'{}' compression is not supported (re-save as uncompressed or zlib)",
-            compression.codec
-        )));
-    }
-    let mut out = Vec::with_capacity(compression.uncompressed_size);
-    ZlibDecoder::new(block)
-        .read_to_end(&mut out)
-        .map_err(|err| xisf_err(format!("zlib inflate failed: {err}")))?;
+    let out = match compression.codec.as_str() {
+        "zlib" => {
+            let mut buf = Vec::with_capacity(compression.uncompressed_size);
+            ZlibDecoder::new(block)
+                .read_to_end(&mut buf)
+                .map_err(|err| xisf_err(format!("zlib inflate failed: {err}")))?;
+            buf
+        }
+        "lz4" | "lz4hc" => lz4_flex::block::decompress(block, compression.uncompressed_size)
+            .map_err(|err| xisf_err(format!("lz4 decompress failed: {err}")))?,
+        other => {
+            return Err(xisf_err(format!(
+                "'{other}' compression is not supported (re-save as uncompressed, zlib, or lz4)"
+            )));
+        }
+    };
     Ok(match compression.shuffle_item_size {
         Some(item) if item > 1 => unshuffle(&out, item),
         _ => out,
@@ -505,15 +516,46 @@ mod tests {
     }
 
     #[test]
+    fn lz4_shuffled_float32_xisf_decodes() {
+        let src = generate_synthetic_nebula(24, 16);
+        let mut raw = Vec::with_capacity(src.pixel_count() * 12);
+        for plane in [&src.r, &src.g, &src.b] {
+            for &v in plane {
+                raw.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let shuffled = shuffle(&raw, 4);
+        let compressed = lz4_flex::block::compress(&shuffled);
+        let xml = format!(
+            "<xisf version=\"1.0\"><Image\ngeometry=\"24:16:3\" sampleFormat=\"Float32\" \
+             colorSpace=\"RGB\" location=\"attachment:256:{}\" compression=\"lz4+sh:{}:4\">\
+             </Image></xisf>",
+            compressed.len(),
+            raw.len()
+        );
+        let mut bytes = SIGNATURE.to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(xml.as_bytes());
+        bytes.resize(256, 0);
+        bytes.extend_from_slice(&compressed);
+
+        let loaded = decode_xisf(&bytes, "lz4_test.xisf").unwrap();
+        assert_eq!((loaded.image.width, loaded.image.height), (24, 16));
+        assert_eq!(loaded.image.r, src.r);
+        assert_eq!(loaded.image.b, src.b);
+    }
+
+    #[test]
     fn rejects_unsupported_codec_with_clear_message() {
         let xml = "<xisf><Image geometry=\"2:2:1\" sampleFormat=\"UInt8\" \
-                   location=\"attachment:256:4\" compression=\"lz4:4\"></Image></xisf>";
+                   location=\"attachment:256:4\" compression=\"zstd:4\"></Image></xisf>";
         let mut bytes = SIGNATURE.to_vec();
         bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&[0; 4]);
         bytes.extend_from_slice(xml.as_bytes());
         bytes.resize(260, 0);
         let err = decode_xisf(&bytes, "x.xisf").unwrap_err().to_string();
-        assert!(err.contains("lz4"), "{err}");
+        assert!(err.contains("zstd"), "{err}");
     }
 }

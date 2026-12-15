@@ -37,7 +37,7 @@ pub const FORMAT_CATALOG: &[FormatInfo] = &[
         format: ImageFormat::Xisf,
         label: "XISF (PixInsight)",
         extensions: &["xisf"],
-        notes: "UInt8/16/32 & Float32/64, planar or normal, uncompressed or zlib(+shuffle)",
+        notes: "UInt8/16/32 & Float32/64, planar or normal, uncompressed or zlib/lz4(+shuffle)",
     },
     FormatInfo {
         format: ImageFormat::CameraRaw,

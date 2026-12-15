@@ -14,7 +14,7 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.add_space(4.0);
             ui.label(
-                RichText::new("15-STEP DAG PIPELINE")
+                RichText::new("PIPELINE STAGES")
                     .small()
                     .strong()
                     .color(theme.text_secondary),
@@ -32,7 +32,7 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         7 => "DAG STAR FORK",
                         8..=11 => "STARLESS BRANCH",
                         12 => "MERGE",
-                        _ => "NON-LINEAR FINISHING",
+                        _ => "FINISHING",
                     };
                     if group != last_group {
                         if !last_group.is_empty() {
@@ -49,18 +49,30 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
                     let selected = app.active_step == step;
                     let active = step.is_active_current();
-                    let badge_color = if active { theme.success } else { theme.text_muted };
+                    let num_color = if selected {
+                        theme.accent
+                    } else if active {
+                        theme.text_muted
+                    } else {
+                        theme.text_muted.linear_multiply(0.7)
+                    };
 
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(step.phase().badge())
+                            RichText::new(format!("{:02}", step.number()))
                                 .small()
                                 .monospace()
-                                .color(badge_color),
+                                .color(num_color),
                         );
 
-                        let label_text = format!("{:>2}. {}", step.number(), step.name());
-                        let text = if active {
+                        let label_text = if active {
+                            step.name().to_owned()
+                        } else {
+                            format!("{} (soon)", step.name())
+                        };
+                        let text = if selected {
+                            RichText::new(label_text).strong().color(theme.text_primary)
+                        } else if active {
                             RichText::new(label_text).color(theme.text_primary)
                         } else {
                             RichText::new(label_text).color(theme.text_muted)

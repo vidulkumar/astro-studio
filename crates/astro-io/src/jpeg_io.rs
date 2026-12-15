@@ -22,15 +22,41 @@ pub fn decode_jpeg(bytes: &[u8], filename: &str) -> Result<AstroImage, IoError> 
 
     let lut: Vec<f32> = (0..=255_u8).map(|v| srgb_to_linear(f32::from(v) / 255.0)).collect();
     let n = width as usize * height as usize;
+    let channels = (rgb.len() / n.max(1)).max(1);
     let (mut r, mut g, mut b) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
-    for px in rgb.as_chunks::<3>().0.iter().take(n) {
-        r.push(lut[px[0] as usize]);
-        g.push(lut[px[1] as usize]);
-        b.push(lut[px[2] as usize]);
+    match channels {
+        1 => {
+            for &v in rgb.iter().take(n) {
+                let lin = lut[v as usize];
+                r.push(lin);
+                g.push(lin);
+                b.push(lin);
+            }
+        }
+        3 => {
+            for px in rgb.as_chunks::<3>().0.iter().take(n) {
+                r.push(lut[px[0] as usize]);
+                g.push(lut[px[1] as usize]);
+                b.push(lut[px[2] as usize]);
+            }
+        }
+        4 => {
+            for px in rgb.as_chunks::<4>().0.iter().take(n) {
+                r.push(lut[px[0] as usize]);
+                g.push(lut[px[1] as usize]);
+                b.push(lut[px[2] as usize]);
+            }
+        }
+        other => {
+            return Err(IoError::UnsupportedPixelLayout(format!(
+                "unsupported JPEG channel count: {other}"
+            )));
+        }
     }
     let metadata = ImageMetadata {
         name: filename.to_owned(),
         bit_depth_label: "8-bit JPEG (sRGB linearized)".to_owned(),
+        is_mono_source: channels == 1,
         ..Default::default()
     };
     Ok(AstroImage::from_planes(width, height, r, g, b, ColorSpace::Linear, metadata)?)
@@ -115,5 +141,16 @@ mod tests {
         // sRGB 0.5 linearizes to ~0.214.
         let g = decoded.g[100];
         assert!((g - 0.214).abs() < 0.02, "linearized mid-grey was {g}");
+    }
+
+    #[test]
+    fn grayscale_jpeg_decodes_cleanly() {
+        let mut out = Vec::new();
+        let gray = vec![128_u8; 24 * 16];
+        let encoder = Encoder::new(&mut out, 90);
+        encoder.encode(&gray, 24, 16, ColorType::Luma).unwrap();
+        let decoded = decode_jpeg(&out, "mono.jpg").unwrap();
+        assert_eq!((decoded.width, decoded.height), (24, 16));
+        assert!((decoded.r[100] - decoded.b[100]).abs() < 1e-4);
     }
 }

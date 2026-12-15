@@ -7,8 +7,10 @@ pub mod dag;
 pub mod debayer;
 pub mod deconvolution;
 pub mod denoise;
+pub mod diagnostics;
 pub mod final_adjust;
 pub mod ghs;
+pub mod guide;
 pub mod image;
 pub mod local_contrast;
 pub mod parallel;
@@ -30,11 +32,13 @@ pub use dag::{DagPipelineCache, PipelineParams, StageMetric, process_pipeline};
 pub use debayer::debayer_bilinear;
 pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
 pub use denoise::{DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets};
+pub use diagnostics::{DiagnosticSeverity, ImageDiagnostic, diagnose_image};
 pub use final_adjust::{
     CropRotateConfig, CurveChannel, FinalAdjustConfig, SplineCurve, apply_final_adjustment,
     build_combined_curve_lut_rgba,
 };
 pub use ghs::{GhsConfig, apply_ghs, ghs_scalar, sample_ghs_curve, suggest_auto_ghs};
+pub use guide::{STEP_GUIDES, StepSoftwareMap, step_guide};
 pub use image::{AstroImage, BayerPattern, ColorSpace, CoreError, ImageMetadata};
 pub use local_contrast::{LocalContrastConfig, LocalContrastResult, apply_local_contrast};
 pub use pipeline::{Branch, PipelinePhase, PipelineStep};

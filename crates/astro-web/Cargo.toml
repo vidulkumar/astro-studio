@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-astro-ai.workspace = true
 astro-core.workspace = true
 astro-gpu.workspace = true
 astro-io.workspace = true
@@ -13,8 +12,10 @@ eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
 log.workspace = true
-rfd.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rfd.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true

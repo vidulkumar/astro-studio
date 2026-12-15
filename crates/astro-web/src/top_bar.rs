@@ -1,6 +1,6 @@
 use astro_core::SampleTarget;
 use astro_gpu::ChannelViewMode;
-use egui::RichText;
+use egui::{RichText, Stroke};
 
 use crate::export::ExportFormat;
 use crate::file_dialog::trigger_open_file_dialog;
@@ -14,7 +14,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     egui::Panel::top("top_bar")
         .exact_size(42.0)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 3.5;
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.horizontal_centered(|ui| {
                 if ui.small_button("← Home").clicked() {
                     navigate_home();
@@ -22,10 +22,9 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 ui.label(
                     RichText::new("ASTRO STUDIO")
                         .strong()
-                        .size(14.0)
-                        .color(theme.accent),
+                        .size(13.5)
+                        .color(theme.text_primary),
                 );
-                ui.label(RichText::new("P4").small().color(theme.success));
                 ui.separator();
 
                 if ui
@@ -44,19 +43,39 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 ui.separator();
                 let prev_sample = app.selected_sample;
                 let mut next_sample = prev_sample;
+                let mut reload_sample = false;
+                let doc_label = if app.is_custom_upload {
+                    app.full_image
+                        .as_ref()
+                        .map(|img| compact_filename(&img.metadata.name, 18))
+                        .unwrap_or_else(|| "Custom Upload".to_owned())
+                } else {
+                    next_sample.label().to_owned()
+                };
                 egui::ComboBox::from_id_salt("sample_picker")
-                    .selected_text(next_sample.label())
-                    .width(114.0)
+                    .selected_text(doc_label)
+                    .width(122.0)
                     .show_ui(ui, |ui| {
                         for t in SampleTarget::ALL {
-                            ui.selectable_value(&mut next_sample, t, t.label());
+                            let selected = !app.is_custom_upload && next_sample == t;
+                            if ui.selectable_label(selected, t.label()).clicked() {
+                                next_sample = t;
+                                reload_sample = true;
+                            }
                         }
                     });
-                if next_sample != prev_sample {
+                if reload_sample || next_sample != prev_sample {
                     app.load_sample_target(next_sample, &ctx);
                 }
 
-                if ui.button("Open").clicked() {
+                let upload_btn = egui::Button::new(
+                    RichText::new("Upload Image")
+                        .strong()
+                        .color(theme.text_primary),
+                )
+                .fill(theme.accent_fill)
+                .stroke(Stroke::new(1.0, theme.border_active));
+                if ui.add(upload_btn).clicked() {
                     trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
                 }
 
@@ -92,7 +111,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     RichText::new(format!("{:.0}%", app.viewport.zoom * 100.0))
                         .monospace()
                         .small()
-                        .color(theme.text_primary),
+                        .color(theme.text_secondary),
                 );
 
                 ui.separator();
@@ -113,14 +132,14 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
                 egui::ComboBox::from_id_salt("chan_mode")
                     .selected_text(app.compare.channel_mode.label())
-                    .width(64.0)
+                    .width(60.0)
                     .show_ui(ui, |ui| {
                         for mode in ChannelViewMode::ALL {
                             ui.selectable_value(&mut app.compare.channel_mode, mode, mode.label());
                         }
                     });
 
-                let tour_label = if app.tour_playing { "Stop Tour" } else { "Tour" };
+                let tour_label = if app.tour_playing { "Stop" } else { "Tour" };
                 if ui.selectable_label(app.tour_playing, tour_label).clicked() {
                     app.tour_playing = !app.tour_playing;
                     if app.tour_playing {
@@ -140,30 +159,31 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(isolated) = app.cross_origin_isolated {
-                        let (text, color) = if isolated {
-                            ("COOP/COEP", theme.success)
-                        } else {
-                            ("No Isolation", theme.warning)
-                        };
-                        ui.label(RichText::new(text).small().color(color));
-                        ui.separator();
-                    }
                     let opfs_mb = app.opfs.total_bytes as f64 / (1024.0 * 1024.0);
                     ui.label(
-                        RichText::new(format!("OPFS {opfs_mb:.1} MB"))
+                        RichText::new(format!("Cache {opfs_mb:.1} MB"))
                             .small()
-                            .color(theme.text_secondary),
+                            .color(theme.text_muted),
                     );
                     ui.separator();
                     ui.label(
                         RichText::new(&app.gpu_backend_label)
                             .small()
-                            .color(theme.text_secondary),
+                            .color(theme.text_muted),
                     );
                 });
             });
         });
+}
+
+pub fn compact_filename(name: &str, max_chars: usize) -> String {
+    let count = name.chars().count();
+    if count <= max_chars {
+        return name.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let prefix: String = name.chars().take(keep).collect();
+    format!("{prefix}…")
 }
 
 pub fn navigate_home() {

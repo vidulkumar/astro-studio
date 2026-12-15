@@ -136,7 +136,14 @@ impl eframe::App for AstroStudioApp {
 
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for handle in dropped {
-            self.status_message = format!("Reading {}...", handle.path().display());
+            let name = handle
+                .path()
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "dropped_file".to_owned());
+            self.loading_file_name = Some(name.clone());
+            self.upload_banner = None;
+            self.status_message = format!("Reading {name}...");
             process_dropped_file(handle, self.file_tx.clone(), ctx.clone());
         }
 
