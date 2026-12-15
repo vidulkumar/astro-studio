@@ -1,13 +1,16 @@
 use astro_core::SampleTarget;
 use astro_gpu::ChannelViewMode;
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use crate::export::ExportFormat;
 use crate::file_dialog::trigger_open_file_dialog;
 use crate::state::{AstroStudioApp, WorkspaceMode};
+use crate::theme::ThemePreset;
 
 pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    let theme = app.theme();
+
     egui::Panel::top("top_bar")
         .exact_size(42.0)
         .show(ui, |ui| {
@@ -17,13 +20,9 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     RichText::new("ASTRO STUDIO")
                         .strong()
                         .size(15.0)
-                        .color(Color32::from_rgb(125, 211, 252)),
+                        .color(theme.accent),
                 );
-                ui.label(
-                    RichText::new("Phase 2")
-                        .small()
-                        .color(Color32::from_rgb(74, 222, 128)),
-                );
+                ui.label(RichText::new("P3").small().color(theme.success));
                 ui.separator();
 
                 if ui
@@ -33,10 +32,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     app.workspace_mode = WorkspaceMode::Studio;
                 }
                 if ui
-                    .selectable_label(
-                        app.workspace_mode == WorkspaceMode::JourneyGrid,
-                        "Journey (G)",
-                    )
+                    .selectable_label(app.workspace_mode == WorkspaceMode::JourneyGrid, "Journey (G)")
                     .clicked()
                 {
                     app.workspace_mode = WorkspaceMode::JourneyGrid;
@@ -47,7 +43,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 let mut next_sample = prev_sample;
                 egui::ComboBox::from_id_salt("sample_picker")
                     .selected_text(next_sample.label())
-                    .width(142.0)
+                    .width(136.0)
                     .show_ui(ui, |ui| {
                         for t in SampleTarget::ALL {
                             ui.selectable_value(&mut next_sample, t, t.label());
@@ -70,6 +66,10 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         app.export_current_full_res(ExportFormat::Png16, &ctx);
                         ui.close();
                     }
+                    if ui.button("8-bit JPEG (95%)").clicked() {
+                        app.export_current_full_res(ExportFormat::Jpeg8, &ctx);
+                        ui.close();
+                    }
                 });
 
                 ui.separator();
@@ -85,38 +85,22 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     RichText::new(format!("{:.0}%", app.viewport.zoom * 100.0))
                         .monospace()
                         .small()
-                        .color(Color32::from_rgb(203, 213, 225)),
+                        .color(theme.text_primary),
                 );
 
                 ui.separator();
-                let stf_label = if app.params.stf.enabled {
-                    "STF (A)"
-                } else {
-                    "STF OFF (A)"
-                };
-                if ui
-                    .selectable_label(app.params.stf.enabled, stf_label)
-                    .clicked()
-                {
+                let stf_label = if app.params.stf.enabled { "STF (A)" } else { "STF OFF (A)" };
+                if ui.selectable_label(app.params.stf.enabled, stf_label).clicked() {
                     app.params.stf.enabled = !app.params.stf.enabled;
                     app.refresh_active_stage(true);
                 }
-                if ui
-                    .selectable_label(app.compare.wipe_enabled, "Wipe (W)")
-                    .clicked()
-                {
+                if ui.selectable_label(app.compare.wipe_enabled, "Wipe (W)").clicked() {
                     app.compare.wipe_enabled = !app.compare.wipe_enabled;
                 }
-                if ui
-                    .selectable_label(app.compare.blink_before, "Blink (\\)")
-                    .clicked()
-                {
+                if ui.selectable_label(app.compare.blink_before, "Blink (\\)").clicked() {
                     app.compare.blink_before = !app.compare.blink_before;
                 }
-                if ui
-                    .selectable_label(app.compare.clipping_overlay, "Clip (C)")
-                    .clicked()
-                {
+                if ui.selectable_label(app.compare.clipping_overlay, "Clip (C)").clicked() {
                     app.compare.clipping_overlay = !app.compare.clipping_overlay;
                 }
 
@@ -138,12 +122,22 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     }
                 }
 
+                ui.menu_button("Theme", |ui| {
+                    for preset in ThemePreset::ALL {
+                        let active = app.theme_preset == preset;
+                        if ui.selectable_label(active, preset.label()).clicked() {
+                            app.set_theme(preset, &ctx);
+                            ui.close();
+                        }
+                    }
+                });
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(isolated) = app.cross_origin_isolated {
                         let (text, color) = if isolated {
-                            ("COOP/COEP", Color32::from_rgb(74, 222, 128))
+                            ("COOP/COEP", theme.success)
                         } else {
-                            ("No Isolation", Color32::from_rgb(251, 191, 36))
+                            ("No Isolation", theme.warning)
                         };
                         ui.label(RichText::new(text).small().color(color));
                         ui.separator();
@@ -152,13 +146,13 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     ui.label(
                         RichText::new(format!("OPFS {opfs_mb:.1} MB"))
                             .small()
-                            .color(Color32::from_rgb(148, 163, 184)),
+                            .color(theme.text_secondary),
                     );
                     ui.separator();
                     ui.label(
                         RichText::new(&app.gpu_backend_label)
                             .small()
-                            .color(Color32::from_rgb(148, 163, 184)),
+                            .color(theme.text_secondary),
                     );
                 });
             });

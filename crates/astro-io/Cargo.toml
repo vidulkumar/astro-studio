@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 astro-core.workspace = true
+jpeg-encoder.workspace = true
 png.workspace = true
 thiserror.workspace = true
 tiff.workspace = true

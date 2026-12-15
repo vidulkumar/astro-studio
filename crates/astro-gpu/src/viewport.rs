@@ -1,178 +1,15 @@
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use astro_core::StfParams;
-use bytemuck::{Pod, Zeroable};
 use egui_wgpu::{CallbackResources, CallbackTrait, RenderState, ScreenDescriptor};
 use wgpu::util::DeviceExt;
 
+use crate::types::{
+    CompareOverlayConfig, DisplayUniforms, LiveFinishingConfig, PendingCurveLut, PendingGpuImage,
+    ViewportState,
+};
+
 pub const DISPLAY_STF_WGSL: &str = include_str!("shaders/display_stf.wgsl");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ChannelViewMode {
-    #[default]
-    Rgb = 0,
-    Red = 1,
-    Green = 2,
-    Blue = 3,
-    Luminance = 4,
-}
-
-impl ChannelViewMode {
-    pub const ALL: [Self; 5] = [
-        Self::Rgb,
-        Self::Red,
-        Self::Green,
-        Self::Blue,
-        Self::Luminance,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Rgb => "RGB",
-            Self::Red => "Red (R)",
-            Self::Green => "Green (G)",
-            Self::Blue => "Blue (B)",
-            Self::Luminance => "Luminance (L)",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct CompareOverlayConfig {
-    pub wipe_enabled: bool,
-    pub wipe_x_uv: f32,
-    pub blink_before: bool,
-    pub before_stf_enabled: bool,
-    pub before_stf_params: StfParams,
-    pub channel_mode: ChannelViewMode,
-    pub clipping_overlay: bool,
-}
-
-impl Default for CompareOverlayConfig {
-    fn default() -> Self {
-        Self {
-            wipe_enabled: false,
-            wipe_x_uv: 0.5,
-            blink_before: false,
-            before_stf_enabled: true,
-            before_stf_params: StfParams::default(),
-            channel_mode: ChannelViewMode::Rgb,
-            clipping_overlay: false,
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct DisplayUniforms {
-    pub viewport_size: [f32; 4],
-    pub view_transform: [f32; 4],
-    pub stf_shadows: [f32; 4],
-    pub stf_midtones: [f32; 4],
-    pub stf_highlights: [f32; 4],
-    pub before_shadows: [f32; 4],
-    pub before_midtones: [f32; 4],
-    pub before_highlights: [f32; 4],
-    pub overlay_meta: [f32; 4],
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct ViewportState {
-    /// Offset from image center in texture pixels.
-    pub pan: [f32; 2],
-    /// Scale factor in physical screen pixels per texture pixel.
-    pub zoom: f32,
-    pub fit_requested: bool,
-}
-
-impl Default for ViewportState {
-    fn default() -> Self {
-        Self {
-            pan: [0.0, 0.0],
-            zoom: 1.0,
-            fit_requested: true,
-        }
-    }
-}
-
-impl ViewportState {
-    pub fn fit_to_viewport(&mut self, canvas_px: [f32; 2], img_px: [u32; 2]) {
-        let cw = canvas_px[0].max(1.0);
-        let ch = canvas_px[1].max(1.0);
-        let iw = img_px[0].max(1) as f32;
-        let ih = img_px[1].max(1) as f32;
-        self.zoom = (cw / iw).min(ch / ih) * 0.96;
-        self.pan = [0.0, 0.0];
-        self.fit_requested = false;
-    }
-
-    /// Adjusts `zoom` while preserving the texture coordinate under `uv` (`[0..1]^2`).
-    pub fn zoom_at_uv(&mut self, factor: f32, uv: [f32; 2], canvas_px: [f32; 2]) {
-        let old_zoom = self.zoom.max(0.02);
-        let new_zoom = (old_zoom * factor).clamp(0.05, 32.0);
-        let dx = (uv[0] - 0.5) * canvas_px[0];
-        let dy = (uv[1] - 0.5) * canvas_px[1];
-        let inv_diff = (1.0 / old_zoom) - (1.0 / new_zoom);
-        self.pan[0] += dx * inv_diff;
-        self.pan[1] += dy * inv_diff;
-        self.zoom = new_zoom;
-    }
-
-    pub fn pan_by_screen_delta(&mut self, delta_px: [f32; 2]) {
-        let z = self.zoom.max(0.02);
-        self.pan[0] -= delta_px[0] / z;
-        self.pan[1] -= delta_px[1] / z;
-    }
-
-    /// Maps normalized viewport UV (`[0..1]^2`) to integer texture pixel coordinates if inside bounds.
-    pub fn uv_to_texture_pixel(
-        &self,
-        uv: [f32; 2],
-        canvas_px: [f32; 2],
-        img_px: [u32; 2],
-    ) -> Option<(u32, u32)> {
-        if img_px[0] == 0 || img_px[1] == 0 {
-            return None;
-        }
-        let z = self.zoom.max(0.01);
-        let dx = (uv[0] - 0.5) * canvas_px[0];
-        let dy = (uv[1] - 0.5) * canvas_px[1];
-        let tx = img_px[0] as f32 * 0.5 + self.pan[0] + dx / z;
-        let ty = img_px[1] as f32 * 0.5 + self.pan[1] + dy / z;
-        if tx >= 0.0 && ty >= 0.0 && tx < img_px[0] as f32 && ty < img_px[1] as f32 {
-            Some((tx.floor() as u32, ty.floor() as u32))
-        } else {
-            None
-        }
-    }
-
-    /// Maps normalized image coords (`[0..1]^2`) back to screen UV (`[0..1]^2`) for sample markers.
-    pub fn image_norm_to_screen_uv(
-        &self,
-        norm: [f32; 2],
-        canvas_px: [f32; 2],
-        img_px: [u32; 2],
-    ) -> [f32; 2] {
-        let z = self.zoom.max(0.01);
-        let tx = norm[0] * img_px[0].max(1) as f32;
-        let ty = norm[1] * img_px[1].max(1) as f32;
-        let dx = (tx - img_px[0] as f32 * 0.5 - self.pan[0]) * z;
-        let dy = (ty - img_px[1] as f32 * 0.5 - self.pan[1]) * z;
-        [
-            0.5 + dx / canvas_px[0].max(1.0),
-            0.5 + dy / canvas_px[1].max(1.0),
-        ]
-    }
-}
-
-#[derive(Clone)]
-pub struct PendingGpuImage {
-    pub generation: u64,
-    pub width: u32,
-    pub height: u32,
-    pub rgba32f: Arc<Vec<f32>>,
-}
 
 pub struct AstroGpuResources {
     pipeline: wgpu::RenderPipeline,
@@ -180,13 +17,24 @@ pub struct AstroGpuResources {
     uniform_buffer: wgpu::Buffer,
     texture: wgpu::Texture,
     before_texture: wgpu::Texture,
+    curve_lut_texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     uploaded_generation: u64,
     uploaded_before_generation: u64,
+    uploaded_lut_generation: u64,
     image_size: [u32; 2],
     before_size: [u32; 2],
     is_srgb_target: bool,
     pub backend_name: String,
+}
+
+fn identity_lut_rgba() -> Vec<f32> {
+    let mut lut = Vec::with_capacity(256 * 4);
+    for i in 0..256 {
+        let v = i as f32 / 255.0;
+        lut.extend_from_slice(&[v, v, v, v]);
+    }
+    lut
 }
 
 fn create_image_texture(
@@ -214,9 +62,20 @@ fn create_image_texture(
         view_formats: &[],
     });
 
+    write_rgba32f_texture(queue, &texture, w, h, rgba32f);
+    texture
+}
+
+fn write_rgba32f_texture(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    width: u32,
+    height: u32,
+    rgba32f: &[f32],
+) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
-            texture: &texture,
+            texture,
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
@@ -224,16 +83,15 @@ fn create_image_texture(
         bytemuck::cast_slice(rgba32f),
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(w * 16),
-            rows_per_image: Some(h),
+            bytes_per_row: Some(width * 16),
+            rows_per_image: Some(height),
         },
         wgpu::Extent3d {
-            width: w,
-            height: h,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
     );
-    texture
 }
 
 fn build_bind_group(
@@ -242,9 +100,11 @@ fn build_bind_group(
     uniform_buffer: &wgpu::Buffer,
     texture: &wgpu::Texture,
     before_texture: &wgpu::Texture,
+    curve_lut_texture: &wgpu::Texture,
 ) -> wgpu::BindGroup {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let before_view = before_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let lut_view = curve_lut_texture.create_view(&wgpu::TextureViewDescriptor::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("astro_display_bind_group"),
         layout,
@@ -261,6 +121,10 @@ fn build_bind_group(
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(&before_view),
             },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&lut_view),
+            },
         ],
     })
 }
@@ -276,7 +140,7 @@ pub fn format_backend_name(backend: wgpu::Backend) -> String {
     }
 }
 
-/// Initializes the shared `wgpu` pipeline and `Rgba32Float` dual textures inside `egui_wgpu`.
+/// Initializes the shared `wgpu` pipeline and `Rgba32Float` dual + curve LUT textures inside `egui_wgpu`.
 pub fn init_gpu_resources(render_state: &RenderState) -> String {
     let device = &render_state.device;
     let queue = &render_state.queue;
@@ -314,6 +178,7 @@ pub fn init_gpu_resources(render_state: &RenderState) -> String {
             },
             texture_entry(1),
             texture_entry(2),
+            texture_entry(3),
         ],
     });
 
@@ -371,6 +236,9 @@ pub fn init_gpu_resources(render_state: &RenderState) -> String {
         before_midtones: [0.5, 0.5, 0.5, 0.0],
         before_highlights: [1.0, 1.0, 1.0, 0.0],
         overlay_meta: [1.0, 1.0, 0.0, 0.0],
+        finishing_vib: [0.0; 4],
+        finishing_scnr: [0.0; 4],
+        finishing_levels: [0.0, 1.0, 1.0, 0.0],
     };
 
     let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -382,12 +250,15 @@ pub fn init_gpu_resources(render_state: &RenderState) -> String {
     let texture = create_image_texture(device, queue, "astro_after_tex", 1, 1, &[0.0, 0.0, 0.0, 1.0]);
     let before_texture =
         create_image_texture(device, queue, "astro_before_tex", 1, 1, &[0.0, 0.0, 0.0, 1.0]);
+    let curve_lut_texture =
+        create_image_texture(device, queue, "astro_curve_lut_tex", 256, 1, &identity_lut_rgba());
     let bind_group = build_bind_group(
         device,
         &bind_group_layout,
         &uniform_buffer,
         &texture,
         &before_texture,
+        &curve_lut_texture,
     );
 
     let resources = AstroGpuResources {
@@ -396,9 +267,11 @@ pub fn init_gpu_resources(render_state: &RenderState) -> String {
         uniform_buffer,
         texture,
         before_texture,
+        curve_lut_texture,
         bind_group,
         uploaded_generation: 0,
         uploaded_before_generation: 0,
+        uploaded_lut_generation: 0,
         image_size: [1, 1],
         before_size: [1, 1],
         is_srgb_target: target_format.is_srgb(),
@@ -420,8 +293,10 @@ pub struct AstroViewportCallback {
     pub stf_enabled: bool,
     pub stf_params: StfParams,
     pub compare: CompareOverlayConfig,
+    pub finishing: LiveFinishingConfig,
     pub pending_image: Option<PendingGpuImage>,
     pub pending_before_image: Option<PendingGpuImage>,
+    pub pending_curve_lut: Option<PendingCurveLut>,
 }
 
 impl CallbackTrait for AstroViewportCallback {
@@ -470,6 +345,14 @@ impl CallbackTrait for AstroViewportCallback {
             rebuild_bg = true;
         }
 
+        if let Some(pending_lut) = &self.pending_curve_lut
+            && pending_lut.generation != res.uploaded_lut_generation
+            && pending_lut.rgba32f.len() == 256 * 4
+        {
+            write_rgba32f_texture(queue, &res.curve_lut_texture, 256, 1, &pending_lut.rgba32f);
+            res.uploaded_lut_generation = pending_lut.generation;
+        }
+
         if rebuild_bg {
             res.bind_group = build_bind_group(
                 device,
@@ -477,10 +360,12 @@ impl CallbackTrait for AstroViewportCallback {
                 &res.uniform_buffer,
                 &res.texture,
                 &res.before_texture,
+                &res.curve_lut_texture,
             );
         }
 
         let b_stf = &self.compare.before_stf_params;
+        let fin = self.finishing;
         let uniforms = DisplayUniforms {
             viewport_size: [
                 self.viewport_px[0].max(1.0),
@@ -536,6 +421,24 @@ impl CallbackTrait for AstroViewportCallback {
                 self.compare.channel_mode as u32 as f32,
                 0.0,
             ],
+            finishing_vib: [
+                fin.vibrance,
+                fin.saturation,
+                fin.cool_boost,
+                fin.warm_boost,
+            ],
+            finishing_scnr: [
+                fin.scnr_amount,
+                fin.scnr_channel as f32,
+                fin.scnr_method as f32,
+                fin.flags_mask() as f32,
+            ],
+            finishing_levels: [
+                fin.black_clip,
+                fin.white_clip,
+                fin.gamma,
+                if fin.lut_active { 1.0 } else { 0.0 },
+            ],
         };
 
         queue.write_buffer(&res.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
@@ -563,7 +466,7 @@ mod tests {
 
     #[test]
     fn display_uniforms_alignment_is_multiple_of_16() {
-        assert_eq!(size_of::<DisplayUniforms>(), 144);
+        assert_eq!(size_of::<DisplayUniforms>(), 192);
         assert_eq!(size_of::<DisplayUniforms>() % 16, 0);
     }
 
@@ -589,6 +492,8 @@ mod tests {
         assert!(DISPLAY_STF_WGSL.contains("fn vs_main"));
         assert!(DISPLAY_STF_WGSL.contains("fn fs_main"));
         assert!(DISPLAY_STF_WGSL.contains("before_tex"));
+        assert!(DISPLAY_STF_WGSL.contains("curve_lut_tex"));
+        assert!(DISPLAY_STF_WGSL.contains("apply_final_gpu"));
         assert!(DISPLAY_STF_WGSL.contains("textureLoad"));
     }
 }

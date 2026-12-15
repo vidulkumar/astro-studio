@@ -1,5 +1,5 @@
 use astro_core::{PipelineStep, SampleTarget};
-use egui::{Color32, RichText, Sense, Vec2};
+use egui::{RichText, Sense, Vec2};
 
 use crate::state::{AstroStudioApp, WorkspaceMode};
 
@@ -8,31 +8,57 @@ struct JourneyCardMeta {
     subtitle: &'static str,
 }
 
-const JOURNEY_CARDS: [JourneyCardMeta; 5] = [
+const JOURNEY_CARDS: [JourneyCardMeta; 11] = [
     JourneyCardMeta {
         step: PipelineStep::SingleExposure,
-        subtitle: "Unstretched 16-bit/32-bit linear sensor data — mostly near-black except bright star cores.",
+        subtitle: "Unstretched 16/32-bit linear sensor data — mostly near-black except star cores.",
     },
     JourneyCardMeta {
         step: PipelineStep::AutoStretch,
-        subtitle: "Non-destructive Screen Transfer Function (MTF) view revealing faint dust & gradients.",
+        subtitle: "Non-destructive GPU Screen Transfer Function revealing faint nebula & gradients.",
     },
     JourneyCardMeta {
         step: PipelineStep::BackgroundExtraction,
-        subtitle: "Auto-sampled polynomial / Thin-Plate RBF surface removes corner light-pollution gradients.",
+        subtitle: "Auto-sampled polynomial / Thin-Plate RBF surface flattens sky gradients.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::StarCorrection,
+        subtitle: "2D PSF measurement & masked directional RL correction tightening stars.",
     },
     JourneyCardMeta {
         step: PipelineStep::ColourCalibration,
-        subtitle: "Equalizes sky channel medians and balances unsaturated star colors to natural white.",
+        subtitle: "Equalizes sky medians and balances unsaturated star colors to natural white.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::Deconvolution,
+        subtitle: "Regularized Richardson-Lucy with Moffat PSF & SNR deringing mask.",
     },
     JourneyCardMeta {
         step: PipelineStep::StretchGhs,
-        subtitle: "Generalized Hyperbolic Stretch permanently brings linear nebula structure into display space.",
+        subtitle: "Generalized Hyperbolic Stretch permanently lifting linear data to display space.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::LocalContrast,
+        subtitle: "Multi-scale CIELAB L* CLAHE enhancing nebula filaments while guarding sky.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::Vibrance,
+        subtitle: "Adaptive saturation & blue-reflection / warm-dust hue enhancement in HSL.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::ColourNeutralization,
+        subtitle: "Subtractive Chromatic Noise Reduction clamping excess residual green cast.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::FinalAdjustment,
+        subtitle: "Monotone cubic-spline RGB/L curves, levels, crop/rotate & 16-bit/JPEG export.",
     },
 ];
 
 pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    let theme = app.theme();
+
     egui::CentralPanel::default().show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(6.0);
@@ -47,9 +73,9 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
             });
             ui.label(
-                RichText::new("See how your raw FITS/TIFF transforms at each stage from raw linear exposure to non-linear GHS stretch. Click any stage to inspect or edit it live in the Studio.")
+                RichText::new("Follow all active Phase 1-3 stages from raw linear FITS exposure to finished cubic-spline curves. Click any card to inspect live.")
                     .small()
-                    .color(Color32::from_rgb(148, 163, 184)),
+                    .color(theme.text_secondary),
             );
             ui.separator();
 
@@ -96,17 +122,14 @@ fn render_journey_card(
     meta: &JourneyCardMeta,
     inner_w: f32,
 ) -> bool {
+    let theme = app.theme();
     let step = meta.step;
     let is_selected = app.active_step == step;
-    let stroke_color = if is_selected {
-        Color32::from_rgb(56, 189, 248)
-    } else {
-        Color32::from_rgb(38, 48, 68)
-    };
+    let stroke_color = if is_selected { theme.border_active } else { theme.border_subtle };
 
     let mut opened = false;
     egui::Frame::group(ui.style())
-        .fill(Color32::from_rgb(15, 20, 30))
+        .fill(theme.bg_panel)
         .stroke(egui::Stroke::new(1.2, stroke_color))
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
@@ -118,7 +141,7 @@ fn render_journey_card(
                     ui.label(
                         RichText::new(format!("Step {}. {}", step.number(), step.name()))
                             .strong()
-                            .color(Color32::from_rgb(226, 232, 240)),
+                            .color(theme.text_primary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(m) = app.stage_metrics.iter().find(|m| m.step == step) {
@@ -126,7 +149,7 @@ fn render_journey_card(
                                 RichText::new(&m.badge)
                                     .small()
                                     .monospace()
-                                    .color(Color32::from_rgb(74, 222, 128)),
+                                    .color(theme.success),
                             );
                         }
                     });
@@ -135,7 +158,7 @@ fn render_journey_card(
                 ui.add_space(4.0);
                 if let Some(thumb) = app.thumbnails.get(&step) {
                     let aspect = (thumb.height.max(1) as f32 / thumb.width.max(1) as f32).max(0.2);
-                    let target_h = (inner_w * aspect).min(210.0);
+                    let target_h = (inner_w * aspect).min(200.0);
                     let target_w = (target_h / aspect).min(inner_w);
                     ui.vertical_centered(|ui| {
                         let resp = ui.add(
@@ -151,9 +174,7 @@ fn render_journey_card(
                 ui.add_space(4.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(meta.subtitle)
-                            .small()
-                            .color(Color32::from_rgb(148, 163, 184)),
+                        RichText::new(meta.subtitle).small().color(theme.text_secondary),
                     )
                     .wrap(),
                 );

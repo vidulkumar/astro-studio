@@ -14,11 +14,11 @@ const OUT_DIR = DEFAULT_OUT_DIR;
 
 // Filmstrip card centers in 1440x900 Studio layout (height=126px above 26px status bar).
 const FILMSTRIP_CARDS = {
-  step1: [76, 820],
-  step3: [242, 820],
-  step4: [408, 820],
-  step6: [574, 820],
-  step10: [740, 820],
+  step1: [64, 822],
+  step3: [190, 822],
+  step4: [316, 822],
+  step6: [568, 822],
+  step10: [820, 822],
 };
 
 function countOverlaySampleGreens(pngBuf) {
@@ -45,7 +45,7 @@ async function main() {
   assert(healthRes.status === 200, `expected /api/health 200, got ${healthRes.status}`);
   const healthJson = await healthRes.json();
   console.log("/api/health:", healthJson);
-  assert(healthJson.phase === 2, `expected phase === 2, got ${healthJson.phase}`);
+  assert(healthJson.phase >= 2, `expected phase >= 2, got ${healthJson.phase}`);
   assert(
     healthRes.headers.get("cross-origin-opener-policy") === "same-origin",
     "missing COOP header on /api/health",

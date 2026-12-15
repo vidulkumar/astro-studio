@@ -1,25 +1,44 @@
-//! Core planar image buffers, Bayer debayering, statistics, STF, Phase 2 DAG algorithms, and 15-step pipeline types.
+//! Core planar image buffers, Bayer debayering, statistics, STF, and Phase 1–3 DAG pipeline algorithms.
 
 pub mod background;
 pub mod color_cal;
+pub mod color_space;
 pub mod dag;
 pub mod debayer;
+pub mod deconvolution;
+pub mod final_adjust;
 pub mod ghs;
 pub mod image;
+pub mod local_contrast;
+pub mod parallel;
 pub mod pipeline;
 pub mod sample;
+pub mod scnr;
+pub mod star_correction;
 pub mod stats;
 pub mod stf;
+pub mod vibrance;
 
 pub use background::{
     BackgroundConfig, BackgroundMode, BackgroundResult, BgSample, SurfaceModel, extract_background,
 };
 pub use color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
-pub use dag::{DagPipelineCache, PipelineParams, StageMetric};
+pub use dag::{DagPipelineCache, PipelineParams, StageMetric, process_pipeline};
 pub use debayer::debayer_bilinear;
+pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
+pub use final_adjust::{
+    CropRotateConfig, CurveChannel, FinalAdjustConfig, SplineCurve, apply_final_adjustment,
+    build_combined_curve_lut_rgba,
+};
 pub use ghs::{GhsConfig, apply_ghs, ghs_scalar, sample_ghs_curve, suggest_auto_ghs};
 pub use image::{AstroImage, BayerPattern, ColorSpace, CoreError, ImageMetadata};
+pub use local_contrast::{LocalContrastConfig, LocalContrastResult, apply_local_contrast};
 pub use pipeline::{Branch, PipelinePhase, PipelineStep};
 pub use sample::{SampleTarget, generate_sample_target, generate_synthetic_nebula};
+pub use scnr::{ScnrChannel, ScnrConfig, ScnrMethod, ScnrResult, apply_scnr, apply_scnr_pixel};
+pub use star_correction::{
+    DetectedStar, StarCorrectionConfig, StarCorrectionResult, correct_stars,
+};
 pub use stats::{ChannelStats, ImageStats, compute_stats};
 pub use stf::{StfChannelParams, StfConfig, StfParams, apply_stf_cpu, compute_auto_stf, mtf};
+pub use vibrance::{VibranceConfig, apply_vibrance, apply_vibrance_pixel};

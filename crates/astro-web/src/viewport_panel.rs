@@ -1,10 +1,11 @@
 use astro_core::PipelineStep;
-use astro_gpu::{AstroViewportCallback, PendingGpuImage};
-use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use astro_gpu::{AstroViewportCallback, PendingCurveLut, PendingGpuImage};
+use egui::{Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::state::AstroStudioApp;
 
 pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let theme = app.theme();
     egui::CentralPanel::no_frame().show(ui, |ui| {
         let avail = ui.available_size();
         let (rect, response) =
@@ -122,8 +123,13 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     stf_enabled: app.should_apply_stf_on_gpu(),
                     stf_params: app.active_stf_params,
                     compare,
+                    finishing: app.live_finishing_config(),
                     pending_image,
                     pending_before_image,
+                    pending_curve_lut: Some(PendingCurveLut {
+                        generation: app.curve_lut_gen,
+                        rgba32f: std::sync::Arc::clone(&app.curve_lut_rgba),
+                    }),
                 },
             );
             ui.painter().add(callback);
@@ -138,21 +144,17 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 draw_wipe_labels(app, ui.painter_at(rect), rect);
             }
         } else {
-            ui.painter()
-                .rect_filled(rect, 0.0, Color32::from_rgb(11, 13, 18));
+            ui.painter().rect_filled(rect, 0.0, theme.bg_app);
         }
 
         let is_hovering_file = !ui.ctx().input(|i| i.raw.hovered_files.is_empty());
         if is_hovering_file {
-            ui.painter().rect_filled(
-                rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(14, 165, 233, 45),
-            );
+            ui.painter()
+                .rect_filled(rect, 0.0, theme.border_active.linear_multiply(0.18));
             ui.painter().rect_stroke(
                 rect.shrink(6.0),
                 8.0,
-                Stroke::new(2.0, Color32::from_rgb(56, 189, 248)),
+                Stroke::new(2.0, theme.border_active),
                 egui::StrokeKind::Inside,
             );
         }
@@ -219,6 +221,7 @@ fn draw_background_sample_overlay(
     canvas_px: [f32; 2],
     tex_dims: [u32; 2],
 ) {
+    let theme = app.theme();
     let Some(dag) = &app.proxy_dag else {
         return;
     };
@@ -237,7 +240,7 @@ fn draw_background_sample_overlay(
             continue;
         }
         if s.rejected {
-            let col = Color32::from_rgba_unmultiplied(244, 63, 94, 150);
+            let col = theme.danger.linear_multiply(0.65);
             painter.line_segment(
                 [Pos2::new(center.x - 3.5, center.y - 3.5), Pos2::new(center.x + 3.5, center.y + 3.5)],
                 Stroke::new(1.2, col),
@@ -247,17 +250,14 @@ fn draw_background_sample_overlay(
                 Stroke::new(1.2, col),
             );
         } else {
-            let col = if s.manual {
-                Color32::from_rgb(56, 189, 248)
-            } else {
-                Color32::from_rgb(74, 222, 128)
-            };
+            let col = if s.manual { theme.border_active } else { theme.success };
             painter.circle_stroke(center, 5.5, Stroke::new(1.5, col));
         }
     }
 }
 
 fn draw_wipe_labels(app: &AstroStudioApp, painter: egui::Painter, rect: Rect) {
+    let theme = app.theme();
     let div_x = rect.left() + app.compare.wipe_x_uv * rect.width();
     let label_y = rect.top() + 12.0;
 
@@ -267,7 +267,7 @@ fn draw_wipe_labels(app: &AstroStudioApp, painter: egui::Painter, rect: Rect) {
         egui::Align2::RIGHT_TOP,
         "BEFORE (Step 1 + STF)",
         egui::FontId::proportional(11.5),
-        Color32::from_rgb(203, 213, 225),
+        theme.text_primary,
     );
 
     let after_pos = Pos2::new((div_x + 10.0).min(rect.right() - 140.0), label_y);
@@ -276,6 +276,6 @@ fn draw_wipe_labels(app: &AstroStudioApp, painter: egui::Painter, rect: Rect) {
         egui::Align2::LEFT_TOP,
         format!("AFTER (Step {}. {})", app.active_step.number(), app.active_step.name()),
         egui::FontId::proportional(11.5),
-        Color32::from_rgb(125, 211, 252),
+        theme.accent,
     );
 }

@@ -3,16 +3,17 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use astro_core::{
-    AstroImage, BayerPattern, DagPipelineCache, ImageStats, PipelineParams, PipelineStep,
-    SampleTarget, StfParams, apply_stf_cpu, compute_auto_stf, compute_stats, debayer_bilinear,
-    generate_sample_target,
+    AstroImage, BayerPattern, CurveChannel, DagPipelineCache, ImageStats, PipelineParams,
+    PipelineStep, SampleTarget, StfParams, apply_stf_cpu, build_combined_curve_lut_rgba,
+    compute_auto_stf, compute_stats, debayer_bilinear, generate_sample_target,
 };
-use astro_gpu::{CompareOverlayConfig, ViewportState};
+use astro_gpu::{CompareOverlayConfig, LiveFinishingConfig, ViewportState};
 use astro_io::{decode_fits, encode_fits_u16, load_image_from_bytes};
 
 use crate::export::{ExportFormat, export_image};
 use crate::file_dialog::PendingFileLoad;
 use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available, save_checkpoint_async};
+use crate::theme::{ThemePreset, ThemeTokens};
 
 pub const PROXY_MAX_LONG_EDGE: u32 = 2048;
 
@@ -31,6 +32,7 @@ pub struct StepThumbnail {
 
 pub struct AstroStudioApp {
     pub workspace_mode: WorkspaceMode,
+    pub theme_preset: ThemePreset,
     pub selected_sample: SampleTarget,
 
     pub full_image: Option<AstroImage>,
@@ -46,6 +48,10 @@ pub struct AstroStudioApp {
     pub before_dims: [u32; 2],
     pub before_upload_gen: u64,
     pub before_stf_params: StfParams,
+
+    pub curve_lut_rgba: Arc<Vec<f32>>,
+    pub curve_lut_gen: u64,
+    pub active_curve_channel: CurveChannel,
 
     pub params: PipelineParams,
     pub active_stats: Option<ImageStats>,
@@ -84,9 +90,12 @@ impl AstroStudioApp {
     pub fn init(cc: &eframe::CreationContext<'_>, gpu_backend_label: String) -> Self {
         let (file_tx, file_rx) = channel();
         let (opfs_tx, opfs_rx) = channel();
+        let default_params = PipelineParams::default();
+        let curve_lut_rgba = Arc::new(build_combined_curve_lut_rgba(&default_params.final_adjust));
 
         let mut app = Self {
             workspace_mode: WorkspaceMode::Studio,
+            theme_preset: ThemePreset::default(),
             selected_sample: SampleTarget::RhoOphiuchi,
             full_image: None,
             raw_mono_bayer: None,
@@ -99,7 +108,10 @@ impl AstroStudioApp {
             before_dims: [1, 1],
             before_upload_gen: 0,
             before_stf_params: StfParams::default(),
-            params: PipelineParams::default(),
+            curve_lut_rgba,
+            curve_lut_gen: 1,
+            active_curve_channel: CurveChannel::Master,
+            params: default_params,
             active_stats: None,
             active_stf_params: StfParams::default(),
             histogram_stretched: true,
@@ -129,8 +141,61 @@ impl AstroStudioApp {
             opfs_rx,
         };
 
+        app.theme().apply(&cc.egui_ctx);
         app.load_sample_target(SampleTarget::RhoOphiuchi, &cc.egui_ctx);
         app
+    }
+
+    pub fn theme(&self) -> ThemeTokens {
+        ThemeTokens::from_preset(self.theme_preset)
+    }
+
+    pub fn set_theme(&mut self, preset: ThemePreset, ctx: &egui::Context) {
+        self.theme_preset = preset;
+        self.theme().apply(ctx);
+        self.status_message = format!("Theme skin: {}", preset.label());
+    }
+
+    pub fn rebuild_curve_lut(&mut self) {
+        self.curve_lut_rgba = Arc::new(build_combined_curve_lut_rgba(&self.params.final_adjust));
+        self.curve_lut_gen = self.curve_lut_gen.saturating_add(1);
+    }
+
+    pub fn is_live_gpu_finishing_active(&self) -> bool {
+        matches!(
+            self.active_step,
+            PipelineStep::Vibrance
+                | PipelineStep::ColourNeutralization
+                | PipelineStep::FinalAdjustment
+        ) && self.params.final_adjust.crop_rotate.is_identity()
+    }
+
+    pub fn live_finishing_config(&self) -> LiveFinishingConfig {
+        if !self.is_live_gpu_finishing_active() {
+            return LiveFinishingConfig::default();
+        }
+        let step_num = self.active_step.number();
+        let vib = &self.params.vibrance;
+        let scnr = &self.params.scnr;
+        let fa = &self.params.final_adjust;
+        LiveFinishingConfig {
+            vibrance_enabled: step_num >= 13 && vib.enabled,
+            vibrance: vib.vibrance,
+            saturation: vib.saturation,
+            cool_boost: vib.cool_boost,
+            warm_boost: vib.warm_boost,
+            protect_shadows: vib.protect_shadows,
+            scnr_enabled: step_num >= 14 && scnr.enabled,
+            scnr_amount: scnr.amount,
+            scnr_channel: scnr.channel.as_u32(),
+            scnr_method: scnr.method.as_u32(),
+            preserve_lightness: scnr.preserve_lightness,
+            final_enabled: step_num >= 15 && fa.enabled,
+            black_clip: fa.black_clip,
+            white_clip: fa.white_clip,
+            gamma: fa.gamma,
+            lut_active: true,
+        }
     }
 
     pub fn load_sample_target(&mut self, target: SampleTarget, ctx: &egui::Context) {
@@ -175,12 +240,12 @@ impl AstroStudioApp {
         }
 
         if let Some(dag) = &mut self.proxy_dag {
-            dag.ensure_up_to(&self.params, PipelineStep::ColourCalibration);
-            let cc_stats = compute_stats(dag.image_for_step(PipelineStep::ColourCalibration, false));
-            self.params.ghs = astro_core::suggest_auto_ghs(&cc_stats);
+            dag.ensure_up_to(&self.params, PipelineStep::Deconvolution);
+            let dec_stats = compute_stats(dag.image_for_step(PipelineStep::Deconvolution, false));
+            self.params.ghs = astro_core::suggest_auto_ghs(&dec_stats);
         }
+        self.rebuild_curve_lut();
 
-        // Persist raw linear source checkpoint into OPFS browser disk cache.
         if self.opfs.available {
             let bytes = encode_fits_u16(&image);
             save_checkpoint_async(
@@ -199,14 +264,19 @@ impl AstroStudioApp {
     }
 
     pub fn refresh_active_stage(&mut self, mark_thumbnails_dirty: bool) {
+        let upload_step = if self.is_live_gpu_finishing_active() {
+            PipelineStep::LocalContrast
+        } else {
+            self.active_step
+        };
         let Some(dag) = &mut self.proxy_dag else {
             return;
         };
         let (stats, stf_params) = dag.stats_and_stf_for_step(&self.params, self.active_step);
         let stats_clone = stats.clone();
-        let active_img = dag.image_for_step(self.active_step, self.params.background.show_model_only);
-        self.active_dims = [active_img.width, active_img.height];
-        self.active_rgba_cache = Some(Arc::new(active_img.to_rgba32f_interleaved()));
+        let tex_img = dag.image_for_step(upload_step, self.params.background.show_model_only);
+        self.active_dims = [tex_img.width, tex_img.height];
+        self.active_rgba_cache = Some(Arc::new(tex_img.to_rgba32f_interleaved()));
         self.active_upload_gen = self.active_upload_gen.saturating_add(1);
         self.active_stats = Some(stats_clone);
         self.active_stf_params = stf_params;
@@ -222,21 +292,12 @@ impl AstroStudioApp {
         let Some(dag) = &mut self.proxy_dag else {
             return;
         };
-        let steps = [
-            PipelineStep::SingleExposure,
-            PipelineStep::AutoStretch,
-            PipelineStep::BackgroundExtraction,
-            PipelineStep::ColourCalibration,
-            PipelineStep::StretchGhs,
-        ];
-        for step in steps {
-            let (w, h, rgb) = dag.render_thumbnail_rgb8(&self.params, step, 360);
+        for step in PipelineStep::ACTIVE_CURRENT {
+            let (w, h, rgb) = dag.render_thumbnail_rgb8(&self.params, step, 300);
             let color_img = egui::ColorImage::from_rgb([w as usize, h as usize], &rgb);
             let name = format!("step_{}_thumb", step.number());
             if let Some(existing) = self.thumbnails.get_mut(&step) {
-                existing
-                    .texture
-                    .set(color_img, egui::TextureOptions::LINEAR);
+                existing.texture.set(color_img, egui::TextureOptions::LINEAR);
                 existing.width = w;
                 existing.height = h;
             } else {

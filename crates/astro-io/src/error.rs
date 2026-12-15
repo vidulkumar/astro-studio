@@ -24,6 +24,9 @@ pub enum IoError {
     #[error("PNG encode error: {0}")]
     PngEncode(#[from] png::EncodingError),
 
+    #[error("JPEG encode error: {0}")]
+    JpegEncode(String),
+
     #[error("unsupported TIFF/PNG pixel layout: {0}")]
     UnsupportedPixelLayout(String),
 

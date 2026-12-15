@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod fits;
+pub mod jpeg_io;
 pub mod png_io;
 pub mod tiff_io;
 
@@ -9,6 +10,7 @@ use astro_core::AstroImage;
 
 pub use error::IoError;
 pub use fits::{decode_fits, encode_fits_u16};
+pub use jpeg_io::encode_jpeg_u8;
 pub use png_io::{decode_png, encode_png_u16};
 pub use tiff_io::{decode_tiff, encode_tiff_u16};
 

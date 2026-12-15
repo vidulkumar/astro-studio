@@ -1,9 +1,11 @@
 use astro_core::PipelineStep;
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use crate::state::{AstroStudioApp, WorkspaceMode};
 
 pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let theme = app.theme();
+
     egui::Panel::left("pipeline_sidebar")
         .resizable(true)
         .default_size(238.0)
@@ -15,7 +17,7 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 RichText::new("15-STEP DAG PIPELINE")
                     .small()
                     .strong()
-                    .color(Color32::from_rgb(148, 163, 184)),
+                    .color(theme.text_secondary),
             );
             ui.separator();
 
@@ -40,18 +42,14 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                             RichText::new(group)
                                 .small()
                                 .strong()
-                                .color(Color32::from_rgb(100, 116, 139)),
+                                .color(theme.text_muted),
                         );
                         last_group = group;
                     }
 
                     let selected = app.active_step == step;
                     let active = step.is_active_current();
-                    let badge_color = if active {
-                        Color32::from_rgb(74, 222, 128)
-                    } else {
-                        Color32::from_rgb(100, 116, 139)
-                    };
+                    let badge_color = if active { theme.success } else { theme.text_muted };
 
                     ui.horizontal(|ui| {
                         ui.label(
@@ -63,9 +61,9 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
                         let label_text = format!("{:>2}. {}", step.number(), step.name());
                         let text = if active {
-                            RichText::new(label_text).color(Color32::from_rgb(226, 232, 240))
+                            RichText::new(label_text).color(theme.text_primary)
                         } else {
-                            RichText::new(label_text).color(Color32::from_rgb(120, 134, 156))
+                            RichText::new(label_text).color(theme.text_muted)
                         };
                         if ui.selectable_label(selected, text).clicked() {
                             clicked_step = Some(step);
@@ -73,29 +71,10 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            match step {
-                                PipelineStep::BackgroundExtraction => {
-                                    if ui
-                                        .checkbox(&mut app.params.background.enabled, "")
-                                        .changed()
-                                    {
-                                        dirty = true;
-                                    }
-                                }
-                                PipelineStep::ColourCalibration => {
-                                    if ui
-                                        .checkbox(&mut app.params.color_cal.enabled, "")
-                                        .changed()
-                                    {
-                                        dirty = true;
-                                    }
-                                }
-                                PipelineStep::StretchGhs
-                                    if ui.checkbox(&mut app.params.ghs.enabled, "").changed() =>
-                                {
-                                    dirty = true;
-                                }
-                                _ => {}
+                            if let Some(flag) = step_enable_mut(&mut app.params, step)
+                                && ui.checkbox(flag, "").changed()
+                            {
+                                dirty = true;
                             }
                         });
                     });
@@ -108,4 +87,19 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 app.refresh_active_stage(true);
             }
         });
+}
+
+fn step_enable_mut(params: &mut astro_core::PipelineParams, step: PipelineStep) -> Option<&mut bool> {
+    match step {
+        PipelineStep::BackgroundExtraction => Some(&mut params.background.enabled),
+        PipelineStep::StarCorrection => Some(&mut params.star_correction.enabled),
+        PipelineStep::ColourCalibration => Some(&mut params.color_cal.enabled),
+        PipelineStep::Deconvolution => Some(&mut params.deconvolution.enabled),
+        PipelineStep::StretchGhs => Some(&mut params.ghs.enabled),
+        PipelineStep::LocalContrast => Some(&mut params.local_contrast.enabled),
+        PipelineStep::Vibrance => Some(&mut params.vibrance.enabled),
+        PipelineStep::ColourNeutralization => Some(&mut params.scnr.enabled),
+        PipelineStep::FinalAdjustment => Some(&mut params.final_adjust.enabled),
+        _ => None,
+    }
 }

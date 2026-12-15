@@ -23,6 +23,7 @@ bytemuck = { version = "1.25", features = ["derive"] }
 eframe = "0.38.0"
 egui = "0.38.1"
 egui-wgpu = "0.38.0"
+jpeg-encoder = "0.6"
 js-sys = "0.3"
 log = "0.4"
 png = "0.18.1"

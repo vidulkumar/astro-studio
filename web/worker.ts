@@ -30,8 +30,8 @@ export default {
       return jsonResponse({
         status: "ok",
         app: "astro-studio",
-        phase: 2,
-        version: "0.2.0",
+        phase: 3,
+        version: "0.3.0",
         headers: {
           coop: "same-origin",
           coep: "require-corp",

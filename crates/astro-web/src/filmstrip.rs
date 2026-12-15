@@ -3,16 +3,10 @@ use egui::{Color32, RichText, Sense, Stroke, Vec2};
 
 use crate::state::{AstroStudioApp, WorkspaceMode};
 
-const CORE_JOURNEY_STEPS: [PipelineStep; 5] = [
-    PipelineStep::SingleExposure,
-    PipelineStep::AutoStretch,
-    PipelineStep::BackgroundExtraction,
-    PipelineStep::ColourCalibration,
-    PipelineStep::StretchGhs,
-];
-
 pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
-    let height = if app.filmstrip_collapsed { 26.0 } else { 126.0 };
+    let theme = app.theme();
+    let height = if app.filmstrip_collapsed { 26.0 } else { 120.0 };
+
     egui::Panel::bottom("progression_filmstrip")
         .exact_size(height)
         .show(ui, |ui| {
@@ -29,9 +23,9 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                     ui.separator();
                     ui.checkbox(&mut app.show_all_filmstrip_steps, "Show All 15 Steps");
                     ui.label(
-                        RichText::new("Click any card to inspect that stage:")
+                        RichText::new("Click any card to inspect that stage (P1-P3 active):")
                             .small()
-                            .color(Color32::from_rgb(148, 163, 184)),
+                            .color(theme.text_secondary),
                     );
                 }
             });
@@ -47,19 +41,16 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         let steps: &[PipelineStep] = if app.show_all_filmstrip_steps {
                             &PipelineStep::ALL
                         } else {
-                            &CORE_JOURNEY_STEPS
+                            &PipelineStep::ACTIVE_CURRENT
                         };
 
                         for (idx, &step) in steps.iter().enumerate() {
                             if idx > 0 {
-                                ui.label(
-                                    RichText::new("->")
-                                        .small()
-                                        .color(Color32::from_rgb(100, 116, 139)),
-                                );
+                                ui.label(RichText::new("›").small().color(theme.text_muted));
                             }
                             if draw_filmstrip_card(app, ui, step) {
                                 next_step = Some(step);
@@ -76,22 +67,18 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
 }
 
 fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineStep) -> bool {
+    let theme = app.theme();
     let selected = app.active_step == step;
     let border = if selected {
-        Stroke::new(2.0, Color32::from_rgb(56, 189, 248))
+        Stroke::new(2.0, theme.border_active)
     } else if step.is_active_current() {
-        Stroke::new(1.0, Color32::from_rgb(51, 65, 85))
+        Stroke::new(1.0, theme.border_subtle)
     } else {
-        Stroke::new(1.0, Color32::from_rgb(30, 41, 59))
+        Stroke::new(1.0, theme.border_subtle.linear_multiply(0.55))
     };
+    let bg = if selected { theme.bg_card_selected } else { theme.bg_card };
 
-    let bg = if selected {
-        Color32::from_rgb(20, 32, 48)
-    } else {
-        Color32::from_rgb(13, 17, 26)
-    };
-
-    let card_size = Vec2::new(136.0, 90.0);
+    let card_size = Vec2::new(112.0, 84.0);
     let (rect, response) = ui.allocate_exact_size(card_size, Sense::click());
     let painter = ui.painter_at(rect);
 
@@ -99,8 +86,8 @@ fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineSt
     painter.rect_stroke(rect, 5.0, border, egui::StrokeKind::Inside);
 
     let thumb_rect = egui::Rect::from_min_max(
-        egui::Pos2::new(rect.left() + 6.0, rect.top() + 5.0),
-        egui::Pos2::new(rect.right() - 6.0, rect.top() + 57.0),
+        egui::Pos2::new(rect.left() + 5.0, rect.top() + 4.0),
+        egui::Pos2::new(rect.right() - 5.0, rect.top() + 52.0),
     );
 
     if let Some(thumb) = app.thumbnails.get(&step) {
@@ -111,26 +98,26 @@ fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineSt
             Color32::WHITE,
         );
     } else {
-        painter.rect_filled(thumb_rect, 3.0, Color32::from_rgb(19, 24, 36));
+        painter.rect_filled(thumb_rect, 3.0, theme.bg_canvas);
         painter.text(
             thumb_rect.center(),
             egui::Align2::CENTER_CENTER,
             step.phase().badge(),
             egui::FontId::monospace(12.0),
-            Color32::from_rgb(100, 116, 139),
+            theme.text_muted,
         );
     }
 
     let title_color = if step.is_active_current() {
-        Color32::from_rgb(226, 232, 240)
+        theme.text_primary
     } else {
-        Color32::from_rgb(120, 134, 156)
+        theme.text_muted
     };
     painter.text(
-        egui::Pos2::new(rect.left() + 6.0, rect.top() + 62.0),
+        egui::Pos2::new(rect.left() + 5.0, rect.top() + 56.0),
         egui::Align2::LEFT_TOP,
-        format!("{}. {}", step.number(), step.name()),
-        egui::FontId::proportional(10.5),
+        format!("{}. {}", step.number(), step.short_name()),
+        egui::FontId::proportional(10.0),
         title_color,
     );
 
@@ -139,21 +126,13 @@ fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineSt
         .iter()
         .find(|m| m.step == step)
         .map(|m| m.badge.as_str())
-        .unwrap_or(if step.is_active_current() {
-            "Ready"
-        } else {
-            "Planned"
-        });
-    let metric_color = if step.is_active_current() {
-        Color32::from_rgb(74, 222, 128)
-    } else {
-        Color32::from_rgb(100, 116, 139)
-    };
+        .unwrap_or(if step.is_active_current() { "Ready" } else { "Planned" });
+    let metric_color = if step.is_active_current() { theme.success } else { theme.text_muted };
     painter.text(
-        egui::Pos2::new(rect.left() + 6.0, rect.top() + 75.0),
+        egui::Pos2::new(rect.left() + 5.0, rect.top() + 70.0),
         egui::Align2::LEFT_TOP,
         metric,
-        egui::FontId::monospace(9.5),
+        egui::FontId::monospace(9.0),
         metric_color,
     );
 

@@ -80,6 +80,40 @@ impl PipelineStep {
         Self::FinalAdjustment,
     ];
 
+    pub const ACTIVE_CURRENT: [Self; 11] = [
+        Self::SingleExposure,
+        Self::AutoStretch,
+        Self::BackgroundExtraction,
+        Self::StarCorrection,
+        Self::ColourCalibration,
+        Self::Deconvolution,
+        Self::StretchGhs,
+        Self::LocalContrast,
+        Self::Vibrance,
+        Self::ColourNeutralization,
+        Self::FinalAdjustment,
+    ];
+
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            Self::SingleExposure => "Exposure",
+            Self::Stacking => "Stacking",
+            Self::AutoStretch => "Auto-STF",
+            Self::BackgroundExtraction => "Background",
+            Self::StarCorrection => "Star PSF",
+            Self::ColourCalibration => "Color Cal",
+            Self::StarRemoval => "Starless",
+            Self::Deconvolution => "Deconv",
+            Self::Denoise => "Denoise",
+            Self::StretchGhs => "Stretch",
+            Self::LocalContrast => "Contrast",
+            Self::StarRecomposition => "Recombine",
+            Self::Vibrance => "Vibrance",
+            Self::ColourNeutralization => "SCNR",
+            Self::FinalAdjustment => "Final",
+        }
+    }
+
     pub const fn number(self) -> u8 {
         match self {
             Self::SingleExposure => 1,
@@ -181,13 +215,9 @@ impl PipelineStep {
     }
 
     pub const fn is_active_current(self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::SingleExposure
-                | Self::AutoStretch
-                | Self::BackgroundExtraction
-                | Self::ColourCalibration
-                | Self::StretchGhs
+            Self::Stacking | Self::StarRemoval | Self::Denoise | Self::StarRecomposition
         )
     }
 

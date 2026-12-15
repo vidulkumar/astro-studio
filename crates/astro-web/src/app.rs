@@ -1,6 +1,6 @@
 use astro_core::PipelineStep;
 use astro_gpu::init_gpu_resources;
-use egui::{Color32, RichText};
+use egui::RichText;
 
 use crate::file_dialog::process_dropped_file;
 use crate::filmstrip::render_progression_filmstrip;
@@ -11,18 +11,8 @@ use crate::state::{AstroStudioApp, WorkspaceMode};
 use crate::top_bar::render_top_bar;
 use crate::viewport_panel::render_viewport_panel;
 
-const TOUR_STEPS: [PipelineStep; 5] = [
-    PipelineStep::SingleExposure,
-    PipelineStep::AutoStretch,
-    PipelineStep::BackgroundExtraction,
-    PipelineStep::ColourCalibration,
-    PipelineStep::StretchGhs,
-];
-
 impl AstroStudioApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        configure_dark_theme(&cc.egui_ctx);
-
         let gpu_backend_label = cc
             .wgpu_render_state
             .as_ref()
@@ -37,6 +27,7 @@ impl AstroStudioApp {
             return;
         }
         let mut refresh = false;
+        let mut cycle_theme = false;
         ctx.input(|i| {
             if i.key_pressed(egui::Key::A) {
                 self.params.stf.enabled = !self.params.stf.enabled;
@@ -69,7 +60,13 @@ impl AstroStudioApp {
                     WorkspaceMode::JourneyGrid => WorkspaceMode::Studio,
                 };
             }
+            if i.key_pressed(egui::Key::T) {
+                cycle_theme = true;
+            }
         });
+        if cycle_theme {
+            self.set_theme(self.theme_preset.next(), ctx);
+        }
         if refresh {
             self.refresh_active_stage(true);
         }
@@ -80,19 +77,21 @@ impl AstroStudioApp {
             return;
         }
         let now = ctx.input(|i| i.time);
-        if now - self.tour_last_tick >= 2.2 {
+        if now - self.tour_last_tick >= 1.8 {
             self.tour_last_tick = now;
-            let cur_idx = TOUR_STEPS
+            let steps = &PipelineStep::ACTIVE_CURRENT;
+            let cur_idx = steps
                 .iter()
                 .position(|&s| s == self.active_step)
                 .unwrap_or(0);
-            let next = TOUR_STEPS[(cur_idx + 1) % TOUR_STEPS.len()];
+            let next = steps[(cur_idx + 1) % steps.len()];
             self.select_step(next);
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 
     fn render_status_bar(&self, ui: &mut egui::Ui) {
+        let theme = self.theme();
         egui::Panel::bottom("status_bar")
             .exact_size(26.0)
             .show(ui, |ui| {
@@ -100,7 +99,7 @@ impl AstroStudioApp {
                     ui.label(
                         RichText::new(&self.status_message)
                             .small()
-                            .color(Color32::from_rgb(203, 213, 225)),
+                            .color(theme.text_primary),
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -114,13 +113,13 @@ impl AstroStudioApp {
                                 ))
                                 .small()
                                 .monospace()
-                                .color(Color32::from_rgb(125, 211, 252)),
+                                .color(theme.accent),
                             );
                         } else {
                             ui.label(
-                                RichText::new("A: STF | W: Wipe | \\: Blink | C: Clip | G: Journey Grid")
+                                RichText::new("A: STF | W: Wipe | \\: Blink | C: Clip | G: Journey | T: Theme")
                                     .small()
-                                    .color(Color32::from_rgb(100, 116, 139)),
+                                    .color(theme.text_muted),
                             );
                         }
                     });
@@ -159,15 +158,4 @@ impl eframe::App for AstroStudioApp {
             }
         }
     }
-}
-
-fn configure_dark_theme(ctx: &egui::Context) {
-    let mut visuals = egui::Visuals::dark();
-    visuals.window_fill = Color32::from_rgb(15, 19, 28);
-    visuals.panel_fill = Color32::from_rgb(15, 19, 28);
-    visuals.faint_bg_color = Color32::from_rgb(24, 30, 42);
-    visuals.extreme_bg_color = Color32::from_rgb(9, 12, 18);
-    visuals.selection.bg_fill = Color32::from_rgb(14, 116, 144);
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.set_visuals_of(egui::Theme::Dark, visuals);
 }

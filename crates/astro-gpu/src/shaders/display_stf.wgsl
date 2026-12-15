@@ -17,11 +17,18 @@ struct DisplayUniforms {
     before_highlights: vec4<f32>,
     // (before_img_w, before_img_h, channel_mode, 0.0)
     overlay_meta: vec4<f32>,
+    // (vibrance, saturation, cool_boost, warm_boost)
+    finishing_vib: vec4<f32>,
+    // (scnr_amount, scnr_channel, scnr_method, flags_mask)
+    finishing_scnr: vec4<f32>,
+    // (black_clip, white_clip, gamma, lut_active)
+    finishing_levels: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u: DisplayUniforms;
 @group(0) @binding(1) var img_tex: texture_2d<f32>;
 @group(0) @binding(2) var before_tex: texture_2d<f32>;
+@group(0) @binding(3) var curve_lut_tex: texture_2d<f32>;
 
 struct VertexOut {
     @builtin(position) pos: vec4<f32>,
@@ -84,6 +91,190 @@ fn apply_stf(rgb: vec3<f32>, s: vec3<f32>, m: vec3<f32>, h: vec3<f32>) -> vec3<f
     let span = max(h - s, vec3<f32>(1e-6));
     let norm = clamp((rgb - s) / span, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec3<f32>(mtf(m.r, norm.r), mtf(m.g, norm.g), mtf(m.b, norm.b));
+}
+
+fn hue_bell(hue_01: f32, center_deg: f32, half_width_deg: f32) -> f32 {
+    var dist = abs(hue_01 * 360.0 - center_deg);
+    if dist > 180.0 {
+        dist = 360.0 - dist;
+    }
+    if dist >= half_width_deg {
+        return 0.0;
+    }
+    let c = cos((dist / half_width_deg) * 1.5707963);
+    return c * c;
+}
+
+fn rgb_to_hsl_vec(rgb_in: vec3<f32>) -> vec3<f32> {
+    let rgb = clamp(rgb_in, vec3<f32>(0.0), vec3<f32>(1.0));
+    let max_c = max(rgb.r, max(rgb.g, rgb.b));
+    let min_c = min(rgb.r, min(rgb.g, rgb.b));
+    let l = 0.5 * (max_c + min_c);
+    let d = max_c - min_c;
+    if d < 1e-6 {
+        return vec3<f32>(0.0, 0.0, l);
+    }
+    var s = 0.0;
+    if l > 0.5 {
+        s = d / max(2.0 - max_c - min_c, 1e-6);
+    } else {
+        s = d / max(max_c + min_c, 1e-6);
+    }
+    var h = 0.0;
+    if abs(max_c - rgb.r) < 1e-6 {
+        h = (rgb.g - rgb.b) / d;
+        if rgb.g < rgb.b {
+            h += 6.0;
+        }
+    } else if abs(max_c - rgb.g) < 1e-6 {
+        h = (rgb.b - rgb.r) / d + 2.0;
+    } else {
+        h = (rgb.r - rgb.g) / d + 4.0;
+    }
+    h = fract(h / 6.0);
+    return vec3<f32>(h, clamp(s, 0.0, 1.0), clamp(l, 0.0, 1.0));
+}
+
+fn hue_to_rgb_chan(p: f32, q: f32, t_in: f32) -> f32 {
+    var t = t_in;
+    if t < 0.0 { t += 1.0; }
+    if t > 1.0 { t -= 1.0; }
+    if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t; }
+    if t < 0.5 { return q; }
+    if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0; }
+    return p;
+}
+
+fn hsl_to_rgb_vec(hsl: vec3<f32>) -> vec3<f32> {
+    let s = clamp(hsl.y, 0.0, 1.0);
+    let l = clamp(hsl.z, 0.0, 1.0);
+    if s < 1e-6 {
+        return vec3<f32>(l);
+    }
+    var q = 0.0;
+    if l < 0.5 {
+        q = l * (1.0 + s);
+    } else {
+        q = l + s - l * s;
+    }
+    let p = 2.0 * l - q;
+    let h = fract(hsl.x);
+    return vec3<f32>(
+        hue_to_rgb_chan(p, q, h + 1.0 / 3.0),
+        hue_to_rgb_chan(p, q, h),
+        hue_to_rgb_chan(p, q, h - 1.0 / 3.0),
+    );
+}
+
+fn apply_vibrance_gpu(rgb: vec3<f32>, protect_shadows: bool) -> vec3<f32> {
+    var hsl = rgb_to_hsl_vec(rgb);
+    if hsl.y < 1e-4 {
+        return rgb;
+    }
+    let lum = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+    var guard = 1.0;
+    if protect_shadows {
+        guard = smoothstep(0.08, 0.30, lum);
+    }
+    let neutral_guard = smoothstep(0.02, 0.12, hsl.y);
+    let cool_w = hue_bell(hsl.x, 220.0, 55.0);
+    let warm_w = hue_bell(hsl.x, 18.0, 48.0);
+    let selective = u.finishing_vib.z * cool_w + u.finishing_vib.w * warm_w;
+    var s = clamp(
+        hsl.y + (u.finishing_vib.x + selective) * (1.0 - hsl.y) * neutral_guard * guard,
+        0.0,
+        1.0,
+    );
+    s = clamp(s * (1.0 + u.finishing_vib.y), 0.0, 1.0);
+    hsl.y = s;
+    return hsl_to_rgb_vec(hsl);
+}
+
+fn apply_scnr_gpu(rgb: vec3<f32>, preserve_lightness: bool) -> vec3<f32> {
+    let amount = clamp(u.finishing_scnr.x, 0.0, 1.0);
+    if amount <= 1e-5 {
+        return rgb;
+    }
+    let chan = i32(round(u.finishing_scnr.y));
+    let method = i32(round(u.finishing_scnr.z));
+
+    var a = rgb.r;
+    var b = rgb.b;
+    var target_val = rgb.g;
+    if chan == 0 {
+        a = rgb.g; b = rgb.b; target_val = rgb.r;
+    } else if chan == 2 {
+        a = rgb.r; b = rgb.g; target_val = rgb.b;
+    }
+
+    var mask = 0.5 * (a + b);
+    if method == 1 {
+        mask = max(a, b);
+    } else if method == 2 {
+        mask = min(a, b);
+    }
+    if target_val <= mask {
+        return rgb;
+    }
+    let next_val = target_val + amount * (min(target_val, mask) - target_val);
+    var out = rgb;
+    if chan == 0 {
+        out.r = next_val;
+    } else if chan == 1 {
+        out.g = next_val;
+    } else {
+        out.b = next_val;
+    }
+
+    if preserve_lightness {
+        let l0 = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+        let l1 = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
+        if l1 > 1e-6 && l0 > l1 {
+            out = clamp(out * min(l0 / l1, 2.2), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+    }
+    return out;
+}
+
+fn sample_curve_lut(x: f32, chan: i32) -> f32 {
+    let t = clamp(x, 0.0, 1.0) * 255.0;
+    let i0 = i32(floor(t));
+    let i1 = min(i0 + 1, 255);
+    let f = t - f32(i0);
+    let a = textureLoad(curve_lut_tex, vec2<i32>(i0, 0), 0);
+    let b = textureLoad(curve_lut_tex, vec2<i32>(i1, 0), 0);
+    if chan == 0 { return mix(a.r, b.r, f); }
+    if chan == 1 { return mix(a.g, b.g, f); }
+    if chan == 2 { return mix(a.b, b.b, f); }
+    return mix(a.a, b.a, f);
+}
+
+fn safe_gamma(v: f32, inv_gamma: f32) -> f32 {
+    if v <= 0.0 {
+        return 0.0;
+    }
+    if v >= 1.0 {
+        return 1.0;
+    }
+    return pow(v, inv_gamma);
+}
+
+fn apply_final_gpu(rgb: vec3<f32>) -> vec3<f32> {
+    let black = clamp(u.finishing_levels.x, 0.0, 0.6);
+    let white = clamp(u.finishing_levels.y, black + 0.05, 1.0);
+    let inv_span = 1.0 / (white - black);
+    let inv_gamma = 1.0 / clamp(u.finishing_levels.z, 0.4, 2.5);
+
+    var r = safe_gamma(clamp((rgb.r - black) * inv_span, 0.0, 1.0), inv_gamma);
+    var g = safe_gamma(clamp((rgb.g - black) * inv_span, 0.0, 1.0), inv_gamma);
+    var b = safe_gamma(clamp((rgb.b - black) * inv_span, 0.0, 1.0), inv_gamma);
+
+    if u.finishing_levels.w > 0.5 {
+        r = sample_curve_lut(sample_curve_lut(r, 0), 3);
+        g = sample_curve_lut(sample_curve_lut(g, 1), 3);
+        b = sample_curve_lut(sample_curve_lut(b, 2), 3);
+    }
+    return vec3<f32>(r, g, b);
 }
 
 fn sample_tex(tex: texture_2d<f32>, coord: vec2<f32>, dims: vec2<f32>, zoom: f32) -> vec3<f32> {
@@ -166,6 +357,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                 u.stf_midtones.xyz,
                 u.stf_highlights.xyz,
             );
+        }
+
+        let flags = u32(round(u.finishing_scnr.w));
+        if (flags & 1u) != 0u {
+            rgb = apply_vibrance_gpu(rgb, (flags & 2u) != 0u);
+        }
+        if (flags & 4u) != 0u {
+            rgb = apply_scnr_gpu(rgb, (flags & 8u) != 0u);
+        }
+        if (flags & 16u) != 0u {
+            rgb = apply_final_gpu(rgb);
         }
     }
 

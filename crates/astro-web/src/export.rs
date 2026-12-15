@@ -1,10 +1,11 @@
 use astro_core::AstroImage;
-use astro_io::{encode_png_u16, encode_tiff_u16};
+use astro_io::{encode_jpeg_u8, encode_png_u16, encode_tiff_u16};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
     Tiff16,
     Png16,
+    Jpeg8,
 }
 
 impl ExportFormat {
@@ -12,6 +13,7 @@ impl ExportFormat {
         match self {
             Self::Tiff16 => "tiff",
             Self::Png16 => "png",
+            Self::Jpeg8 => "jpg",
         }
     }
 
@@ -19,6 +21,7 @@ impl ExportFormat {
         match self {
             Self::Tiff16 => "image/tiff",
             Self::Png16 => "image/png",
+            Self::Jpeg8 => "image/jpeg",
         }
     }
 }
@@ -33,6 +36,7 @@ pub fn export_image(image: &AstroImage, base_name: &str, format: ExportFormat) -
     let bytes = match format {
         ExportFormat::Tiff16 => encode_tiff_u16(image).map_err(|e| e.to_string())?,
         ExportFormat::Png16 => encode_png_u16(image).map_err(|e| e.to_string())?,
+        ExportFormat::Jpeg8 => encode_jpeg_u8(image, 95).map_err(|e| e.to_string())?,
     };
 
     #[cfg(target_arch = "wasm32")]

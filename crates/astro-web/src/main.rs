@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod curve_widget;
 mod export;
 mod file_dialog;
 mod filmstrip;
@@ -9,6 +10,7 @@ mod inspector;
 mod opfs;
 mod sidebar;
 mod state;
+mod theme;
 mod top_bar;
 mod viewport_panel;
 mod widgets;

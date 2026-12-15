@@ -1,8 +1,10 @@
-//! Real-time `wgpu` viewport renderer, Step 3 STF, Split-Screen Wipe, Channel Isolation, and Clipping overlay.
+//! Real-time `wgpu` viewport renderer, Step 3 STF, Split-Screen Wipe, Channel Isolation, and Live Finishing.
 
+pub mod types;
 pub mod viewport;
 
-pub use viewport::{
-    AstroGpuResources, AstroViewportCallback, ChannelViewMode, CompareOverlayConfig,
-    DisplayUniforms, PendingGpuImage, ViewportState, init_gpu_resources,
+pub use types::{
+    ChannelViewMode, CompareOverlayConfig, DisplayUniforms, LiveFinishingConfig, PendingCurveLut,
+    PendingGpuImage, ViewportState,
 };
+pub use viewport::{AstroGpuResources, AstroViewportCallback, init_gpu_resources};
