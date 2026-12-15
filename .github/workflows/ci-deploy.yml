@@ -1,0 +1,113 @@
+name: CI & Deploy to Cloudflare Workers
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  ci-and-build:
+    name: Test, Clippy & Build WASM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (stable + wasm32 + clippy)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit & integration tests
+        run: cargo test -p astro-core -p astro-io -p astro-ai
+
+      - name: Run Clippy on WASM workspace
+        run: cargo clippy --target wasm32-unknown-unknown --workspace --all-targets -- -D warnings
+
+      - name: Install Trunk v0.22.2
+        run: |
+          mkdir -p "$HOME/.cargo/bin"
+          curl -fsSL https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$HOME/.cargo/bin"
+          trunk --version
+
+      - name: Build WASM bundle with Trunk
+        run: |
+          trunk build --release
+          rm -f web/dist/.trunk-lock
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Worker dependencies & typecheck
+        working-directory: web
+        run: |
+          npm ci
+          npx wrangler types
+          npx tsc --noEmit
+          npx wrangler deploy --dry-run
+
+      - name: Upload built web/dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: astro-studio-dist
+          path: web/dist
+          include-hidden-files: true
+          retention-days: 7
+
+  deploy:
+    name: Deploy to Cloudflare Workers
+    needs: ci-and-build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built web/dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: astro-studio-dist
+          path: web/dist
+
+      - name: Setup Node.js
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Worker dependencies
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        working-directory: web
+        run: npm ci
+
+      - name: Deploy to Cloudflare Workers (astro.orosant.com)
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: web
+          command: deploy
+
+      - name: Notify missing CLOUDFLARE_API_TOKEN secret
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' }}
+        run: |
+          echo "### Cloudflare auto-deploy skipped" >> "$GITHUB_STEP_SUMMARY"
+          echo "Add \`CLOUDFLARE_API_TOKEN\` in repository **Settings -> Secrets and variables -> Actions** to enable automatic production deployments on push to \`main\`." >> "$GITHUB_STEP_SUMMARY"

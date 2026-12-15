@@ -1,5 +1,8 @@
 # Astro Studio
 
+**Live Web App:** [https://astro.orosant.com](https://astro.orosant.com)  
+**GitHub Repository:** [https://github.com/vidulkumar/astro-studio](https://github.com/vidulkumar/astro-studio)
+
 Non-destructive, GPU-accelerated astrophotography processing studio built as a shared Rust **Cargo Workspace** targeting both **WebAssembly (WebGPU / WebGL2)** and **Native Desktop**.
 
 See [`docs/MASTER_PLAN.md`](./docs/MASTER_PLAN.md) for the complete 5-phase architecture, memory budget, and 15-step DAG specification.
