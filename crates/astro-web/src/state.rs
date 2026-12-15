@@ -8,7 +8,7 @@ use astro_core::{
     compute_auto_stf, compute_stats, debayer_bilinear, generate_sample_target,
 };
 use astro_gpu::{CompareOverlayConfig, LiveFinishingConfig, ViewportState};
-use astro_io::{decode_fits, encode_fits_u16, load_image_from_bytes};
+use astro_io::{encode_fits_u16, load_image_from_bytes};
 
 use crate::ai_bridge::{
     AiEvent, AiStatus, has_webgpu, is_ai_available, refresh_cached_models_async,
@@ -19,6 +19,7 @@ use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available, save_checkpoint_asyn
 use crate::theme::{ThemePreset, ThemeTokens};
 
 pub const PROXY_MAX_LONG_EDGE: u32 = 2048;
+pub const MOBILE_PROXY_MAX_LONG_EDGE: u32 = 960;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceMode {
@@ -87,6 +88,11 @@ pub struct AstroStudioApp {
 
     pub thumbnails: HashMap<PipelineStep, StepThumbnail>,
     pub thumbnails_dirty: bool,
+    pub pending_thumbnails: Vec<PipelineStep>,
+    pub pending_auto_ghs: bool,
+    pub pending_opfs_checkpoint: bool,
+    pub warmup_frames_seen: u32,
+    pub ready_notified: bool,
     pub stage_metrics: Vec<astro_core::StageMetric>,
 
     pub status_message: String,
@@ -146,6 +152,11 @@ impl AstroStudioApp {
             tour_last_tick: 0.0,
             thumbnails: HashMap::new(),
             thumbnails_dirty: true,
+            pending_thumbnails: Vec::new(),
+            pending_auto_ghs: false,
+            pending_opfs_checkpoint: false,
+            warmup_frames_seen: 0,
+            ready_notified: false,
             stage_metrics: Vec::new(),
             status_message: "Ready".to_owned(),
             gpu_backend_label,
@@ -227,18 +238,26 @@ impl AstroStudioApp {
 
     pub fn load_sample_target(&mut self, target: SampleTarget, ctx: &egui::Context) {
         self.selected_sample = target;
-        let synthetic = generate_sample_target(target, 1280, 854);
-        let fits_bytes = encode_fits_u16(&synthetic);
-        match decode_fits(&fits_bytes, target.filename()) {
-            Ok(mut loaded) => {
-                loaded.image.metadata.fits_headers = synthetic.metadata.fits_headers;
-                self.set_loaded_image(loaded.image, loaded.raw_mono, true, ctx);
-                self.status_message = format!("Loaded 16-bit FITS sample: {}", target.label());
-            }
-            Err(err) => {
-                self.status_message = format!("Failed to load sample FITS: {err}");
-            }
+        let (w, h) = if is_compact_viewport() { (720, 480) } else { (1280, 854) };
+        let mut synthetic = generate_sample_target(target, w, h);
+        synthetic.metadata.name = target.filename().to_owned();
+        synthetic.metadata.bit_depth_label = "16-bit FITS (Sample)".to_owned();
+        self.set_loaded_image(synthetic, None, true, ctx);
+        self.status_message = format!("Loaded 16-bit FITS sample: {}", target.label());
+    }
+
+    pub fn ensure_auto_ghs_computed(&mut self) {
+        if !self.pending_auto_ghs {
+            return;
         }
+        if let Some(dag) = &mut self.proxy_dag {
+            dag.ensure_up_to(&self.params, PipelineStep::Denoise);
+            let denoise_stats = compute_stats(
+                dag.image_for_step_with_params(PipelineStep::Denoise, &self.params),
+            );
+            self.params.ghs = astro_core::suggest_auto_ghs(&denoise_stats);
+        }
+        self.pending_auto_ghs = false;
     }
 
     pub fn set_loaded_image(
@@ -246,12 +265,17 @@ impl AstroStudioApp {
         image: AstroImage,
         raw_mono: Option<Vec<f32>>,
         reset_fit: bool,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
     ) {
         self.selected_bayer = image.metadata.bayer;
         self.raw_mono_bayer = raw_mono;
         self.proxy_source_gen = self.proxy_source_gen.saturating_add(1);
-        let proxy = image.downscale_proxy(PROXY_MAX_LONG_EDGE);
+        let proxy_edge = if is_compact_viewport() {
+            MOBILE_PROXY_MAX_LONG_EDGE
+        } else {
+            PROXY_MAX_LONG_EDGE
+        };
+        let proxy = image.downscale_proxy(proxy_edge);
 
         let before_rgba = Arc::new(proxy.to_rgba32f_interleaved());
         let before_stats = compute_stats(&proxy);
@@ -266,24 +290,16 @@ impl AstroStudioApp {
             self.proxy_dag = Some(DagPipelineCache::new(proxy, self.proxy_source_gen));
         }
 
-        if let Some(dag) = &mut self.proxy_dag {
-            dag.ensure_up_to(&self.params, PipelineStep::Denoise);
-            let denoise_stats = compute_stats(
-                dag.image_for_step_with_params(PipelineStep::Denoise, &self.params),
-            );
-            self.params.ghs = astro_core::suggest_auto_ghs(&denoise_stats);
+        self.pending_auto_ghs = true;
+        self.pending_opfs_checkpoint = self.opfs.available;
+        self.warmup_frames_seen = 0;
+        self.ready_notified = false;
+        set_body_ready_flag(false);
+
+        if self.active_step.number() >= 10 {
+            self.ensure_auto_ghs_computed();
         }
         self.rebuild_curve_lut();
-
-        if self.opfs.available {
-            let bytes = encode_fits_u16(&image);
-            save_checkpoint_async(
-                format!("step1_{}.fits", image.metadata.name),
-                bytes,
-                self.opfs_tx.clone(),
-                ctx.clone(),
-            );
-        }
 
         self.full_image = Some(image);
         if reset_fit {
@@ -293,6 +309,9 @@ impl AstroStudioApp {
     }
 
     pub fn refresh_active_stage(&mut self, mark_thumbnails_dirty: bool) {
+        if self.active_step.number() >= 10 {
+            self.ensure_auto_ghs_computed();
+        }
         let live_finishing = self.is_live_gpu_finishing_active();
         let ensure_step = if live_finishing {
             PipelineStep::StarRecomposition
@@ -324,15 +343,73 @@ impl AstroStudioApp {
         }
     }
 
-    pub fn ensure_thumbnails(&mut self, ctx: &egui::Context) {
-        if !self.thumbnails_dirty {
+    /// Incrementally warms up OPFS checkpoints and step thumbnails after the initial paint
+    /// so mobile devices render the canvas immediately instead of blocking during startup.
+    pub fn step_background_warmup(&mut self, ctx: &egui::Context, is_compact: bool) {
+        if self.thumbnails_dirty {
+            let mut queue = PipelineStep::ACTIVE_CURRENT.to_vec();
+            queue.reverse();
+            self.pending_thumbnails = queue;
+            self.thumbnails_dirty = false;
+        }
+
+        self.warmup_frames_seen = self.warmup_frames_seen.saturating_add(1);
+        let work_left = !self.pending_thumbnails.is_empty() || self.pending_opfs_checkpoint;
+        if !work_left {
+            if !self.ready_notified {
+                self.ready_notified = true;
+                set_body_ready_flag(true);
+            }
             return;
         }
-        let Some(dag) = &mut self.proxy_dag else {
+
+        if self.warmup_frames_seen == 1 {
+            ctx.request_repaint();
             return;
+        }
+
+        if ctx.input(|i| i.pointer.any_down()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            return;
+        }
+
+        if self.pending_opfs_checkpoint {
+            if let Some(full) = &self.full_image {
+                let bytes = encode_fits_u16(full);
+                save_checkpoint_async(
+                    format!("step1_{}.fits", full.metadata.name),
+                    bytes,
+                    self.opfs_tx.clone(),
+                    ctx.clone(),
+                );
+            }
+            self.pending_opfs_checkpoint = false;
+            if is_compact {
+                ctx.request_repaint();
+                return;
+            }
+        }
+
+        let batch = if !is_compact {
+            4
+        } else if self.workspace_mode == WorkspaceMode::JourneyGrid {
+            2
+        } else {
+            1
         };
-        for step in PipelineStep::ACTIVE_CURRENT {
-            let (w, h, rgb) = dag.render_thumbnail_rgb8(&self.params, step, 300);
+        let thumb_edge = if is_compact { 220 } else { 300 };
+
+        for _ in 0..batch {
+            let Some(step) = self.pending_thumbnails.pop() else {
+                break;
+            };
+            if step.number() >= 10 {
+                self.ensure_auto_ghs_computed();
+            }
+            let Some(dag) = &mut self.proxy_dag else {
+                break;
+            };
+            let (w, h, rgb) = dag.render_thumbnail_rgb8(&self.params, step, thumb_edge);
             let color_img = egui::ColorImage::from_rgb([w as usize, h as usize], &rgb);
             let name = format!("step_{}_thumb", step.number());
             if let Some(existing) = self.thumbnails.get_mut(&step) {
@@ -351,12 +428,25 @@ impl AstroStudioApp {
                 );
             }
         }
-        self.stage_metrics = dag.stage_metrics(&self.params);
-        self.thumbnails_dirty = false;
+
+        if self.pending_thumbnails.is_empty() {
+            if let Some(dag) = &mut self.proxy_dag {
+                self.stage_metrics = dag.stage_metrics(&self.params);
+            }
+            if !self.pending_opfs_checkpoint && !self.ready_notified {
+                self.ready_notified = true;
+                set_body_ready_flag(true);
+            }
+        } else {
+            ctx.request_repaint();
+        }
     }
 
     pub fn select_step(&mut self, step: PipelineStep) {
         if self.active_step != step {
+            if step.number() >= 10 {
+                self.ensure_auto_ghs_computed();
+            }
             self.active_step = step;
             self.refresh_active_stage(false);
         }
@@ -382,6 +472,9 @@ impl AstroStudioApp {
     }
 
     pub fn export_current_full_res(&mut self, format: ExportFormat, ctx: &egui::Context) {
+        if self.active_step.number() >= 10 {
+            self.ensure_auto_ghs_computed();
+        }
         let Some(full) = &self.full_image else {
             self.status_message = "No image loaded to export".to_owned();
             return;
@@ -477,6 +570,29 @@ fn detect_cross_origin_isolated() -> Option<bool> {
 fn detect_cross_origin_isolated() -> Option<bool> {
     None
 }
+
+#[cfg(target_arch = "wasm32")]
+fn is_compact_viewport() -> bool {
+    web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .is_some_and(|w| w < 780.0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_compact_viewport() -> bool {
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_body_ready_flag(ready: bool) {
+    if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+        let _ = body.set_attribute("data-astro-ready", if ready { "1" } else { "0" });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn set_body_ready_flag(_ready: bool) {}
 
 fn initial_sample_from_url() -> SampleTarget {
     #[cfg(target_arch = "wasm32")]

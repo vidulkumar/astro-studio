@@ -52,6 +52,8 @@ fn main() {
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .expect("#astro_canvas must be an HtmlCanvasElement");
 
+        set_load_stage(&window, 88.0, "Initializing WebGPU / WebGL2 darkroom...");
+
         let start_result = eframe::WebRunner::new()
             .start(
                 canvas,
@@ -74,4 +76,13 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_load_stage(window: &web_sys::Window, pct: f64, msg: &str) {
+    if let Ok(val) = js_sys::Reflect::get(window, &"__astroSetLoadStage".into())
+        && let Some(func) = eframe::wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&val)
+    {
+        let _ = func.call2(window, &pct.into(), &msg.into());
+    }
 }

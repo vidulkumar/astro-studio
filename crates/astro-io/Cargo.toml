@@ -4,12 +4,21 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["camera-raw"]
+# Camera RAW decoding (DNG/CR2/NEF/ARW/...) via the LGPL-2.1 `rawloader` crate.
+camera-raw = ["dep:rawloader"]
+
 [dependencies]
 astro-core.workspace = true
+flate2.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true
+rawloader = { workspace = true, optional = true }
 thiserror.workspace = true
 tiff.workspace = true
+zune-core.workspace = true
+zune-jpeg.workspace = true
 
 [dev-dependencies]
 astro-ai.workspace = true

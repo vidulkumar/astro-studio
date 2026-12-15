@@ -224,7 +224,7 @@ impl PipelineStep {
     pub const fn summary(self) -> &'static str {
         match self {
             Self::SingleExposure => {
-                "Load FITS, TIFF, or PNG into normalized [0, 1] planar f32 with Bayer debayering."
+                "Load FITS, FITS.GZ, XISF, Camera RAW (DNG/CR2/NEF/ARW/ORF/RW2/PEF...), TIFF, PNG, or JPEG into normalized [0, 1] planar f32 with Bayer debayering."
             }
             Self::Stacking => {
                 "5-sigma star alignment, triangle asterisms, and OPFS Winsorized Sigma Clipping."

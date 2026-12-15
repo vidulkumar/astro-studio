@@ -175,7 +175,7 @@ fn render_exposure_metadata(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
 
     if !full.metadata.fits_headers.is_empty() {
         ui.add_space(4.0);
-        egui::CollapsingHeader::new("FITS Headers")
+        egui::CollapsingHeader::new("FITS / Sensor Metadata")
             .default_open(false)
             .show(ui, |ui| {
                 for (k, v) in &full.metadata.fits_headers {
@@ -188,6 +188,28 @@ fn render_exposure_metadata(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
                 }
             });
     }
+
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new("Supported Formats & Free Data")
+        .default_open(false)
+        .show(ui, |ui| {
+            for info in astro_io::FORMAT_CATALOG {
+                ui.label(
+                    RichText::new(format!("{} — {}", info.label, info.notes))
+                        .small()
+                        .color(theme.text_secondary),
+                );
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Filter Guide ↗").clicked() {
+                    crate::top_bar::navigate_to_path("/#filters");
+                }
+                if ui.small_button("Free Raw Data ↗").clicked() {
+                    crate::top_bar::navigate_to_path("/#datasets");
+                }
+            });
+        });
 
     if let Some(pattern) = bayer_to_apply {
         app.apply_bayer_change(pattern, ctx);

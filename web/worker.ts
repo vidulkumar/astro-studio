@@ -31,7 +31,7 @@ export default {
         status: "ok",
         app: "astro-studio",
         phase: 4,
-        version: "0.4.0",
+        version: "0.4.1",
         headers: {
           coop: "same-origin",
           coep: "require-corp",

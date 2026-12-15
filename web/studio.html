@@ -14,9 +14,9 @@
     <link data-trunk rel="copy-file" href="opfs.js" />
     <link data-trunk rel="copy-file" href="ai_onnx.js" />
     <link data-trunk rel="copy-dir" href="assets" />
-    <link data-trunk rel="rust" href="../crates/astro-web/Cargo.toml" data-bin="astro-web" data-wasm-opt="0" />
-    <script src="/opfs.js"></script>
-    <script src="/ai_onnx.js"></script>
+    <link data-trunk rel="rust" href="../crates/astro-web/Cargo.toml" data-bin="astro-web" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
+    <script defer src="/opfs.js"></script>
+    <script defer src="/ai_onnx.js"></script>
     <style>
       html,
       body {
@@ -42,23 +42,115 @@
         inset: 0;
         display: flex;
         flex-direction: column;
+        background: radial-gradient(circle at 50% 25%, #162136 0%, #0b0d12 75%);
+        z-index: 10;
+      }
+      .shell-top {
+        height: 44px;
+        padding: 0 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+        background: rgba(11, 13, 18, 0.85);
+        font-size: 12px;
+      }
+      .shell-brand {
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: #7dd3fc;
+      }
+      .shell-back {
+        color: #94a3b8;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      .shell-body {
+        flex: 1;
+        display: flex;
         align-items: center;
         justify-content: center;
-        gap: 12px;
-        background: radial-gradient(circle at 50% 35%, #162136 0%, #0b0d12 72%);
-        z-index: 10;
-        padding: 24px;
-        text-align: center;
+        padding: 18px;
+      }
+      .load-card {
+        width: min(440px, 100%);
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        border-radius: 16px;
+        padding: 16px;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+      }
+      .load-preview-wrap {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 3 / 2;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #05070c;
+        margin-bottom: 14px;
+        border: 1px solid rgba(56, 189, 248, 0.25);
+      }
+      .load-preview-wrap img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        opacity: 0.72;
+        display: block;
+      }
+      .load-reticle {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        background: radial-gradient(circle, rgba(11, 13, 18, 0.25), rgba(11, 13, 18, 0.72));
+      }
+      .load-pill {
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(11, 13, 18, 0.85);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        font-size: 11px;
+        font-weight: 600;
+        color: #7dd3fc;
       }
       .spinner {
-        width: 36px;
-        height: 36px;
+        width: 30px;
+        height: 30px;
         border: 3px solid rgba(56, 189, 248, 0.22);
         border-top-color: #38bdf8;
         border-radius: 50%;
         animation: spin 0.9s linear infinite;
       }
+      .load-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.16);
+        overflow: hidden;
+        margin-bottom: 10px;
+      }
+      #load_bar {
+        width: 8%;
+        height: 100%;
+        background: linear-gradient(90deg, #0284c7, #38bdf8, #c084fc);
+        transition: width 0.18s ease-out;
+      }
+      #load_status {
+        font-size: 13px;
+        font-weight: 600;
+        color: #e2e8f0;
+        margin-bottom: 4px;
+      }
+      .load-hint {
+        font-size: 11px;
+        color: #94a3b8;
+        line-height: 1.45;
+      }
       .err {
+        margin: auto;
         max-width: 520px;
         padding: 16px 20px;
         border-radius: 8px;
@@ -77,9 +169,90 @@
   <body>
     <canvas id="astro_canvas"></canvas>
     <div id="loading_overlay">
-      <div class="spinner"></div>
-      <div style="font-size: 14px; letter-spacing: 0.08em; color: #7dd3fc;">ASTRO STUDIO</div>
-      <div style="font-size: 12px; color: #94a3b8;">Initializing WebGPU / WebGL2 &amp; WASM Pipeline...</div>
+      <div class="shell-top">
+        <a class="shell-back" href="/">&larr; Filter Guide &amp; Raw Data</a>
+        <span class="shell-brand">ASTRO STUDIO</span>
+      </div>
+      <div class="shell-body">
+        <div class="load-card">
+          <div class="load-preview-wrap">
+            <img id="load_preview_img" src="/assets/samples/rho_stf.jpg" alt="Target preview" />
+            <div class="load-reticle">
+              <div class="spinner"></div>
+              <span class="load-pill" id="load_target_name">Rho Ophiuchi Complex</span>
+            </div>
+          </div>
+          <div class="load-track"><div id="load_bar"></div></div>
+          <div id="load_status">Downloading Astro Engine (WASM + WebGPU/WebGL2)...</div>
+          <div class="load-hint">
+            Runs 100% locally on your device. Engine caches offline in your browser for near-instant repeat visits.
+          </div>
+        </div>
+      </div>
     </div>
+    <script>
+      (function () {
+        var bar = document.getElementById("load_bar");
+        var statusEl = document.getElementById("load_status");
+        var imgEl = document.getElementById("load_preview_img");
+        var nameEl = document.getElementById("load_target_name");
+        var q = (window.location.search || "").toLowerCase();
+        if (q.indexOf("target=m42") !== -1 || q.indexOf("target=orion") !== -1) {
+          if (imgEl) imgEl.src = "/assets/samples/m42_stf.jpg";
+          if (nameEl) nameEl.textContent = "Orion Nebula (M42)";
+        } else if (q.indexOf("target=m31") !== -1 || q.indexOf("target=andromeda") !== -1) {
+          if (imgEl) imgEl.src = "/assets/samples/m31_stf.jpg";
+          if (nameEl) nameEl.textContent = "Andromeda Galaxy (M31)";
+        }
+
+        window.__astroSetLoadStage = function (pct, msg) {
+          if (bar) bar.style.width = Math.max(4, Math.min(100, pct)) + "%";
+          if (statusEl && msg) statusEl.textContent = msg;
+        };
+
+        var origFetch = window.fetch;
+        if (!origFetch || typeof ReadableStream === "undefined") return;
+        window.fetch = function (input, init) {
+          var url = typeof input === "string" ? input : (input && input.url) || "";
+          var promise = origFetch.call(window, input, init);
+          if (!/\.wasm(\?|$)/.test(url)) return promise;
+          return promise.then(function (res) {
+            if (!res.ok || !res.body) return res;
+            var total = Number(res.headers.get("content-length") || "0");
+            var reader = res.body.getReader();
+            var loaded = 0;
+            var stream = new ReadableStream({
+              pull: function (controller) {
+                return reader.read().then(function (chunk) {
+                  if (chunk.done) {
+                    window.__astroSetLoadStage(80, "Compiling WebAssembly pipeline...");
+                    controller.close();
+                    return;
+                  }
+                  loaded += chunk.value.byteLength;
+                  if (total > 0) {
+                    var pct = 10 + (loaded / total) * 68;
+                    var mbL = (loaded / 1048576).toFixed(1);
+                    var mbT = (total / 1048576).toFixed(1);
+                    window.__astroSetLoadStage(pct, "Downloading Astro Engine (" + mbL + " / " + mbT + " MB)...");
+                  } else {
+                    window.__astroSetLoadStage(48, "Downloading Astro Engine (" + (loaded / 1048576).toFixed(1) + " MB)...");
+                  }
+                  controller.enqueue(chunk.value);
+                });
+              },
+              cancel: function (reason) {
+                return reader.cancel(reason);
+              },
+            });
+            return new Response(stream, {
+              status: res.status,
+              statusText: res.statusText,
+              headers: res.headers,
+            });
+          });
+        };
+      })();
+    </script>
   </body>
 </html>

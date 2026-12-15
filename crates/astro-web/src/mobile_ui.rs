@@ -76,6 +76,10 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         app.export_current_full_res(ExportFormat::Png16, &ctx);
                         ui.close();
                     }
+                    if ui.button("32-bit Float XISF").clicked() {
+                        app.export_current_full_res(ExportFormat::Xisf32, &ctx);
+                        ui.close();
+                    }
                     if ui.button("8-bit JPEG").clicked() {
                         app.export_current_full_res(ExportFormat::Jpeg8, &ctx);
                         ui.close();
@@ -83,12 +87,28 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("P4")
+                    if !app.pending_thumbnails.is_empty() {
+                        let done = PipelineStep::ACTIVE_CURRENT
+                            .len()
+                            .saturating_sub(app.pending_thumbnails.len());
+                        ui.label(
+                            RichText::new(format!(
+                                "DAG {}/{}",
+                                done,
+                                PipelineStep::ACTIVE_CURRENT.len()
+                            ))
                             .small()
-                            .strong()
-                            .color(theme.success),
-                    );
+                            .monospace()
+                            .color(theme.accent),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new("P4")
+                                .small()
+                                .strong()
+                                .color(theme.success),
+                        );
+                    }
                 });
             });
         });

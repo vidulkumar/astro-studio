@@ -195,12 +195,15 @@ pub fn render_final_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
 
     ui.separator();
     ui.label(RichText::new("Export Full Resolution").small().strong().color(theme.text_secondary));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button("16-bit TIFF").clicked() {
             app.export_current_full_res(ExportFormat::Tiff16, ctx);
         }
         if ui.button("16-bit PNG").clicked() {
             app.export_current_full_res(ExportFormat::Png16, ctx);
+        }
+        if ui.button("32-bit XISF").clicked() {
+            app.export_current_full_res(ExportFormat::Xisf32, ctx);
         }
         if ui.button("JPEG 95%").clicked() {
             app.export_current_full_res(ExportFormat::Jpeg8, ctx);

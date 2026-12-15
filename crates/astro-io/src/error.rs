@@ -27,6 +27,15 @@ pub enum IoError {
     #[error("JPEG encode error: {0}")]
     JpegEncode(String),
 
+    #[error("JPEG decode error: {0}")]
+    JpegDecode(String),
+
+    #[error("XISF error: {0}")]
+    Xisf(String),
+
+    #[error("camera RAW error: {0}")]
+    CameraRaw(String),
+
     #[error("unsupported TIFF/PNG pixel layout: {0}")]
     UnsupportedPixelLayout(String),
 

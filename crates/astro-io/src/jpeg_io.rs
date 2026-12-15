@@ -1,7 +1,48 @@
-use astro_core::AstroImage;
+use astro_core::{AstroImage, ColorSpace, ImageMetadata};
 use jpeg_encoder::{ColorType, Encoder};
+use zune_core::bytestream::ZCursor;
+use zune_core::colorspace::ColorSpace as ZuneColorSpace;
+use zune_core::options::DecoderOptions;
+use zune_jpeg::JpegDecoder;
 
 use crate::error::IoError;
+
+/// Decodes an 8-bit sRGB JPEG and linearizes it (inverse sRGB transfer) so the linear
+/// pipeline steps behave sensibly. JPEGs are lossy and pre-stretched: prefer RAW/FITS.
+pub fn decode_jpeg(bytes: &[u8], filename: &str) -> Result<AstroImage, IoError> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ZuneColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    let rgb = decoder
+        .decode()
+        .map_err(|e| IoError::JpegDecode(format!("{e:?}")))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| IoError::JpegDecode("missing JPEG frame header".to_owned()))?;
+    let (width, height) = (u32::from(info.width), u32::from(info.height));
+
+    let lut: Vec<f32> = (0..=255_u8).map(|v| srgb_to_linear(f32::from(v) / 255.0)).collect();
+    let n = width as usize * height as usize;
+    let (mut r, mut g, mut b) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    for px in rgb.as_chunks::<3>().0.iter().take(n) {
+        r.push(lut[px[0] as usize]);
+        g.push(lut[px[1] as usize]);
+        b.push(lut[px[2] as usize]);
+    }
+    let metadata = ImageMetadata {
+        name: filename.to_owned(),
+        bit_depth_label: "8-bit JPEG (sRGB linearized)".to_owned(),
+        ..Default::default()
+    };
+    Ok(AstroImage::from_planes(width, height, r, g, b, ColorSpace::Linear, metadata)?)
+}
+
+fn srgb_to_linear(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
 
 /// Encodes a normalized `[0, 1]` planar RGB `AstroImage` into a baseline 8-bit JPEG stream.
 pub fn encode_jpeg_u8(image: &AstroImage, quality: u8) -> Result<Vec<u8>, IoError> {
@@ -54,5 +95,25 @@ mod tests {
         assert!(bytes.len() > 200);
         assert_eq!(&bytes[0..2], &[0xFF, 0xD8]);
         assert_eq!(&bytes[bytes.len() - 2..], &[0xFF, 0xD9]);
+    }
+
+    #[test]
+    fn jpeg_decode_roundtrips_and_linearizes() {
+        let img = AstroImage::from_planes(
+            32,
+            24,
+            vec![0.5; 768],
+            vec![0.5; 768],
+            vec![0.5; 768],
+            ColorSpace::NonLinear,
+            ImageMetadata::default(),
+        )
+        .unwrap();
+        let bytes = encode_jpeg_u8(&img, 95).unwrap();
+        let decoded = decode_jpeg(&bytes, "phone.jpg").unwrap();
+        assert_eq!((decoded.width, decoded.height), (32, 24));
+        // sRGB 0.5 linearizes to ~0.214.
+        let g = decoded.g[100];
+        assert!((g - 0.214).abs() < 0.02, "linearized mid-grey was {g}");
     }
 }

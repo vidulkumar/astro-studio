@@ -11,11 +11,9 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
     #[cfg(target_arch = "wasm32")]
     {
         wasm_bindgen_futures::spawn_local(async move {
+            let exts = astro_io::supported_extensions();
             let picked = rfd::AsyncFileDialog::new()
-                .add_filter(
-                    "Astrophotography Images",
-                    &["fits", "fit", "fts", "tif", "tiff", "png"],
-                )
+                .add_filter("Astrophotography & Camera RAW", &exts)
                 .pick_file()
                 .await;
 
@@ -34,11 +32,9 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::thread::spawn(move || {
+            let exts = astro_io::supported_extensions();
             let picked = rfd::FileDialog::new()
-                .add_filter(
-                    "Astrophotography Images",
-                    &["fits", "fit", "fts", "tif", "tiff", "png"],
-                )
+                .add_filter("Astrophotography & Camera RAW", &exts)
                 .pick_file();
 
             if let Some(path) = picked {

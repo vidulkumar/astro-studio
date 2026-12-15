@@ -69,6 +69,10 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         app.export_current_full_res(ExportFormat::Png16, &ctx);
                         ui.close();
                     }
+                    if ui.button("32-bit Float XISF").clicked() {
+                        app.export_current_full_res(ExportFormat::Xisf32, &ctx);
+                        ui.close();
+                    }
                     if ui.button("8-bit JPEG (95%)").clicked() {
                         app.export_current_full_res(ExportFormat::Jpeg8, &ctx);
                         ui.close();
@@ -163,8 +167,14 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 }
 
 pub fn navigate_home() {
+    navigate_to_path("/");
+}
+
+pub fn navigate_to_path(path: &str) {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window() {
-        let _ = window.location().set_href("/");
+        let _ = window.location().set_href(path);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = path;
 }

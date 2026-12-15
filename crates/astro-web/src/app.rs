@@ -142,9 +142,9 @@ impl eframe::App for AstroStudioApp {
 
         self.handle_shortcuts(&ctx);
         self.advance_tour(&ctx);
-        self.ensure_thumbnails(&ctx);
-
         let is_compact = ctx.content_rect().width() < 780.0;
+        self.step_background_warmup(&ctx, is_compact);
+
         if is_compact {
             render_mobile_studio(self, ui);
             return;
