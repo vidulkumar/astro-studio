@@ -41,31 +41,30 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
 
                 ui.separator();
-                let prev_sample = app.selected_sample;
-                let mut next_sample = prev_sample;
-                let mut reload_sample = false;
+                let mut chosen_sample: Option<SampleTarget> = None;
                 let doc_label = if app.is_custom_upload {
                     app.full_image
                         .as_ref()
                         .map(|img| compact_filename(&img.metadata.name, 18))
                         .unwrap_or_else(|| "Custom Upload".to_owned())
+                } else if let Some(t) = app.selected_sample {
+                    t.label().to_owned()
                 } else {
-                    next_sample.label().to_owned()
+                    "Samples…".to_owned()
                 };
                 egui::ComboBox::from_id_salt("sample_picker")
                     .selected_text(doc_label)
                     .width(122.0)
                     .show_ui(ui, |ui| {
                         for t in SampleTarget::ALL {
-                            let selected = !app.is_custom_upload && next_sample == t;
+                            let selected = !app.is_custom_upload && app.selected_sample == Some(t);
                             if ui.selectable_label(selected, t.label()).clicked() {
-                                next_sample = t;
-                                reload_sample = true;
+                                chosen_sample = Some(t);
                             }
                         }
                     });
-                if reload_sample || next_sample != prev_sample {
-                    app.load_sample_target(next_sample, &ctx);
+                if let Some(target) = chosen_sample {
+                    app.load_sample_target(target, &ctx);
                 }
 
                 let upload_btn = egui::Button::new(
@@ -75,7 +74,9 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 )
                 .fill(theme.accent_fill)
                 .stroke(Stroke::new(1.0, theme.border_active));
-                if ui.add(upload_btn).clicked() {
+                let upload_resp = ui.add(upload_btn);
+                app.ui_probe.record_rect("top_upload_btn", upload_resp.rect);
+                if upload_resp.clicked() {
                     trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
                 }
 

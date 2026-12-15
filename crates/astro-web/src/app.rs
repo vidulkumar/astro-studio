@@ -141,8 +141,10 @@ impl eframe::App for AstroStudioApp {
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "dropped_file".to_owned());
-            self.loading_file_name = Some(name.clone());
+            self.upload_error = None;
             self.upload_banner = None;
+            self.upload_job = Some(crate::upload_job::UploadJob::new_reading(name.clone(), 0));
+            self.last_upload_snapshot = self.upload_job.as_mut().map(crate::upload_job::UploadJob::snapshot);
             self.status_message = format!("Reading {name}...");
             process_dropped_file(handle, self.file_tx.clone(), ctx.clone());
         }

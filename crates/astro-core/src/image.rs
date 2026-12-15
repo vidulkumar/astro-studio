@@ -184,31 +184,58 @@ impl AstroImage {
         out
     }
 
-    /// Box-averages the image so its long edge is at most `max_long_edge` pixels.
-    /// Preserves linear photometry and aspect ratio for interactive GPU preview.
-    pub fn downscale_proxy(&self, max_long_edge: u32) -> Self {
-        let max_dim = self.width.max(self.height);
-        if max_long_edge == 0 || max_dim <= max_long_edge || self.width == 0 || self.height == 0 {
-            return self.clone();
+    /// Target proxy `(width, height)` with long edge capped at `max_long_edge` (never upscales).
+    pub fn proxy_dimensions(width: u32, height: u32, max_long_edge: u32) -> (u32, u32) {
+        let max_dim = width.max(height);
+        if max_long_edge == 0 || max_dim <= max_long_edge || width == 0 || height == 0 {
+            return (width, height);
         }
-
         let scale = max_long_edge as f64 / max_dim as f64;
-        let dst_w = ((self.width as f64 * scale).round() as u32).max(1);
-        let dst_h = ((self.height as f64 * scale).round() as u32).max(1);
-        let dst_len = dst_w as usize * dst_h as usize;
+        let dst_w = ((width as f64 * scale).round() as u32).max(1);
+        let dst_h = ((height as f64 * scale).round() as u32).max(1);
+        (dst_w, dst_h)
+    }
 
-        let mut dst_r = vec![0.0_f32; dst_len];
-        let mut dst_g = vec![0.0_f32; dst_len];
-        let mut dst_b = vec![0.0_f32; dst_len];
+    /// Box-averages rows `dy_start..dy_end` into pre-allocated planar proxy slices.
+    #[allow(clippy::too_many_arguments)]
+    pub fn downscale_proxy_rows(
+        &self,
+        dst_w: u32,
+        dst_h: u32,
+        dy_start: u32,
+        dy_end: u32,
+        dst_r: &mut [f32],
+        dst_g: &mut [f32],
+        dst_b: &mut [f32],
+    ) {
+        let y0_out = dy_start.min(dst_h) as usize;
+        let y1_out = dy_end.min(dst_h).max(dy_start.min(dst_h)) as usize;
+        let dw = dst_w as usize;
+        let dh = dst_h as usize;
+        let expected = (y1_out - y0_out) * dw;
+        if dw == 0 || dh == 0 || expected == 0 {
+            return;
+        }
+        debug_assert_eq!(dst_r.len(), expected);
+        debug_assert_eq!(dst_g.len(), expected);
+        debug_assert_eq!(dst_b.len(), expected);
+
+        if dst_w == self.width && dst_h == self.height {
+            let src_start = y0_out * dw;
+            let src_end = y1_out * dw;
+            dst_r.copy_from_slice(&self.r[src_start..src_end]);
+            dst_g.copy_from_slice(&self.g[src_start..src_end]);
+            dst_b.copy_from_slice(&self.b[src_start..src_end]);
+            return;
+        }
 
         let src_w = self.width as usize;
         let src_h = self.height as usize;
-        let dw = dst_w as usize;
-        let dh = dst_h as usize;
 
-        for dy in 0..dh {
+        for (rel_dy, dy) in (y0_out..y1_out).enumerate() {
             let y0 = (dy * src_h) / dh;
             let y1 = (((dy + 1) * src_h).div_ceil(dh)).min(src_h).max(y0 + 1);
+            let row_out = rel_dy * dw;
             for dx in 0..dw {
                 let x0 = (dx * src_w) / dw;
                 let x1 = (((dx + 1) * src_w).div_ceil(dw)).min(src_w).max(x0 + 1);
@@ -228,12 +255,28 @@ impl AstroImage {
                     }
                 }
 
-                let out_idx = dy * dw + dx;
+                let out_idx = row_out + dx;
                 dst_r[out_idx] = (sum_r / count) as f32;
                 dst_g[out_idx] = (sum_g / count) as f32;
                 dst_b[out_idx] = (sum_b / count) as f32;
             }
         }
+    }
+
+    /// Box-averages the image so its long edge is at most `max_long_edge` pixels.
+    /// Preserves linear photometry and aspect ratio for interactive GPU preview.
+    pub fn downscale_proxy(&self, max_long_edge: u32) -> Self {
+        let (dst_w, dst_h) = Self::proxy_dimensions(self.width, self.height, max_long_edge);
+        if (dst_w, dst_h) == (self.width, self.height) || self.width == 0 || self.height == 0 {
+            return self.clone();
+        }
+
+        let dst_len = dst_w as usize * dst_h as usize;
+        let mut dst_r = vec![0.0_f32; dst_len];
+        let mut dst_g = vec![0.0_f32; dst_len];
+        let mut dst_b = vec![0.0_f32; dst_len];
+
+        self.downscale_proxy_rows(dst_w, dst_h, 0, dst_h, &mut dst_r, &mut dst_g, &mut dst_b);
 
         Self {
             width: dst_w,
@@ -289,5 +332,31 @@ mod tests {
         let proxy = img.downscale_proxy(2048);
         assert_eq!(proxy.width, 320);
         assert_eq!(proxy.height, 240);
+    }
+
+    #[test]
+    fn proxy_rows_chunked_matches_full_downscale() {
+        let mut img = AstroImage::new_zeros(123, 87, ColorSpace::Linear).unwrap();
+        for y in 0..87_u32 {
+            for x in 0..123_u32 {
+                let idx = (y * 123 + x) as usize;
+                img.r[idx] = (x as f32 / 123.0) * 0.8;
+                img.g[idx] = (y as f32 / 87.0) * 0.6;
+                img.b[idx] = ((x + y) as f32 / 210.0) * 0.9;
+            }
+        }
+        let full = img.downscale_proxy(50);
+        let (dw, dh) = AstroImage::proxy_dimensions(img.width, img.height, 50);
+        assert_eq!((dw, dh), (full.width, full.height));
+        let len = dw as usize * dh as usize;
+        let (mut r, mut g, mut b) = (vec![0.0; len], vec![0.0; len], vec![0.0; len]);
+        for (y0, y1) in [(0, 11), (11, 24), (24, dh)] {
+            let s = y0 as usize * dw as usize;
+            let e = y1 as usize * dw as usize;
+            img.downscale_proxy_rows(dw, dh, y0, y1, &mut r[s..e], &mut g[s..e], &mut b[s..e]);
+        }
+        assert_eq!(r, full.r);
+        assert_eq!(g, full.g);
+        assert_eq!(b, full.b);
     }
 }

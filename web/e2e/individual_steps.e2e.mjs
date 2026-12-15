@@ -158,7 +158,7 @@ async function verifyDesktopAllStepsIndividually() {
   const VW = 1440;
   const VH = 900;
   const { browser, page, pageErrors } = await launchAstroPage(
-    studioUrl(E2E_URL),
+    studioUrl(E2E_URL, "?target=rho"),
     { viewport: { width: VW, height: VH } },
   );
 
@@ -392,7 +392,7 @@ async function verifyMobileAllStepsIndividually() {
   const VW = 390;
   const VH = 844;
   const { browser, page, pageErrors } = await launchAstroPage(
-    studioUrl(E2E_URL),
+    studioUrl(E2E_URL, "?target=rho"),
     {
       viewport: { width: VW, height: VH },
       isMobile: true,

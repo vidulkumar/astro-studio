@@ -100,6 +100,178 @@ fn debayer_row(
     }
 }
 
+/// Row-sliced bilinear CFA debayering into pre-allocated planar slices for rows `y_start..y_end`.
+#[allow(clippy::too_many_arguments)]
+pub fn debayer_bilinear_rows(
+    raw: &[f32],
+    width: u32,
+    height: u32,
+    pattern: BayerPattern,
+    y_start: u32,
+    y_end: u32,
+    r_dst: &mut [f32],
+    g_dst: &mut [f32],
+    b_dst: &mut [f32],
+) -> Result<(), CoreError> {
+    let expected = checked_pixel_count(width, height)?;
+    if raw.len() != expected {
+        return Err(CoreError::ChannelLengthMismatch {
+            expected,
+            actual: raw.len(),
+        });
+    }
+    let y0 = y_start.min(height) as usize;
+    let y1 = y_end.min(height).max(y_start.min(height)) as usize;
+    let w = width as usize;
+    let h = height as usize;
+    let slice_len = (y1 - y0) * w;
+    for actual in [r_dst.len(), g_dst.len(), b_dst.len()] {
+        if actual != slice_len {
+            return Err(CoreError::ChannelLengthMismatch {
+                expected: slice_len,
+                actual,
+            });
+        }
+    }
+
+    if pattern == BayerPattern::None {
+        let src = &raw[y0 * w..y1 * w];
+        r_dst.copy_from_slice(src);
+        g_dst.copy_from_slice(src);
+        b_dst.copy_from_slice(src);
+        return Ok(());
+    }
+
+    let grid = BayerGrid {
+        raw,
+        w,
+        h,
+        pattern,
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        r_dst
+            .par_chunks_exact_mut(w)
+            .zip(g_dst.par_chunks_exact_mut(w))
+            .zip(b_dst.par_chunks_exact_mut(w))
+            .enumerate()
+            .for_each(|(rel_y, ((rr, gr), br))| {
+                debayer_row(&grid, y0 + rel_y, rr, gr, br);
+            });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        for rel_y in 0..(y1 - y0) {
+            let start = rel_y * w;
+            let end = start + w;
+            debayer_row(
+                &grid,
+                y0 + rel_y,
+                &mut r_dst[start..end],
+                &mut g_dst[start..end],
+                &mut b_dst[start..end],
+            );
+        }
+    }
+
+    Ok(())
+}
+
+/// Row-sliced 2x2 super-pixel debayering producing `(width / 2) x (height / 2)` full RGB output.
+///
+/// Used when full-resolution debayering would exceed browser memory budgets on large DSLR/phone RAWs.
+#[allow(clippy::too_many_arguments)]
+pub fn debayer_superpixel_2x2_rows(
+    raw: &[f32],
+    width: u32,
+    height: u32,
+    pattern: BayerPattern,
+    out_y_start: u32,
+    out_y_end: u32,
+    r_dst: &mut [f32],
+    g_dst: &mut [f32],
+    b_dst: &mut [f32],
+) -> Result<(), CoreError> {
+    let expected = checked_pixel_count(width, height)?;
+    if raw.len() != expected {
+        return Err(CoreError::ChannelLengthMismatch {
+            expected,
+            actual: raw.len(),
+        });
+    }
+    let out_w = (width / 2).max(1) as usize;
+    let out_h = (height / 2).max(1);
+    let y0 = out_y_start.min(out_h) as usize;
+    let y1 = out_y_end.min(out_h).max(out_y_start.min(out_h)) as usize;
+    let slice_len = (y1 - y0) * out_w;
+    for actual in [r_dst.len(), g_dst.len(), b_dst.len()] {
+        if actual != slice_len {
+            return Err(CoreError::ChannelLengthMismatch {
+                expected: slice_len,
+                actual,
+            });
+        }
+    }
+
+    let src_w = width as usize;
+    let src_h = height as usize;
+    for (rel_y, oy) in (y0..y1).enumerate() {
+        let sy0 = (oy * 2).min(src_h - 1);
+        let sy1 = (sy0 + 1).min(src_h - 1);
+        let row_out = rel_y * out_w;
+        for ox in 0..out_w {
+            let sx0 = (ox * 2).min(src_w - 1);
+            let sx1 = (sx0 + 1).min(src_w - 1);
+            let dst_idx = row_out + ox;
+
+            if pattern == BayerPattern::None {
+                let avg = 0.25
+                    * (raw[sy0 * src_w + sx0]
+                        + raw[sy0 * src_w + sx1]
+                        + raw[sy1 * src_w + sx0]
+                        + raw[sy1 * src_w + sx1]);
+                r_dst[dst_idx] = avg;
+                g_dst[dst_idx] = avg;
+                b_dst[dst_idx] = avg;
+                continue;
+            }
+
+            let mut sum_r = 0.0_f32;
+            let mut sum_g = 0.0_f32;
+            let mut sum_b = 0.0_f32;
+            let mut cnt_r = 0.0_f32;
+            let mut cnt_g = 0.0_f32;
+            let mut cnt_b = 0.0_f32;
+            for &sy in &[sy0, sy1] {
+                for &sx in &[sx0, sx1] {
+                    let v = raw[sy * src_w + sx];
+                    match cfa_color_at(pattern, sx, sy) {
+                        CfaColor::Red => {
+                            sum_r += v;
+                            cnt_r += 1.0;
+                        }
+                        CfaColor::Green => {
+                            sum_g += v;
+                            cnt_g += 1.0;
+                        }
+                        CfaColor::Blue => {
+                            sum_b += v;
+                            cnt_b += 1.0;
+                        }
+                    }
+                }
+            }
+            r_dst[dst_idx] = if cnt_r > 0.0 { sum_r / cnt_r } else { 0.0 };
+            g_dst[dst_idx] = if cnt_g > 0.0 { sum_g / cnt_g } else { 0.0 };
+            b_dst[dst_idx] = if cnt_b > 0.0 { sum_b / cnt_b } else { 0.0 };
+        }
+    }
+
+    Ok(())
+}
+
 /// Bilinear CFA debayering from single-plane linear mosaic into planar RGB `AstroImage`.
 pub fn debayer_bilinear(
     raw: &[f32],
@@ -121,43 +293,10 @@ pub fn debayer_bilinear(
         return AstroImage::from_mono(width, height, raw.to_vec(), ColorSpace::Linear, metadata);
     }
 
-    let w = width as usize;
-    let h = height as usize;
-    let grid = BayerGrid {
-        raw,
-        w,
-        h,
-        pattern,
-    };
     let mut r = vec![0.0_f32; expected];
     let mut g = vec![0.0_f32; expected];
     let mut b = vec![0.0_f32; expected];
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        r.par_chunks_exact_mut(w)
-            .zip(g.par_chunks_exact_mut(w))
-            .zip(b.par_chunks_exact_mut(w))
-            .enumerate()
-            .for_each(|(y, ((rr, gr), br))| {
-                debayer_row(&grid, y, rr, gr, br);
-            });
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        for y in 0..h {
-            let start = y * w;
-            let end = start + w;
-            debayer_row(
-                &grid,
-                y,
-                &mut r[start..end],
-                &mut g[start..end],
-                &mut b[start..end],
-            );
-        }
-    }
+    debayer_bilinear_rows(raw, width, height, pattern, 0, height, &mut r, &mut g, &mut b)?;
 
     metadata.is_mono_source = true;
     AstroImage::from_planes(width, height, r, g, b, ColorSpace::Linear, metadata)
@@ -199,6 +338,59 @@ mod tests {
                     assert!((p[1] - color[1]).abs() < 1e-5, "{pattern:?} at ({x},{y})");
                     assert!((p[2] - color[2]).abs() < 1e-5, "{pattern:?} at ({x},{y})");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn debayer_bilinear_rows_matches_full_pass_across_chunks() {
+        let raw: Vec<f32> = (0..(18 * 14))
+            .map(|i| ((i * 37) % 100) as f32 / 100.0)
+            .collect();
+        let full = debayer_bilinear(&raw, 18, 14, BayerPattern::Rggb, ImageMetadata::default()).unwrap();
+        let mut r = vec![0.0_f32; 18 * 14];
+        let mut g = vec![0.0_f32; 18 * 14];
+        let mut b = vec![0.0_f32; 18 * 14];
+        for (y0, y1) in [(0_u32, 5_u32), (5, 11), (11, 14)] {
+            let s = y0 as usize * 18;
+            let e = y1 as usize * 18;
+            debayer_bilinear_rows(
+                &raw,
+                18,
+                14,
+                BayerPattern::Rggb,
+                y0,
+                y1,
+                &mut r[s..e],
+                &mut g[s..e],
+                &mut b[s..e],
+            )
+            .unwrap();
+        }
+        assert_eq!(r, full.r);
+        assert_eq!(g, full.g);
+        assert_eq!(b, full.b);
+    }
+
+    #[test]
+    fn debayer_superpixel_2x2_preserves_color_for_all_patterns() {
+        let color = [0.65_f32, 0.42, 0.18];
+        for pattern in [
+            BayerPattern::Rggb,
+            BayerPattern::Bggr,
+            BayerPattern::Grbg,
+            BayerPattern::Gbrg,
+        ] {
+            let raw = make_solid_cfa(16, 12, pattern, color);
+            let mut r = [0.0_f32; 8 * 6];
+            let mut g = [0.0_f32; 8 * 6];
+            let mut b = [0.0_f32; 8 * 6];
+            debayer_superpixel_2x2_rows(&raw, 16, 12, pattern, 0, 3, &mut r[..24], &mut g[..24], &mut b[..24]).unwrap();
+            debayer_superpixel_2x2_rows(&raw, 16, 12, pattern, 3, 6, &mut r[24..], &mut g[24..], &mut b[24..]).unwrap();
+            for i in 0..(8 * 6) {
+                assert!((r[i] - color[0]).abs() < 1e-5, "{pattern:?} r[{i}]={}", r[i]);
+                assert!((g[i] - color[1]).abs() < 1e-5, "{pattern:?} g[{i}]={}", g[i]);
+                assert!((b[i] - color[2]).abs() < 1e-5, "{pattern:?} b[{i}]={}", b[i]);
             }
         }
     }

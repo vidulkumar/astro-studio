@@ -95,6 +95,14 @@ async function verifyLandingAndGuidesDesktop() {
       assert(src && src.includes(`s${pad}.jpg`), `expected s${pad}.jpg, got ${src}`);
       const pi = await page.textContent("#map_pi");
       assert(pi && pi.trim().length > 2, `missing PixInsight equivalent at step ${pad}`);
+      const why = await page.textContent("#step_why");
+      assert(why && why.trim().length > 10, `missing plain-English #step_why at step ${pad}`);
+      const learnHref = await page.getAttribute("#step_learn_link", "href");
+      const learnTarget = await page.getAttribute("#step_learn_link", "target");
+      assert(
+        learnHref && learnHref.startsWith("https://") && learnTarget === "_blank",
+        `expected external https _blank #step_learn_link at step ${pad}, got ${learnHref} (${learnTarget})`,
+      );
     }
     await page.click(`.step-num-btn[data-step="7"]`);
     await page.waitForTimeout(200);
@@ -174,53 +182,54 @@ async function verifyDesktopStudioUploads() {
     await page.waitForFunction(() => document.body.dataset.astroReady === "1", undefined, {
       timeout: 30000,
     });
-    await page.mouse.click(684, 395);
-    await page.waitForTimeout(300);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === false &&
+        window.__astroUi.uploadState === "idle" &&
+        Array.isArray(window.__astroUi.rects?.empty_upload_btn),
+      undefined,
+      { timeout: 15000 },
+    );
 
     const shotDefault = await page.screenshot();
     saveShot(OUT_DIR, "ux_05_studio_modern_desktop.png", shotDefault);
 
-    // Switch intentionally to Step 1 (near-black Exposure) BEFORE uploading a FITS file
-    // to verify upload automatically jumps to Auto-STF and displays the uploaded data visibly!
-    await page.mouse.click(...FILMSTRIP_14.step1);
-    await page.waitForTimeout(400);
-
     const fitsBuf = buildSyntheticBayerFits(160, 120);
-    let chooserTriggered = false;
-    page.once("filechooser", async (chooser) => {
-      chooserTriggered = true;
-      await chooser.setFiles({
-        name: "uploaded_from_button.fits",
-        mimeType: "application/fits",
-        buffer: Buffer.from(fitsBuf),
-      });
+    const emptyBtnRect = await page.evaluate(() => window.__astroUi.rects.empty_upload_btn);
+    const [fitsChooser] = await Promise.all([
+      page.waitForEvent("filechooser", { timeout: 10000 }),
+      page.mouse.click(
+        emptyBtnRect[0] + emptyBtnRect[2] * 0.5,
+        emptyBtnRect[1] + emptyBtnRect[3] * 0.5,
+      ),
+    ]);
+    await fitsChooser.setFiles({
+      name: "uploaded_from_button.fits",
+      mimeType: "application/fits",
+      buffer: Buffer.from(fitsBuf),
     });
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === true &&
+        window.__astroUi.uploadState === "ready",
+      undefined,
+      { timeout: 30000 },
+    );
 
-    // Scan top bar around Upload Image button until filechooser opens cleanly.
-    for (let x = 410; x <= 530; x += 15) {
-      await page.mouse.click(x, 21);
-      await page.waitForTimeout(220);
-      if (chooserTriggered) {
-        console.log(`Desktop 'Upload Image' button triggered filechooser at x=${x}`);
-        break;
-      }
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
-    }
-    assert(chooserTriggered, "Desktop 'Upload Image' button must open native filechooser synchronously");
-
-    await page.waitForTimeout(1600);
+    await page.waitForTimeout(500);
     const shotUploadedFits = await page.screenshot();
     saveShot(OUT_DIR, "ux_06_studio_uploaded_fits.png", shotUploadedFits);
     const fitsTop = cropStats(shotUploadedFits, 480, 150, 880, 310);
     const fitsBot = cropStats(shotUploadedFits, 480, 440, 880, 600);
-    const diffVsRho = cropMeanAbsDiff(shotDefault, shotUploadedFits, 300, 120, 1080, 680);
-    console.log("Desktop button-uploaded FITS:", { fitsTop, fitsBot, diffVsRho });
+    const diffVsEmpty = cropMeanAbsDiff(shotDefault, shotUploadedFits, 300, 120, 1080, 680);
+    console.log("Desktop button-uploaded FITS:", { fitsTop, fitsBot, diffVsEmpty });
     assert(
       fitsTop.meanR > fitsTop.meanB + 15 && fitsBot.meanB > fitsBot.meanR + 15,
       `expected visible top-red/bottom-blue uploaded FITS instead of blank screen: ${JSON.stringify({ fitsTop, fitsBot })}`,
     );
-    assert(diffVsRho > 10, `expected uploaded image to replace sample on canvas, diff=${diffVsRho}`);
+    assert(diffVsEmpty > 10, `expected uploaded image to replace empty card on canvas, diff=${diffVsEmpty}`);
 
     // Upload a WebP image (exercises browser createImageBitmap fallback!) via top-bar button
     const webpBytes = await page.evaluate(async () => {
@@ -236,25 +245,34 @@ async function verifyDesktopStudioUploads() {
       return Array.from(new Uint8Array(await blob.arrayBuffer()));
     });
 
-    let webpChooser = false;
-    page.once("filechooser", async (chooser) => {
-      webpChooser = true;
-      await chooser.setFiles({
-        name: "phone_nightscape.webp",
-        mimeType: "image/webp",
-        buffer: Buffer.from(webpBytes),
-      });
+    await page.waitForFunction(
+      () => Array.isArray(window.__astroUi?.rects?.top_upload_btn),
+      undefined,
+      { timeout: 10000 },
+    );
+    const topBtnRect = await page.evaluate(() => window.__astroUi.rects.top_upload_btn);
+    const [webpChooser] = await Promise.all([
+      page.waitForEvent("filechooser", { timeout: 10000 }),
+      page.mouse.click(
+        topBtnRect[0] + topBtnRect[2] * 0.5,
+        topBtnRect[1] + topBtnRect[3] * 0.5,
+      ),
+    ]);
+    await webpChooser.setFiles({
+      name: "phone_nightscape.webp",
+      mimeType: "image/webp",
+      buffer: Buffer.from(webpBytes),
     });
-    for (let x = 410; x <= 530; x += 15) {
-      await page.mouse.click(x, 21);
-      await page.waitForTimeout(200);
-      if (webpChooser) break;
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
-    }
-    assert(webpChooser, "Second 'Upload Image' click should trigger filechooser for WebP");
 
-    await page.waitForTimeout(1600);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.loadedName === "phone_nightscape.webp" &&
+        window.__astroUi.uploadState === "ready",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.waitForTimeout(500);
     const shotWebp = await page.screenshot();
     const leftWebp = cropStats(shotWebp, 350, 220, 560, 520);
     const rightWebp = cropStats(shotWebp, 800, 220, 1010, 520);
@@ -274,11 +292,21 @@ async function verifyDesktopStudioUploads() {
         canvas.dispatchEvent(new DragEvent(ev, { bubbles: true, cancelable: true, dataTransfer: dt }));
       }
     });
-    await page.waitForTimeout(800);
+    await page.waitForFunction(
+      () => window.__astroUi && typeof window.__astroUi.uploadError === "string" && window.__astroUi.uploadError.length > 0,
+      undefined,
+      { timeout: 10000 },
+    );
+    await page.waitForTimeout(300);
     const shotErrBanner = await page.screenshot();
     saveShot(OUT_DIR, "ux_07_studio_error_banner.png", shotErrBanner);
+    const errState = await page.evaluate(() => ({
+      uploadState: window.__astroUi.uploadState,
+      uploadError: window.__astroUi.uploadError,
+    }));
     const bannerDiff = cropMeanAbsDiff(shotWebp, shotErrBanner, 250, 48, 860, 100);
-    console.log("Unsupported .cr3 error banner diff:", bannerDiff.toFixed(2));
+    console.log("Unsupported .cr3 error banner diff:", bannerDiff.toFixed(2), errState);
+    assert(errState.uploadState === "ready", `expected WebP to remain active, got ${errState.uploadState}`);
     assert(bannerDiff > 3.0, `expected visible error banner when unsupported file fails, diff=${bannerDiff}`);
 
     assert(pageErrors.length === 0, `desktop studio upload pageErrors: ${pageErrors.join("; ")}`);
@@ -299,32 +327,43 @@ async function verifyMobileStudioUploadAndHomeHandoff() {
     await page.waitForFunction(() => document.body.dataset.astroReady === "1", undefined, {
       timeout: 30000,
     });
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === false &&
+        window.__astroUi.uploadState === "idle" &&
+        Boolean(window.__astroUi.rects?.empty_upload_btn || window.__astroUi.rects?.mobile_upload_btn),
+      undefined,
+      { timeout: 15000 },
+    );
     const beforeMobile = await page.screenshot();
 
     const fitsBuf = buildSyntheticBayerFits(120, 90, [0.05, 0.55, 0.05], [0.65, 0.05, 0.05]);
-    let mobileChooser = false;
-    page.once("filechooser", async (chooser) => {
-      mobileChooser = true;
-      await chooser.setFiles({
-        name: "mobile_sub.fits",
-        mimeType: "application/fits",
-        buffer: Buffer.from(fitsBuf),
-      });
+    const mobileBtnRect = await page.evaluate(
+      () => window.__astroUi.rects.empty_upload_btn || window.__astroUi.rects.mobile_upload_btn,
+    );
+    const [mobileChooser] = await Promise.all([
+      page.waitForEvent("filechooser", { timeout: 10000 }),
+      page.touchscreen.tap(
+        mobileBtnRect[0] + mobileBtnRect[2] * 0.5,
+        mobileBtnRect[1] + mobileBtnRect[3] * 0.5,
+      ),
+    ]);
+    await mobileChooser.setFiles({
+      name: "mobile_sub.fits",
+      mimeType: "application/fits",
+      buffer: Buffer.from(fitsBuf),
     });
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === true &&
+        window.__astroUi.uploadState === "ready",
+      undefined,
+      { timeout: 30000 },
+    );
 
-    for (let x = 165; x <= 265; x += 15) {
-      await page.touchscreen.tap(x, 20);
-      await page.waitForTimeout(220);
-      if (mobileChooser) {
-        console.log(`Mobile 'Upload' button triggered filechooser at x=${x}`);
-        break;
-      }
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(60);
-    }
-    assert(mobileChooser, "Mobile top-bar 'Upload' button must open native filechooser");
-
-    await page.waitForTimeout(1600);
+    await page.waitForTimeout(450);
     const afterMobile = await page.screenshot();
     saveShot(OUT_DIR, "ux_08_studio_mobile_upload.png", afterMobile);
     const mobDiff = cropMeanAbsDiff(beforeMobile, afterMobile, 20, 120, 370, 720);
@@ -350,11 +389,13 @@ async function verifyMobileStudioUploadAndHomeHandoff() {
     await p2.waitForFunction(
       () =>
         document.getElementById("loading_overlay")?.style?.display === "none" &&
+        window.__astroUi?.hasImage === true &&
+        window.__astroUi?.uploadState === "ready" &&
         document.body.dataset.astroReady === "1",
       undefined,
       { timeout: 60000 },
     );
-    await p2.waitForTimeout(1200);
+    await p2.waitForTimeout(800);
     const shotHandoff = await p2.screenshot();
     const center = cropStats(shotHandoff, 580, 300, 780, 480);
     console.log("Homepage -> Studio handoff canvas center (M42):", center);

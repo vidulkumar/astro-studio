@@ -15,6 +15,8 @@ mod state;
 mod theme;
 mod top_bar;
 mod ui_probe;
+mod upload_job;
+mod upload_ui;
 mod viewport_panel;
 mod widgets;
 
@@ -53,7 +55,7 @@ fn main() {
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .expect("#astro_canvas must be an HtmlCanvasElement");
 
-        set_load_stage(&window, 88.0, "Initializing WebGPU / WebGL2 darkroom...");
+        set_load_stage(&window, 92.0, "Initializing WebGPU / WebGL2 darkroom...");
 
         let start_result = eframe::WebRunner::new()
             .start(

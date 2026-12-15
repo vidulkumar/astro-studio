@@ -44,13 +44,53 @@ impl UiProbe {
             MobileTab::Compare => "compare",
             MobileTab::Journey => "journey",
         };
+        let upload_state = if app.upload_job.is_some() {
+            "loading"
+        } else if app.upload_error.is_some() && app.full_image.is_none() {
+            "error"
+        } else if app.full_image.is_some() {
+            "ready"
+        } else {
+            "idle"
+        };
+        let (upload_pct, upload_stage, upload_exp, upload_rem) =
+            if let Some(snap) = &app.last_upload_snapshot {
+                (
+                    (snap.fraction * 100.0).round() as u32,
+                    snap.stage_label.as_str(),
+                    snap.expected_sec,
+                    snap.remaining_sec,
+                )
+            } else if app.full_image.is_some() {
+                (100, "", 0.0, 0.0)
+            } else {
+                (0, "", 0.0, 0.0)
+            };
+        let loaded_name = app
+            .full_image
+            .as_ref()
+            .map(|i| i.metadata.name.as_str())
+            .unwrap_or("");
+        let upload_err = app
+            .upload_error
+            .as_ref()
+            .map(|e| e.message.as_str())
+            .unwrap_or("");
 
         let _ = write!(
             out,
-            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"activeStep\":{},\"activeStepName\":\"{}\",\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
+            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepName\":\"{}\",\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
             is_compact,
             ws,
             tab,
+            app.full_image.is_some(),
+            json_escape(loaded_name),
+            upload_state,
+            upload_pct,
+            json_escape(upload_stage),
+            upload_exp,
+            upload_rem,
+            json_escape(upload_err),
             app.active_step.number(),
             json_escape(app.active_step.name()),
             app.params.stf.enabled,

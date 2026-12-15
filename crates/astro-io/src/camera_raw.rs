@@ -26,16 +26,29 @@ pub fn is_camera_raw_extension(filename: &str) -> bool {
 }
 
 /// Decodes a camera RAW file into a debayered linear `AstroImage` plus its normalized mosaic.
+/// Routes DNG files (by `.dng` extension or TIFF `DNGVersion` tag) to the panic-free pure-Rust
+/// DNG decoder; delegates other vendor RAW formats (CR2, NEF, ARW, ...) to `rawloader`.
 pub fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    let is_dng = filename
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("dng"))
+        || crate::dng::has_dng_version_tag(bytes);
+    if is_dng {
+        return crate::dng::decode_dng(bytes, filename, None);
+    }
+    decode_camera_raw_via_rawloader(bytes, filename)
+}
+
+pub fn decode_camera_raw_via_rawloader(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
     let raw = rawloader::decode(&mut Cursor::new(bytes))
         .map_err(|err| IoError::CameraRaw(err.to_string()))?;
 
     let crop = CropWindow::from_raw(&raw)?;
-    let samples = normalized_samples(&raw)?;
+    validate_raw_len(&raw)?;
     let mut metadata = raw_metadata(&raw, filename);
 
     if raw.cpp == 3 {
-        return linear_rgb_image(&raw, &crop, &samples, metadata);
+        return linear_rgb_image(&raw, &crop, metadata);
     }
     if raw.cpp != 1 {
         return Err(IoError::CameraRaw(format!(
@@ -44,8 +57,9 @@ pub fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, Io
         )));
     }
 
+    let levels = ChannelLevels::from_raw(&raw);
     if raw.is_monochrome() {
-        let mono = crop.extract_plane(&samples, raw.width, |_, _, v| v);
+        let mono = crop.extract_plane(&raw, |_, _, v| levels.normalize(0, v).min(1.0));
         let image = AstroImage::from_mono(crop.width, crop.height, mono, ColorSpace::Linear, metadata)?;
         return Ok(LoadedImage {
             image,
@@ -61,9 +75,8 @@ pub fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, Io
         ))
     })?;
 
-    let levels = ChannelLevels::from_raw(&raw);
     let wb = white_balance_gains(raw.wb_coeffs);
-    let mosaic = crop.extract_plane(&samples, raw.width, |row, col, v| {
+    let mosaic = crop.extract_plane(&raw, |row, col, v| {
         let color = cfa.color_at(row, col).min(3);
         (levels.normalize(color, v) * wb[color]).clamp(0.0, 1.0)
     });
@@ -105,17 +118,31 @@ impl CropWindow {
 
     /// Copies the cropped single-component plane, mapping each sample with `(row, col, value)`
     /// where `row`/`col` are relative to the cropped origin (matching `cropped_cfa`).
-    fn extract_plane(
-        &self,
-        samples: &[f32],
-        stride: usize,
-        map: impl Fn(usize, usize, f32) -> f32,
-    ) -> Vec<f32> {
+    fn extract_plane(&self, raw: &RawImage, map: impl Fn(usize, usize, f32) -> f32) -> Vec<f32> {
         let (w, h) = (self.width as usize, self.height as usize);
         let mut out = Vec::with_capacity(w * h);
-        for row in 0..h {
-            let base = (row + self.top) * stride + self.left;
-            out.extend(samples[base..base + w].iter().enumerate().map(|(col, &v)| map(row, col, v)));
+        match &raw.data {
+            RawImageData::Integer(data) => {
+                for row in 0..h {
+                    let base = (row + self.top) * raw.width + self.left;
+                    out.extend(
+                        data[base..base + w]
+                            .iter()
+                            .enumerate()
+                            .map(|(col, &v)| map(row, col, f32::from(v))),
+                    );
+                }
+            }
+            RawImageData::Float(data) => {
+                let white = f32::from(raw.whitelevels[0].max(1));
+                for row in 0..h {
+                    let base = (row + self.top) * raw.width + self.left;
+                    out.extend(data[base..base + w].iter().enumerate().map(|(col, &v)| {
+                        let s = if v.is_finite() { v * white } else { 0.0 };
+                        map(row, col, s)
+                    }));
+                }
+            }
         }
         out
     }
@@ -143,41 +170,44 @@ impl ChannelLevels {
     }
 }
 
-fn normalized_samples(raw: &RawImage) -> Result<Vec<f32>, IoError> {
+fn validate_raw_len(raw: &RawImage) -> Result<(), IoError> {
     let expected = raw.width * raw.height * raw.cpp;
-    let samples: Vec<f32> = match &raw.data {
-        RawImageData::Integer(data) => data.iter().map(|&v| f32::from(v)).collect(),
-        // Float DNGs are already normalized, so rescale them onto the integer white level.
-        RawImageData::Float(data) => {
-            let white = f32::from(raw.whitelevels[0].max(1));
-            data.iter()
-                .map(|&v| if v.is_finite() { v * white } else { 0.0 })
-                .collect()
-        }
+    let actual = match &raw.data {
+        RawImageData::Integer(data) => data.len(),
+        RawImageData::Float(data) => data.len(),
     };
-    if samples.len() < expected {
-        return Err(IoError::TruncatedData {
-            expected,
-            actual: samples.len(),
-        });
+    if actual < expected {
+        return Err(IoError::TruncatedData { expected, actual });
     }
-    Ok(samples)
+    Ok(())
 }
 
 fn linear_rgb_image(
     raw: &RawImage,
     crop: &CropWindow,
-    samples: &[f32],
     metadata: ImageMetadata,
 ) -> Result<LoadedImage, IoError> {
     let levels = ChannelLevels::from_raw(raw);
     let (w, h) = (crop.width as usize, crop.height as usize);
     let mut planes = [vec![0.0; w * h], vec![0.0; w * h], vec![0.0; w * h]];
+    let sample_at = |idx: usize| -> f32 {
+        match &raw.data {
+            RawImageData::Integer(data) => f32::from(data[idx]),
+            RawImageData::Float(data) => {
+                let v = data[idx];
+                if v.is_finite() {
+                    v * f32::from(raw.whitelevels[0].max(1))
+                } else {
+                    0.0
+                }
+            }
+        }
+    };
     for row in 0..h {
         for col in 0..w {
             let src = ((row + crop.top) * raw.width + col + crop.left) * 3;
             for (c, plane) in planes.iter_mut().enumerate() {
-                plane[row * w + col] = levels.normalize(c, samples[src + c]).min(1.0);
+                plane[row * w + col] = levels.normalize(c, sample_at(src + c)).min(1.0);
             }
         }
     }

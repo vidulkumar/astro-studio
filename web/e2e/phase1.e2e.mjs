@@ -13,7 +13,7 @@ const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
 async function main() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
 
   try {
     // Focus the central GPU viewport canvas (Studio viewport: x 238..1130, y 42..748).

@@ -56,7 +56,7 @@ async function main() {
     "missing COEP header on /api/health",
   );
 
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
 
   try {
     // 1. Verify OPFS checkpoint cache persisted raw Step 1 FITS automatically

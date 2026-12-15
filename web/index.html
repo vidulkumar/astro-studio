@@ -3,11 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Astro Studio — Browser &amp; Native Darkroom for Astrophotography</title>
+    <meta name="theme-color" content="#0a0b0e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Astro Studio" />
+    <title>Astro Studio — Beginner-Friendly Astrophotography Darkroom</title>
     <meta
       name="description"
-      content="Open FITS, FITS.GZ, XISF, Camera RAW (DNG/CR2/NEF/ARW), and 16/32-bit TIFF locally. Step-by-step 00-15 pipeline mapped to PixInsight &amp; Siril, deterministic non-AI diagnostics, filter guide, plate-solving tools, and free practice data."
+      content="Edit night-sky photos right in your browser or install as a desktop/phone app. Plain-English guide to every step from raw sensor file to final deep-sky master."
     />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/assets/icons/favicon.svg" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
     <link rel="stylesheet" href="/landing.css" />
     <script defer src="/file_bridge.js"></script>
   </head>
@@ -26,11 +33,12 @@
           <span class="brand-name">ASTRO STUDIO</span>
         </a>
         <nav class="nav-links" aria-label="Primary navigation">
-          <a href="#pipeline">Pipeline 0–15</a>
-          <a href="#troubleshoot">Troubleshoot</a>
+          <a href="#pipeline">15-Step Guide</a>
+          <a href="#troubleshoot">Fix Photos</a>
           <a href="#filters">Filters</a>
-          <a href="#datasets">Raw Data</a>
-          <a href="#resources">Tools</a>
+          <a href="#datasets">Free Photos</a>
+          <a href="#resources">Sky Tools</a>
+          <button class="btn btn-ghost btn-sm" id="nav_install_btn" type="button" data-install-app>Install App</button>
           <a class="btn btn-primary btn-sm" href="/studio" data-launch-studio>Launch Studio &rarr;</a>
         </nav>
       </div>
@@ -39,42 +47,52 @@
     <main class="container">
       <section class="hero">
         <div class="hero-copy">
-          <div class="eyebrow">Local Planar f32 Darkroom &bull; Zero Server Upload</div>
-          <h1>Calibrate &amp; stretch deep-sky masters right on your device.</h1>
+          <div class="eyebrow">Runs 100% Locally on Your Device &bull; Installable Chrome App</div>
+          <h1>Edit your night-sky photos clearly, one step at a time.</h1>
           <p class="lead">
-            Open unstretched <code>FITS</code>, <code>FITS.GZ</code>, PixInsight <code>XISF</code>,
-            DSLR/mirrorless Camera RAW (<code>DNG/CR2/NEF/ARW</code>), <code>TIFF</code>, or
-            <code>PNG/JPEG</code> directly in your browser or phone. Move step by step from Step 00 raw
-            sensor data to a finished 16/32-bit image—with every tool mapped to PixInsight, Siril,
-            and Photoshop equivalents plus deterministic, non-AI diagnostics.
+            Open phone/DSLR raw photos (<code>DNG/CR2/NEF/ARW</code>), telescope science files
+            (<code>FITS</code>, <code>FITS.GZ</code>, <code>XISF</code>), <code>TIFF</code>, or
+            <code>PNG/JPEG</code> right on your computer or phone — with zero uploads to any server.
+            Learn what each editing step actually does in plain English before you drag a single slider.
           </p>
 
           <div class="hero-actions">
-            <a class="btn btn-primary btn-lg" href="/studio" data-launch-studio>Launch Studio &rarr;</a>
-            <button class="btn btn-secondary btn-lg" id="home_upload_btn" type="button">Open Your Image</button>
+            <a class="btn btn-primary btn-lg" href="/studio" data-launch-studio>Open Studio &rarr;</a>
+            <button class="btn btn-secondary btn-lg" id="home_upload_btn" type="button">Upload Your Image</button>
             <input id="home_upload_input" type="file" hidden />
-            <a class="btn btn-ghost btn-lg" href="#datasets">Free Raw Data</a>
+            <button class="btn btn-ghost btn-lg" id="install_app_btn" type="button" data-install-app>Install Chrome App</button>
+            <a class="btn btn-ghost btn-lg" href="#datasets">Free Practice Files</a>
           </div>
           <p class="upload-note" id="home_upload_status">
-            Accepts <code>.fits</code>, <code>.fits.gz</code>, <code>.xisf</code>, <code>.dng/.cr2/.nef/.arw</code>, <code>.tif</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code> — processed locally in memory.
+            Accepts <code>.dng/.cr2/.nef/.arw</code>, <code>.fits</code>, <code>.fits.gz</code>, <code>.xisf</code>, <code>.tif</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code> — processed privately on your device.
           </p>
+          <div class="upload-progress" id="home_upload_progress" hidden>
+            <div class="upload-progress-top">
+              <strong id="home_upload_stage">Reading file...</strong>
+              <span class="mono-index" id="home_upload_pct">0%</span>
+            </div>
+            <div class="upload-progress-track">
+              <div class="upload-progress-fill" id="home_upload_fill"></div>
+            </div>
+            <div class="upload-progress-meta" id="home_upload_eta">Preparing upload...</div>
+          </div>
 
           <dl class="hero-specs">
             <div class="spec-item">
-              <dt>Pipeline</dt>
-              <dd>00 &rarr; 15 Branching DAG</dd>
+              <dt>1. Beginner Friendly</dt>
+              <dd>Every step explained plainly + external guides</dd>
             </div>
             <div class="spec-item">
-              <dt>Decoders</dt>
-              <dd>FITS, XISF (lz4/zlib), 22 RAWs</dd>
+              <dt>2. All Formats Ready</dt>
+              <dd>FITS, FITS.GZ, XISF, DNG &amp; 21 Camera RAWs</dd>
             </div>
             <div class="spec-item">
-              <dt>Diagnostics</dt>
-              <dd>Deterministic (Zero AI Required)</dd>
+              <dt>3. Works Offline</dt>
+              <dd>Installable Chrome / Android / Desktop PWA</dd>
             </div>
             <div class="spec-item">
-              <dt>Export</dt>
-              <dd>16-bit TIFF/PNG &bull; 32-bit XISF</dd>
+              <dt>4. High-Bit Export</dt>
+              <dd>Save 16-bit TIFF/PNG &bull; 32-bit XISF &bull; JPEG</dd>
             </div>
           </dl>
         </div>
@@ -130,17 +148,48 @@
         </div>
       </section>
 
+      <nav class="quick-nav" aria-label="Homepage guide directory">
+        <a class="quick-card" href="#pipeline">
+          <span class="quick-num">SECTION 01</span>
+          <strong>Beginner 00&ndash;15 Step Guide</strong>
+          <span>Plain-English walkthrough of every edit + external tutorials</span>
+        </a>
+        <a class="quick-card" href="#troubleshoot">
+          <span class="quick-num">SECTION 02</span>
+          <strong>Fix Common Photo Issues</strong>
+          <span>Green tint, orange light glow, dark corners, egg-shaped stars</span>
+        </a>
+        <a class="quick-card" href="#filters">
+          <span class="quick-num">SECTION 03</span>
+          <strong>Which Filter Should I Buy?</strong>
+          <span>Interactive 3-click advisor for city, suburban, or dark skies</span>
+        </a>
+        <a class="quick-card" href="#datasets">
+          <span class="quick-num">SECTION 04 &ndash; 05</span>
+          <strong>Free Practice Files &amp; Sky Tools</strong>
+          <span>Real telescope FITS/DNG files + plate solving &amp; weather planners</span>
+        </a>
+      </nav>
+
       <section class="section" id="pipeline">
         <div class="section-head">
-          <div class="section-kicker">01 / PIPELINE &amp; SOFTWARE MAP</div>
-          <h2>Every stage from Step 00 Raw Sensor to Step 15 Master</h2>
+          <div class="section-kicker">01 / STEP-BY-STEP BEGINNER GUIDE (00 &rarr; 15)</div>
+          <h2>How a nearly black night-sky photo turns into a crisp deep-sky image</h2>
           <p>
-            Select any step from 00 to 15 to inspect the actual intermediate frame from Astro Studio&rsquo;s
-            pure-Rust engine alongside its direct equivalent in PixInsight, Siril, Photoshop/GIMP, and GraXpert.
+            Click any numbered step below to see real before/during/after previews, read what it
+            does in everyday language, check the matching button in PixInsight or Siril, or open
+            a detailed reference tutorial.
           </p>
         </div>
 
         <div class="step-explorer">
+          <div class="chapter-pills">
+            <div class="chapter-pill"><strong>00&ndash;03</strong>Prepare &amp; Preview</div>
+            <div class="chapter-pill"><strong>04&ndash;06</strong>Clean Sky &amp; Balance Color</div>
+            <div class="chapter-pill"><strong>07&ndash;11</strong>Lift Stars &amp; Reveal Nebulae</div>
+            <div class="chapter-pill"><strong>12&ndash;15</strong>Put Stars Back &amp; Save</div>
+          </div>
+
           <div class="step-rail" id="step_rail" role="tablist" aria-label="Pipeline steps 00 to 15">
             <button class="step-num-btn is-active" type="button" data-step="0">00</button>
             <button class="step-num-btn" type="button" data-step="1">01</button>
@@ -175,17 +224,18 @@
             </div>
 
             <div class="step-info">
-              <h3 id="step_title">00. Raw Sensor Exposure</h3>
+              <h3 id="step_title">00. Straight From Your Camera</h3>
               <p class="step-desc" id="step_desc"></p>
+              <p class="step-why" id="step_why"></p>
 
               <div class="rosetta-grid">
                 <div class="rosetta-box">
                   <span class="rosetta-label">PixInsight Equivalent</span>
-                  <strong id="map_pi">ImageCalibration / Blink</strong>
+                  <strong id="map_pi">Blink / SubframeSelector</strong>
                 </div>
                 <div class="rosetta-box">
                   <span class="rosetta-label">Siril Equivalent</span>
-                  <strong id="map_siril">Conversion / Sequence Inspect</strong>
+                  <strong id="map_siril">Histogram View (Linear)</strong>
                 </div>
                 <div class="rosetta-box">
                   <span class="rosetta-label">Photoshop / GIMP</span>
@@ -193,11 +243,23 @@
                 </div>
                 <div class="rosetta-box">
                   <span class="rosetta-label">Free / Specialist Tools</span>
-                  <strong id="map_other">FITS Liberator / ASIFitsView</strong>
+                  <strong id="map_other">ASIFitsView / FITS Liberator</strong>
                 </div>
               </div>
 
               <div class="step-watchout" id="step_watchout"></div>
+              <div class="step-learn-row">
+                <a
+                  id="step_learn_link"
+                  class="step-learn-link"
+                  href="https://en.wikipedia.org/wiki/Raw_image_format"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Learn how camera RAW files store light (Wikipedia) &#8599;
+                </a>
+                <a class="btn btn-sm btn-secondary" href="/studio" data-launch-studio>Try in Studio &rarr;</a>
+              </div>
             </div>
           </div>
         </div>
@@ -245,26 +307,26 @@
                   <th>Astro Studio Stage</th>
                   <th>PixInsight</th>
                   <th>Siril</th>
-                  <th>Photoshop / GIMP / Other</th>
+                  <th>Deep-Dive Guide</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td><code>00</code></td><td>Raw Sensor Frame</td><td>Blink / SubframeSelector</td><td>Sequence / Histogram View</td><td>ASIFitsView / FITS Liberator</td></tr>
-                <tr><td><code>01</code></td><td>Single Exposure &amp; Debayer</td><td>Debayer / Raw Format Explorer</td><td>Conversion / Demosaic</td><td>Camera Raw / RawTherapee</td></tr>
-                <tr><td><code>02</code></td><td>Calibration &amp; Stacking</td><td>WBPP / ImageIntegration</td><td>Registration + Winsorized Stack</td><td>DeepSkyStacker / ASTAP</td></tr>
-                <tr><td><code>03</code></td><td>Auto Stretch (STF)</td><td>ScreenTransferFunction (STF)</td><td>AutoStretch Preview Mode</td><td>Temp Levels Layer (View Only)</td></tr>
-                <tr><td><code>04</code></td><td>Background Extraction</td><td>DBE / ABE</td><td>Background Extraction (RBF/Poly)</td><td>GraXpert / GradientXTerminator</td></tr>
-                <tr><td><code>05</code></td><td>Star PSF Correction</td><td>BlurXTerminator / Morphological</td><td>PSF / Star Resynthesis</td><td>Cosmic Clarity / Minimum Filter</td></tr>
-                <tr><td><code>06</code></td><td>Colour Calibration</td><td>BackgroundNeut + SPCC</td><td>Photometric Color Cal (PCC)</td><td>ASTAP PCC / Gray Eyedropper</td></tr>
-                <tr><td><code>07</code></td><td>Star Removal (Fork)</td><td>StarXTerminator / StarNet2</td><td>Star Processing &rarr; StarNet++</td><td>StarNet++ CLI (Subtract Layer)</td></tr>
-                <tr><td><code>08</code></td><td>Deconvolution</td><td>Deconvolution (RL)</td><td>Richardson-Lucy Deconv</td><td>Smart Sharpen / Cosmic Clarity</td></tr>
-                <tr><td><code>09</code></td><td>Wavelet / ONNX Denoise</td><td>MLT / NoiseXTerminator</td><td>Noise Reduction (Wavelets)</td><td>GraXpert Denoise / Camera Raw NR</td></tr>
-                <tr><td><code>10</code></td><td>GHS Stretch</td><td>GeneralizedHyperbolicStretch</td><td>Generalized Hyperbolic Stretch</td><td>Iterative Levels &amp; Curves</td></tr>
-                <tr><td><code>11</code></td><td>Local Contrast (CLAHE)</td><td>LocalHistogramEqualization</td><td>CLAHE Local Contrast</td><td>Clarity / Darktable Local Contrast</td></tr>
-                <tr><td><code>12</code></td><td>Star Recomposition</td><td>PixelMath Screen Blend</td><td>Star Recomposition</td><td>Screen Blend Layer</td></tr>
-                <tr><td><code>13</code></td><td>Adaptive Vibrance</td><td>ColorSaturation / Curves S</td><td>Color Saturation</td><td>Vibrance / HSL Saturation</td></tr>
-                <tr><td><code>14</code></td><td>SCNR Green Removal</td><td>SCNR (Green, Average Neutral)</td><td>Remove Green Noise</td><td>HLVG Plugin (PS)</td></tr>
-                <tr><td><code>15</code></td><td>Curves, Crop &amp; Export</td><td>CurvesTransformation + DynamicCrop</td><td>Curves + Crop + Save</td><td>Curves + Levels + Export</td></tr>
+                <tr><td><code>00</code></td><td>Raw Sensor Frame</td><td>Blink / SubframeSelector</td><td>Sequence / Histogram View</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/Raw_image_format" target="_blank" rel="noopener noreferrer">RAW Format Guide &#8599;</a></td></tr>
+                <tr><td><code>01</code></td><td>Single Exposure &amp; Debayer</td><td>Debayer / Raw Format Explorer</td><td>Conversion / Demosaic</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/Demosaicing" target="_blank" rel="noopener noreferrer">Bayer Demosaicing &#8599;</a></td></tr>
+                <tr><td><code>02</code></td><td>Calibration &amp; Stacking</td><td>WBPP / ImageIntegration</td><td>Registration + Winsorized Stack</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/preprocessing/stacking.html" target="_blank" rel="noopener noreferrer">Siril Stacking Docs &#8599;</a></td></tr>
+                <tr><td><code>03</code></td><td>Auto Stretch (STF)</td><td>ScreenTransferFunction (STF)</td><td>AutoStretch Preview Mode</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/stretching.html" target="_blank" rel="noopener noreferrer">Siril Stretching &#8599;</a></td></tr>
+                <tr><td><code>04</code></td><td>Background Extraction</td><td>DBE / ABE</td><td>Background Extraction (RBF/Poly)</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/background.html" target="_blank" rel="noopener noreferrer">Background Docs &#8599;</a></td></tr>
+                <tr><td><code>05</code></td><td>Star PSF Correction</td><td>BlurXTerminator / Morphological</td><td>PSF / Star Resynthesis</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/Point_spread_function" target="_blank" rel="noopener noreferrer">Optical PSF Guide &#8599;</a></td></tr>
+                <tr><td><code>06</code></td><td>Colour Calibration</td><td>BackgroundNeut + SPCC</td><td>Photometric Color Cal (PCC)</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/colors.html" target="_blank" rel="noopener noreferrer">Color Calibration &#8599;</a></td></tr>
+                <tr><td><code>07</code></td><td>Star Removal (Fork)</td><td>StarXTerminator / StarNet2</td><td>Star Processing &rarr; StarNet++</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/stars/starnet.html" target="_blank" rel="noopener noreferrer">StarNet Workflow &#8599;</a></td></tr>
+                <tr><td><code>08</code></td><td>Deconvolution</td><td>Deconvolution (RL)</td><td>Richardson-Lucy Deconv</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/deconvolution.html" target="_blank" rel="noopener noreferrer">Deconvolution Docs &#8599;</a></td></tr>
+                <tr><td><code>09</code></td><td>Wavelet / ONNX Denoise</td><td>MLT / NoiseXTerminator</td><td>Noise Reduction (Wavelets)</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/denoising.html" target="_blank" rel="noopener noreferrer">Noise Reduction &#8599;</a></td></tr>
+                <tr><td><code>10</code></td><td>GHS Stretch</td><td>GeneralizedHyperbolicStretch</td><td>Generalized Hyperbolic Stretch</td><td><a class="step-learn-link" href="https://siril.org/tutorials/ghs/" target="_blank" rel="noopener noreferrer">Siril GHS Tutorial &#8599;</a></td></tr>
+                <tr><td><code>11</code></td><td>Local Contrast (CLAHE)</td><td>LocalHistogramEqualization</td><td>CLAHE Local Contrast</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/clahe.html" target="_blank" rel="noopener noreferrer">CLAHE Guide &#8599;</a></td></tr>
+                <tr><td><code>12</code></td><td>Star Recomposition</td><td>PixelMath Screen Blend</td><td>Star Recomposition</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/stars.html" target="_blank" rel="noopener noreferrer">Star Recomposition &#8599;</a></td></tr>
+                <tr><td><code>13</code></td><td>Adaptive Vibrance</td><td>ColorSaturation / Curves S</td><td>Color Saturation</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/HSL_and_HSV" target="_blank" rel="noopener noreferrer">HSL &amp; Vibrance &#8599;</a></td></tr>
+                <tr><td><code>14</code></td><td>SCNR Green Removal</td><td>SCNR (Green, Average Neutral)</td><td>Remove Green Noise</td><td><a class="step-learn-link" href="https://pixinsight.com/doc/legacy/LE/21_noise_reduction/scnr/scnr.html" target="_blank" rel="noopener noreferrer">SCNR Theory &#8599;</a></td></tr>
+                <tr><td><code>15</code></td><td>Curves, Crop &amp; Export</td><td>CurvesTransformation + DynamicCrop</td><td>Curves + Crop + Save</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/Curve_(tonality)" target="_blank" rel="noopener noreferrer">Tonal Curves &#8599;</a></td></tr>
               </tbody>
             </table>
           </div>
@@ -777,9 +839,24 @@
     </main>
 
     <footer class="site-footer">
-      <span>Astro Studio &bull; 100% Client-Side Rust + WebGPU / WebGL2</span>
+      <span>Astro Studio &bull; 100% Client-Side Rust + WebGPU / WebGL2 &bull; Installable PWA</span>
       <a href="/studio">Open Workspace &rarr;</a>
     </footer>
+
+    <div class="install-modal" id="install_modal" hidden role="dialog" aria-modal="true" aria-labelledby="install_modal_title">
+      <div class="install-modal-card">
+        <div class="install-modal-head">
+          <h3 id="install_modal_title">Install Astro Studio as an App</h3>
+          <button class="btn btn-ghost btn-sm" id="install_modal_close" type="button">Close &#10005;</button>
+        </div>
+        <ol class="install-steps">
+          <li><strong>Chrome / Edge (Desktop):</strong> Click the <em>Install Astro Studio</em> icon on the right side of your address bar, or open menu <strong>&vellip; &rarr; Cast, save, and share &rarr; Install page as app</strong>.</li>
+          <li><strong>Android (Chrome):</strong> Tap menu <strong>&vellip; &rarr; Add to Home screen &rarr; Install</strong> for full-screen darkroom editing offline.</li>
+          <li><strong>iPhone / iPad (Safari):</strong> Tap the <strong>Share</strong> icon and choose <strong>Add to Home Screen</strong>.</li>
+        </ol>
+        <a class="btn btn-primary btn-sm" href="/studio" data-launch-studio>Open Workspace Now &rarr;</a>
+      </div>
+    </div>
 
     <script src="/landing.js"></script>
   </body>

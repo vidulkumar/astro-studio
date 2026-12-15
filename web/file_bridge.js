@@ -34,7 +34,83 @@
     }
   }
 
-  function pickImageFile() {
+  async function readFileWithProgress(file, onProgress) {
+    const filename = file.name || "image";
+    const total = Number.isFinite(file.size) ? file.size : 0;
+    const emit = typeof onProgress === "function" ? onProgress : null;
+    const startedAt = performance.now();
+    let lastEmit = 0;
+
+    if (emit) {
+      emit({
+        phase: "reading",
+        filename,
+        loaded: 0,
+        total,
+        pct: 0,
+        startedAt,
+      });
+    }
+
+    if (typeof file.stream === "function") {
+      const reader = file.stream().getReader();
+      let buf = new Uint8Array(Math.max(total, 1));
+      let offset = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const need = offset + value.byteLength;
+        if (need > buf.byteLength) {
+          const grown = new Uint8Array(Math.max(need, buf.byteLength * 2));
+          grown.set(buf.subarray(0, offset));
+          buf = grown;
+        }
+        buf.set(value, offset);
+        offset = need;
+        const now = performance.now();
+        if (emit && now - lastEmit >= 45) {
+          lastEmit = now;
+          const denom = Math.max(total, offset, 1);
+          emit({
+            phase: "reading",
+            filename,
+            loaded: offset,
+            total: Math.max(total, offset),
+            pct: Math.min(99, Math.round((offset / denom) * 100)),
+            startedAt,
+          });
+        }
+      }
+      const bytes = offset === buf.byteLength ? buf : buf.subarray(0, offset);
+      if (emit) {
+        emit({
+          phase: "reading",
+          filename,
+          loaded: bytes.byteLength,
+          total: bytes.byteLength,
+          pct: 100,
+          startedAt,
+        });
+      }
+      return bytes;
+    }
+
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (emit) {
+      emit({
+        phase: "reading",
+        filename,
+        loaded: bytes.byteLength,
+        total: bytes.byteLength,
+        pct: 100,
+        startedAt,
+      });
+    }
+    return bytes;
+  }
+
+  function pickImageFile(onProgress) {
     if (activePickResolve) {
       finishPick(null);
     }
@@ -45,6 +121,7 @@
       activePickResolve = resolve;
       let settled = false;
       let focusTimer = null;
+      let readingStarted = false;
 
       const cleanup = () => {
         input.removeEventListener("change", onChange);
@@ -71,12 +148,17 @@
           done(null);
           return;
         }
+        readingStarted = true;
+        if (focusTimer !== null) {
+          clearTimeout(focusTimer);
+          focusTimer = null;
+        }
         try {
-          const buf = await file.arrayBuffer();
+          const bytes = await readFileWithProgress(file, onProgress);
           done({
             name: file.name || "image",
             mime: file.type || "",
-            bytes: new Uint8Array(buf),
+            bytes,
           });
         } catch (err) {
           done({
@@ -88,7 +170,7 @@
 
       const onWindowFocus = () => {
         focusTimer = setTimeout(() => {
-          if (!settled && (!input.files || input.files.length === 0)) {
+          if (!settled && !readingStarted && (!input.files || input.files.length === 0)) {
             done(null);
           }
         }, 700);
@@ -215,13 +297,24 @@
     });
   }
 
-  async function stageUpload(file) {
+  async function stageUpload(file, onProgress) {
     if (!file) throw new Error("No file selected");
-    const buf = await file.arrayBuffer();
+    const startedAt = performance.now();
+    const bytes = await readFileWithProgress(file, onProgress);
+    if (typeof onProgress === "function") {
+      onProgress({
+        phase: "staging",
+        filename: file.name || "upload.fits",
+        loaded: bytes.byteLength,
+        total: bytes.byteLength,
+        pct: 95,
+        startedAt,
+      });
+    }
     const record = {
       name: file.name || "upload.fits",
       mime: file.type || "",
-      bytes: new Uint8Array(buf),
+      bytes,
       stagedAt: Date.now(),
     };
     const db = await openHandoffDb();
@@ -234,6 +327,16 @@
       });
     } finally {
       db.close();
+    }
+    if (typeof onProgress === "function") {
+      onProgress({
+        phase: "staging",
+        filename: record.name,
+        loaded: bytes.byteLength,
+        total: bytes.byteLength,
+        pct: 100,
+        startedAt,
+      });
     }
     return true;
   }

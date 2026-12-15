@@ -6,7 +6,14 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <meta name="theme-color" content="#0a0b0e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Astro Studio" />
     <title>Astro Studio — Interactive Pipeline Workspace</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/assets/icons/favicon.svg" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
     <link data-trunk rel="copy-file" href="_headers" />
     <link data-trunk rel="copy-file" href="index.html" />
     <link data-trunk rel="copy-file" href="landing.css" />
@@ -14,6 +21,8 @@
     <link data-trunk rel="copy-file" href="file_bridge.js" />
     <link data-trunk rel="copy-file" href="opfs.js" />
     <link data-trunk rel="copy-file" href="ai_onnx.js" />
+    <link data-trunk rel="copy-file" href="manifest.webmanifest" />
+    <link data-trunk rel="copy-file" href="sw.js" />
     <link data-trunk rel="copy-dir" href="assets" />
     <link data-trunk rel="rust" href="../crates/astro-web/Cargo.toml" data-bin="astro-web" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
     <script defer src="/file_bridge.js"></script>
@@ -176,17 +185,17 @@
       </div>
       <div class="shell-body">
         <div class="load-card">
-          <div class="load-preview-wrap">
-            <img id="load_preview_img" src="/assets/samples/rho_stf.jpg" alt="Target preview" />
+          <div class="load-preview-wrap" id="load_preview_wrap">
+            <img id="load_preview_img" alt="Target preview" style="display:none" />
             <div class="load-reticle">
               <div class="spinner"></div>
-              <span class="load-pill" id="load_target_name">Rho Ophiuchi Complex</span>
+              <span class="load-pill" id="load_target_name">Upload-First Local Darkroom</span>
             </div>
           </div>
           <div class="load-track"><div id="load_bar"></div></div>
-          <div id="load_status">Downloading Astro Engine (WASM + WebGPU/WebGL2)...</div>
-          <div class="load-hint">
-            Runs 100% locally on your device. Engine caches offline in your browser for near-instant repeat visits.
+          <div id="load_status">Downloading Astro Engine (8%)...</div>
+          <div class="load-hint" id="load_eta">
+            Starting local darkroom in your browser. Cached offline for near-instant repeat visits.
           </div>
         </div>
       </div>
@@ -195,64 +204,110 @@
       (function () {
         var bar = document.getElementById("load_bar");
         var statusEl = document.getElementById("load_status");
+        var etaEl = document.getElementById("load_eta");
         var imgEl = document.getElementById("load_preview_img");
         var nameEl = document.getElementById("load_target_name");
         var q = (window.location.search || "").toLowerCase();
         if (q.indexOf("target=m42") !== -1 || q.indexOf("target=orion") !== -1) {
-          if (imgEl) imgEl.src = "/assets/samples/m42_stf.jpg";
+          if (imgEl) {
+            imgEl.src = "/assets/samples/m42_stf.jpg";
+            imgEl.style.display = "block";
+          }
           if (nameEl) nameEl.textContent = "Orion Nebula (M42)";
         } else if (q.indexOf("target=m31") !== -1 || q.indexOf("target=andromeda") !== -1) {
-          if (imgEl) imgEl.src = "/assets/samples/m31_stf.jpg";
+          if (imgEl) {
+            imgEl.src = "/assets/samples/m31_stf.jpg";
+            imgEl.style.display = "block";
+          }
           if (nameEl) nameEl.textContent = "Andromeda Galaxy (M31)";
+        } else if (q.indexOf("target=rho") !== -1) {
+          if (imgEl) {
+            imgEl.src = "/assets/samples/rho_stf.jpg";
+            imgEl.style.display = "block";
+          }
+          if (nameEl) nameEl.textContent = "Rho Ophiuchi Complex";
+        } else if (q.indexOf("upload=1") !== -1) {
+          if (nameEl) nameEl.textContent = "Opening Your Uploaded Image";
         }
 
-        window.__astroSetLoadStage = function (pct, msg) {
-          if (bar) bar.style.width = Math.max(4, Math.min(100, pct)) + "%";
+        var loadStart = performance.now();
+        window.__astroSetLoadStage = function (pct, msg, etaText) {
+          var clamped = Math.max(4, Math.min(100, pct));
+          if (bar) bar.style.width = clamped + "%";
           if (statusEl && msg) statusEl.textContent = msg;
+          if (etaEl && etaText) etaEl.textContent = etaText;
         };
 
         var origFetch = window.fetch;
-        if (!origFetch || typeof ReadableStream === "undefined") return;
-        window.fetch = function (input, init) {
-          var url = typeof input === "string" ? input : (input && input.url) || "";
-          var promise = origFetch.call(window, input, init);
-          if (!/\.wasm(\?|$)/.test(url)) return promise;
-          return promise.then(function (res) {
-            if (!res.ok || !res.body) return res;
-            var total = Number(res.headers.get("content-length") || "0");
-            var reader = res.body.getReader();
-            var loaded = 0;
-            var stream = new ReadableStream({
-              pull: function (controller) {
-                return reader.read().then(function (chunk) {
-                  if (chunk.done) {
-                    window.__astroSetLoadStage(80, "Compiling WebAssembly pipeline...");
-                    controller.close();
-                    return;
-                  }
-                  loaded += chunk.value.byteLength;
-                  if (total > 0) {
-                    var pct = 10 + (loaded / total) * 68;
-                    var mbL = (loaded / 1048576).toFixed(1);
-                    var mbT = (total / 1048576).toFixed(1);
-                    window.__astroSetLoadStage(pct, "Downloading Astro Engine (" + mbL + " / " + mbT + " MB)...");
-                  } else {
-                    window.__astroSetLoadStage(48, "Downloading Astro Engine (" + (loaded / 1048576).toFixed(1) + " MB)...");
-                  }
-                  controller.enqueue(chunk.value);
-                });
-              },
-              cancel: function (reason) {
-                return reader.cancel(reason);
-              },
+        if (origFetch && typeof ReadableStream !== "undefined") {
+          window.fetch = function (input, init) {
+            var url = typeof input === "string" ? input : (input && input.url) || "";
+            var promise = origFetch.call(window, input, init);
+            if (!/\.wasm(\?|$)/.test(url)) return promise;
+            return promise.then(function (res) {
+              if (!res.ok || !res.body) return res;
+              var total = Number(res.headers.get("content-length") || "0");
+              var reader = res.body.getReader();
+              var loaded = 0;
+              var dlStart = performance.now();
+              var stream = new ReadableStream({
+                pull: function (controller) {
+                  return reader.read().then(function (chunk) {
+                    if (chunk.done) {
+                      var elapsedS = (performance.now() - loadStart) / 1000;
+                      window.__astroSetLoadStage(
+                        84,
+                        "Compiling darkroom engine (84%)...",
+                        "Downloaded in " + elapsedS.toFixed(1) + "s — initializing GPU shaders...",
+                      );
+                      controller.close();
+                      return;
+                    }
+                    loaded += chunk.value.byteLength;
+                    if (total > 0) {
+                      var rawRatio = loaded / total;
+                      var pct = 10 + rawRatio * 70;
+                      var elapsedDl = (performance.now() - dlStart) / 1000;
+                      var mbL = (loaded / 1048576).toFixed(1);
+                      var mbT = (total / 1048576).toFixed(1);
+                      var etaMsg = "";
+                      if (rawRatio >= 0.05 && elapsedDl > 0.15) {
+                        var estTotal = elapsedDl / rawRatio;
+                        var left = Math.max(0.1, estTotal - elapsedDl);
+                        etaMsg = "Expected ~" + estTotal.toFixed(1) + "s · ~" + left.toFixed(1) + "s left";
+                      }
+                      window.__astroSetLoadStage(
+                        pct,
+                        "Downloading Astro Engine (" + Math.round(pct) + "% — " + mbL + " / " + mbT + " MB)...",
+                        etaMsg,
+                      );
+                    } else {
+                      window.__astroSetLoadStage(
+                        48,
+                        "Downloading Astro Engine (48% — " + (loaded / 1048576).toFixed(1) + " MB)...",
+                      );
+                    }
+                    controller.enqueue(chunk.value);
+                  });
+                },
+                cancel: function (reason) {
+                  return reader.cancel(reason);
+                },
+              });
+              return new Response(stream, {
+                status: res.status,
+                statusText: res.statusText,
+                headers: res.headers,
+              });
             });
-            return new Response(stream, {
-              status: res.status,
-              statusText: res.statusText,
-              headers: res.headers,
-            });
+          };
+        }
+
+        if ("serviceWorker" in navigator) {
+          window.addEventListener("load", function () {
+            navigator.serviceWorker.register("/sw.js").catch(function () {});
           });
-        };
+        }
       })();
     </script>
   </body>

@@ -125,7 +125,7 @@ async function verifyLandingMobileAndNavigation() {
 }
 
 async function verifyDesktopPhase4Studio() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
 
   try {
     const bridges = await page.evaluate(() => ({

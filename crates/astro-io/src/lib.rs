@@ -2,9 +2,11 @@
 
 #[cfg(feature = "camera-raw")]
 pub mod camera_raw;
+pub mod dng;
 pub mod error;
 pub mod fits;
 pub mod format;
+pub mod incremental;
 pub mod jpeg_io;
 pub mod png_io;
 pub mod tiff_io;
@@ -15,9 +17,11 @@ use std::io::Read;
 use astro_core::AstroImage;
 use flate2::read::GzDecoder;
 
+pub use dng::decode_dng;
 pub use error::IoError;
 pub use fits::{decode_fits, encode_fits_u16};
 pub use format::{FORMAT_CATALOG, FormatInfo, ImageFormat, detect_format, supported_extensions};
+pub use incremental::{DecodeProgress, DecodeStepOutcome, IncrementalDecodeJob};
 pub use jpeg_io::{decode_jpeg, encode_jpeg_u8};
 pub use png_io::{decode_png, encode_png_u16};
 pub use tiff_io::{decode_tiff, encode_tiff_u16};
@@ -39,7 +43,7 @@ impl From<AstroImage> for LoadedImage {
     }
 }
 
-const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
+pub(crate) const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
 
 /// Decodes any supported format (including `.fits.gz` / gzipped images) into a normalized
 /// `[0.0, 1.0]` planar `AstroImage`.
@@ -76,10 +80,28 @@ fn load_image_from_bytes_inner(
         ImageFormat::Fits => decode_fits(bytes, filename),
         ImageFormat::Xisf => decode_xisf(bytes, filename),
         ImageFormat::CameraRaw => decode_camera_raw(bytes, filename),
-        ImageFormat::Tiff => Ok(decode_tiff(bytes, filename)?.into()),
+        ImageFormat::Tiff => {
+            if dng::has_dng_version_tag(bytes) {
+                decode_dng(bytes, filename, None)
+            } else {
+                Ok(decode_tiff(bytes, filename)?.into())
+            }
+        }
         ImageFormat::Png => Ok(decode_png(bytes, filename)?.into()),
         ImageFormat::Jpeg => Ok(decode_jpeg(bytes, filename)?.into()),
     }
+}
+
+#[cfg(feature = "camera-raw")]
+pub(crate) fn decode_camera_raw_non_dng(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    camera_raw::decode_camera_raw_via_rawloader(bytes, filename)
+}
+
+#[cfg(not(feature = "camera-raw"))]
+pub(crate) fn decode_camera_raw_non_dng(_bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    Err(IoError::UnsupportedFormat(format!(
+        "{filename} (camera RAW support is disabled in this build)"
+    )))
 }
 
 #[cfg(feature = "camera-raw")]
@@ -88,10 +110,15 @@ fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoErro
 }
 
 #[cfg(not(feature = "camera-raw"))]
-fn decode_camera_raw(_bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
-    Err(IoError::UnsupportedFormat(format!(
-        "{filename} (camera RAW support is disabled in this build)"
-    )))
+fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    if filename
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("dng"))
+        || dng::has_dng_version_tag(bytes)
+    {
+        return decode_dng(bytes, filename, None);
+    }
+    decode_camera_raw_non_dng(bytes, filename)
 }
 
 #[cfg(test)]

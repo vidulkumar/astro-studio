@@ -1,0 +1,67 @@
+{
+  "id": "/studio",
+  "name": "Astro Studio — Astrophotography Darkroom",
+  "short_name": "Astro Studio",
+  "description": "Local 15-step astrophotography calibration and processing workspace for DNG, FITS, XISF, TIFF, PNG, and JPEG.",
+  "start_url": "/studio?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#0a0b0e",
+  "theme_color": "#0a0b0e",
+  "orientation": "any",
+  "categories": ["photography", "photo", "utilities", "education"],
+  "icons": [
+    {
+      "src": "/assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Open Workspace",
+      "short_name": "Studio",
+      "url": "/studio",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Try Rho Ophiuchi Sample",
+      "short_name": "Sample",
+      "url": "/studio?target=rho",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Beginner Guide",
+      "short_name": "Guide",
+      "url": "/#pipeline",
+      "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "/studio",
+      "accept": {
+        "image/x-adobe-dng": [".dng"],
+        "image/fits": [".fits", ".fit", ".fts"],
+        "application/octet-stream": [".xisf", ".dng", ".fits", ".cr2", ".nef", ".arw"],
+        "image/tiff": [".tif", ".tiff"],
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"]
+      }
+    }
+  ]
+}

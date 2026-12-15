@@ -27,194 +27,242 @@
     {
       num: "00",
       img: "/assets/samples/steps/s00.jpg",
-      branch: "RAW SENSOR • LINEAR",
-      title: "00. Raw Camera / Sensor Exposure",
-      desc: "Uncalibrated linear exposure straight off the sensor. Because deep-sky nebulosity sits near the bottom 1–4% of a 16-bit integer range, the frame looks almost pitch-black except bright star cores.",
+      branch: "CHAPTER 1 · PREPARE",
+      title: "00. Straight From Your Camera",
+      desc: "Right out of a telescope or camera sensor, a space photo looks almost pitch black with only a few bright white dots. Camera sensors record real light linearly without adding fake phone brightness.",
+      why: "A dark raw file is normal and healthy! Faint galaxies and glowing gas clouds sit safely near the bottom of the numbers, waiting to be revealed gently.",
       pi: "Blink / SubframeSelector",
-      siril: "Histogram Inspect (Linear)",
+      siril: "Histogram View (Linear)",
       ps: "RawTherapee / Camera Raw",
       other: "ASIFitsView / FITS Liberator",
-      watch: "Never judge an exposure as 'blank' before checking its STF view — photons are packed cleanly into the first few hundred ADU.",
+      watch: "Never delete a night-sky photo just because it looks blank before Step 03 preview turns on.",
+      learnUrl: "https://en.wikipedia.org/wiki/Raw_image_format",
+      learnLabel: "Learn how camera RAW files store light (Wikipedia) ↗",
     },
     {
       num: "01",
       img: "/assets/samples/steps/s01.jpg",
-      branch: "LINEAR TRUNK • SINGLE EXPOSURE",
-      title: "01. Single Exposure & Bayer Debayer",
-      desc: "Decode FITS, FITS.GZ, XISF, Camera RAW (DNG/CR2/NEF/ARW), or TIFF into normalized [0, 1] planar f32 and reconstruct color from 2×2 RGGB/BGGR Bayer mosaics.",
+      branch: "CHAPTER 1 · PREPARE",
+      title: "01. Turn Sensor Grid Into Color (Debayer)",
+      desc: "Color camera chips have tiny red, green, and blue filters laid over pixels in a checkerboard. This step reads your file (DNG, FITS, XISF, TIFF, PNG, JPEG) and weaves those separate squares into smooth full color.",
+      why: "Matching the right checkerboard order (like RGGB or BGGR) gives true colors and keeps zoomed stars free of tiny grid artifacts.",
       pi: "Debayer / FormatExplorer",
       siril: "Conversion / Demosaic",
       ps: "Camera Raw Linear Import",
       other: "dnglab / ASTAP",
-      watch: "Wrong Bayer pattern produces a visible checkerboard pattern on zoomed stars — switch RGGB/BGGR live in Step 1.",
+      watch: "If stars look like tiny checkerboards when zoomed in, switch the Bayer pattern inside Step 01 in Studio.",
+      learnUrl: "https://en.wikipedia.org/wiki/Demosaicing",
+      learnLabel: "How color checkerboard decoding works (Wikipedia) ↗",
     },
     {
       num: "02",
       img: "/assets/samples/steps/s02.jpg",
-      branch: "LINEAR TRUNK • INTEGRATION",
-      title: "02. Calibration & Stacking Master",
-      desc: "Align multiple calibrated lights (with Darks, Flats, and Bias/Dark-Flats) via triangle asterisms and integrate with Winsorized Sigma Clipping to lift SNR by sqrt(N) while rejecting airplane/satellite trails.",
+      branch: "CHAPTER 1 · PREPARE (STACKING)",
+      title: "02. Combine Multiple Shots (Stacking)",
+      desc: "Instead of one shaky shot, astrophotographers take dozens of photos, align the stars on top of each other, and average them so real cosmic clouds grow stronger while airplane trails and random grain fade out.",
+      why: "Combining many photos multiplies detail without multiplying static. (Multi-frame stacking arrives next; single DNG/FITS/TIFF files open immediately.)",
       pi: "WBPP / ImageIntegration",
       siril: "Registration + Winsorized Stacking",
-      ps: "Median Stack (limited)",
+      ps: "Median Layer Stack (limited)",
       other: "DeepSkyStacker / ASTAP",
-      watch: "Missing Flat calibration causes dark corners or overcorrected dust rings; no dithering creates diagonal walking noise.",
+      watch: "Also shoot calibration Flats before packing up your gear so dust specks and dark corners divide away cleanly.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/preprocessing/stacking.html",
+      learnLabel: "How alignment & photo stacking work (Siril Docs) ↗",
     },
     {
       num: "03",
       img: "/assets/samples/steps/s03.jpg",
-      branch: "VIEW ONLY • LINEAR PREVIEW",
-      title: "03. Auto Stretch (STF View)",
-      desc: "Apply a non-destructive Midtones Transfer Function (MTF) driven by channel medians and MAD on the GPU so you can see faint signal and gradients without altering pixel values.",
+      branch: "CHAPTER 1 · SAFE PREVIEW",
+      title: "03. Bright Preview Screen (Auto-Stretch / STF)",
+      desc: "Turns on temporary night-vision brightness on your screen so you can inspect faint gas clouds and hidden sky glow right away — without changing any underlying pixel data.",
+      why: "You can inspect what needs fixing (gradients, green tints, focus) while keeping the math clean and linear underneath.",
       pi: "ScreenTransferFunction (STF)",
       siril: "AutoStretch Display Mode",
-      ps: "Temporary Levels Inspection Layer",
+      ps: "Temporary Inspection Adjustment",
       other: "ASIFitsView Auto Stretch",
-      watch: "Disable STF (key A) when opening pre-stretched JPEGs or PNGs; keep 'Linked RGB' off to ignore uneven sky color.",
+      watch: "If you upload a phone JPEG/PNG that already looks bright, press key A to turn STF preview off.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/stretching.html",
+      learnLabel: "Preview brightness vs permanent stretch (Siril Docs) ↗",
     },
     {
       num: "04",
       img: "/assets/samples/steps/s04.jpg",
-      branch: "LINEAR TRUNK • CALIBRATION",
-      title: "04. Background Extraction (RBF / Poly)",
-      desc: "Automatically place sky samples ignoring high-variance stars and fit a Thin-Plate RBF or Polynomial model to subtract light-pollution gradients or divide vignetting.",
+      branch: "CHAPTER 2 · CLEAN UP",
+      title: "04. Remove Streetlight & Moonlight Glow",
+      desc: "City lights, haze, or a bright Moon paint an uneven orange or gray wash across the frame. This tool samples dark sky spots around your subject and gently subtracts that uneven glow.",
+      why: "If you leave sky glow in, brightening the photo later turns corners bright orange or gray before faint dust appears.",
       pi: "DBE / ABE / MultiscaleGradientCorrection",
       siril: "Background Extraction (RBF / Poly)",
       ps: "GradientXTerminator / Blurred Subtract",
       other: "GraXpert Background",
-      watch: "Always remove sample points resting directly on bright nebula or galaxy halos (right-click on canvas in Studio).",
+      watch: "Make sure sample circles stay off the nebula or galaxy itself — right-click any misplaced circle in Studio to delete it.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/background.html",
+      learnLabel: "How sky gradient removal works (Siril Docs) ↗",
     },
     {
       num: "05",
       img: "/assets/samples/steps/s05.jpg",
-      branch: "LINEAR TRUNK • OPTICS",
-      title: "05. Star Correction (2D Moffat PSF)",
-      desc: "Fit a 2D Moffat point-spread function to unsaturated field stars to tighten slightly soft focus and gently correct mild tracking elongation.",
+      branch: "CHAPTER 2 · CLEAN UP",
+      title: "05. Tighten Soft or Slightly Oval Stars",
+      desc: "Measures dozens of stars across your frame and gently pulls back mild blur or slight mount drift so stars look round and crisp — without altering nebulae or galaxies behind them.",
+      why: "Tighter stars leave more breathing room for faint swirling dust and crisp spiral arms.",
       pi: "BlurXTerminator (Correct Only) / Morphological",
-      siril: "PSF / Deconvolution / Resynthesis",
-      ps: "Masked Minimum Star Shrink",
+      siril: "PSF Measurement & Resynthesis",
+      ps: "Masked Minimum Filter",
       other: "Cosmic Clarity",
-      watch: "Pushing strength too high on noisy stacks creates dark rings around bright stars — use conservative radii.",
+      watch: "Use gentle strength — pushing star shrinking too hard on noisy shots can carve dark rings around bright stars.",
+      learnUrl: "https://en.wikipedia.org/wiki/Point_spread_function",
+      learnLabel: "Understanding star focus & PSF shape (Wikipedia) ↗",
     },
     {
       num: "06",
       img: "/assets/samples/steps/s06.jpg",
-      branch: "LINEAR TRUNK • COLOR",
-      title: "06. Colour Calibration",
-      desc: "Neutralize sky medians equally across R, G, and B to dark neutral gray, then scale channel gains so aggregate starlight averages white.",
+      branch: "CHAPTER 2 · CLEAN UP",
+      title: "06. Fix Unnatural Sky Colors (Color Balance)",
+      desc: "Neutralizes empty dark space to balanced dark gray and aligns white-point gains using real stars in the image so red hydrogen, blue dust, and golden stars show up naturally.",
+      why: "Color cameras carry twice as many green pixels as red or blue ones, giving almost every raw night-sky file a heavy green tint until balanced.",
       pi: "BackgroundNeutralization + SPCC",
       siril: "Photometric Color Calibration (PCC)",
-      ps: "Gray Eyedropper + Channel Curves",
+      ps: "Gray Eyedropper / Color Balance",
       other: "ASTAP Photometric Color",
-      watch: "Always neutralize background BEFORE stretching — once non-linear curves warp the black floor, casts bake into highlights.",
+      watch: "Balance color BEFORE final stretching (Step 10) so color shifts never bake into bright nebula cores.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/colors.html",
+      learnLabel: "Color balancing astrophotography (Siril Docs) ↗",
     },
     {
       num: "07",
       img: "/assets/samples/steps/s07.jpg",
-      branch: "DAG FORK • STARLESS + STARS",
-      title: "07. Star Removal (512×512 Hann Fork)",
-      desc: "Split the linear canvas cleanly into two independent streams: Starless (for deep stretching/denoise) and Stars Only (Original - Starless) with zero tile seams.",
+      branch: "CHAPTER 3 · DETAILS (FORK)",
+      title: "07. Temporarily Lift Stars Out of the Photo",
+      desc: "Splits your image into two working layers: one with ONLY glowing clouds and galaxies (Starless), and one with ONLY your stars (Stars Only). Step 12 blends the exact stars right back later.",
+      why: "Separating stars lets you brighten shy faint dust boldly without blooming tiny stars into oversized white circles.",
       pi: "StarXTerminator / StarNet2",
       siril: "Star Processing -> StarNet++",
-      ps: "StarNet++ CLI -> Difference Blend",
+      ps: "StarNet++ Difference Layer",
       other: "StarNet++ v2",
-      watch: "You can load your own StarNet/custom .onnx weights into Studio's OPFS model slot or use the built-in wavelet engine immediately.",
+      watch: "Switch preview between Original, Starless, and Stars Only in Studio to make sure faint stars separated cleanly.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/stars/starnet.html",
+      learnLabel: "Working starless with StarNet (Siril Docs) ↗",
     },
     {
       num: "08",
       img: "/assets/samples/steps/s08.jpg",
-      branch: "STARLESS BRANCH • LINEAR",
-      title: "08. Deconvolution (Starless)",
-      desc: "Run regularized Richardson-Lucy deconvolution strictly on the starless nebula/galaxy branch using synthetic Moffat PSFs and SNR deringing.",
+      branch: "STARLESS BRANCH · DETAILS",
+      title: "08. Sharpen Blurry Gas & Dust (Deconvolution)",
+      desc: "Undoes gentle blur caused by shimmering night air exclusively inside the starless cloud layer, helping fine dark dust lanes and pillars stand out clearly.",
+      why: "Sharpening only after stars are set aside prevents harsh dark halo rings from forming around pinpoint stars.",
       pi: "Deconvolution (RL) / BlurXTerminator",
       siril: "Richardson-Lucy Deconvolution",
-      ps: "Smart Sharpen (High Pass)",
+      ps: "Smart Sharpen / High Pass",
       other: "GraXpert / Cosmic Clarity",
-      watch: "Operating starless avoids dark raccoon rings around bright stars, and SNR deringing shields empty background sky.",
+      watch: "If background grain starts looking wormy, lower Iterations or increase Dering SNR protection.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/deconvolution.html",
+      learnLabel: "Sharpening faint details with Deconvolution (Siril Docs) ↗",
     },
     {
       num: "09",
       img: "/assets/samples/steps/s09.jpg",
-      branch: "STARLESS BRANCH • LINEAR",
-      title: "09. Denoise (4-Scale Wavelets / ONNX)",
-      desc: "Suppress shot noise and magenta/green background mottling across four wavelet scales with separate Luminance (Y) and Chrominance (UV) controls.",
+      branch: "STARLESS BRANCH · DETAILS",
+      title: "09. Smooth Grain & Color Blotches (Denoise)",
+      desc: "Tames static grain and purple/green background speckles across four detail scales, smoothing noisy sky color separately from delicate sharp dust edges.",
+      why: "Brightening very dim space clouds in Step 10 amplifies background grain too — gentle smoothing beforehand keeps empty space silky clean.",
       pi: "MultiscaleLinearTransform / NoiseXTerminator",
       siril: "Wavelet / GraXpert Noise Reduction",
       ps: "Camera Raw Luminance & Color NR",
       other: "GraXpert Denoise",
-      watch: "Keep Chrominance UV stronger than Luminance Y to clean blotchy sky grain without losing sharp dark dust edges.",
+      watch: "Keep Color smoothing (Chrominance UV) slightly stronger than detail smoothing (Luminance Y) so fine clouds stay crisp.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/denoising.html",
+      learnLabel: "Noise reduction without blurring clouds (Siril Docs) ↗",
     },
     {
       num: "10",
       img: "/assets/samples/steps/s10.jpg",
-      branch: "STARLESS BRANCH • LINEAR -> NON-LINEAR",
-      title: "10. Generalized Hyperbolic Stretch (GHS)",
-      desc: "Permanently transition linear starless data into display space anchored around an interactive Symmetry Point (SP) on the histogram with Highlight Protection (HP).",
+      branch: "STARLESS BRANCH · BRIGHTNESS",
+      title: "10. Permanently Reveal Your Image (GHS Stretch)",
+      desc: "Replaces the temporary preview with a gentle real brightness stretch built for astrophotography — lifting shy nebulosity out of darkness while holding back bright galaxy/nebula cores from blowing out.",
+      why: "Normal brightness sliders quickly clip bright centers solid white; Generalized Hyperbolic Stretch concentrates contrast right where faint dust lives.",
       pi: "GeneralizedHyperbolicStretch (GHS)",
       siril: "Generalized Hyperbolic Stretch (GHS)",
       ps: "Iterative Levels & Curves",
       other: "Seti Astro Statistical Stretch",
-      watch: "Monitor Black Point (BP) carefully so you lift dark dust contrast without crushing sky background to 0.",
+      watch: "Leave dark background slightly dark gray (above 0) so wispy outer dust doesn't get chopped off black.",
+      learnUrl: "https://siril.org/tutorials/ghs/",
+      learnLabel: "Beginner tutorial to Hyperbolic Stretching (Siril) ↗",
     },
     {
       num: "11",
       img: "/assets/samples/steps/s11.jpg",
-      branch: "STARLESS BRANCH • NON-LINEAR",
-      title: "11. Local Contrast (CIELAB L* CLAHE)",
-      desc: "Enhance three-dimensional nebula structure and galaxy core dust lanes via multi-scale local histogram equalization strictly on CIELAB lightness L*.",
+      branch: "STARLESS BRANCH · CONTRAST",
+      title: "11. Bring Out 3D Ribs & Dust Contrast (CLAHE)",
+      desc: "Enhances local brightness differences inside glowing clouds and spiral galaxy cores so overlapping filaments and dark dust veins gain crisp 3D depth without altering hue.",
+      why: "After a big stretch, nebulae can look flat or milky — local contrast separates bright ridges from dark lanes.",
       pi: "LocalHistogramEqualization / HDRMT",
       siril: "CLAHE Local Contrast",
       ps: "Clarity / High-Radius USM",
       other: "Darktable Local Contrast",
-      watch: "Operating only on CIELAB L* protects hues from clipping; keep blend conservative so background grain stays flat.",
+      watch: "A gentle 25–45% blend looks natural and sculptural; cranking to 100% can make textures look overly crunchy.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/clahe.html",
+      learnLabel: "Enhancing local nebula structure (Siril CLAHE Docs) ↗",
     },
     {
       num: "12",
       img: "/assets/samples/steps/s12.jpg",
-      branch: "MERGE • NON-LINEAR SCREEN",
-      title: "12. Star Recomposition (Arcsinh + Screen)",
-      desc: "Stretch isolated linear stars independently with color-preserving Arcsinh so star colors stay vivid gold and blue, then Screen-blend back onto the starless canvas.",
+      branch: "CHAPTER 4 · POLISH (MERGE)",
+      title: "12. Gently Blend Natural Stars Back In",
+      desc: "Gently stretches your saved Stars-Only layer using color-preserving math so golden and blue stars keep vibrant cores, then blends them smoothly back over the nebula.",
+      why: "Treating stars and clouds on separate tracks avoids bloated white discs and keeps rich star colors intact.",
       pi: "PixelMath: ~(~starless * ~stars)",
       siril: "Star Recomposition Tool",
       ps: "Screen Layer Blend Mode",
       other: "StarNet++ Reblend",
-      watch: "Avoid high stretch + low saturation on stars or colorful K/B giants bleach pure white.",
+      watch: "Pull Star Stretch down a notch in dense Milky Way shots so bright star fields never overpower delicate gas.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/stars.html",
+      learnLabel: "Combining starless clouds & vivid stars (Siril Docs) ↗",
     },
     {
       num: "13",
       img: "/assets/samples/steps/s13.jpg",
-      branch: "FINISHING • NON-LINEAR",
-      title: "13. Adaptive Vibrance & Hue Balance",
-      desc: "Boost muted reflection blues and warm dust tones inversely proportional to existing saturation while masking dark background shadows.",
+      branch: "CHAPTER 4 · POLISH",
+      title: "13. Lift Subtle Blues & Warm Dust (Vibrance)",
+      desc: "Gently wakes up quiet colors more than already-bright tones, with a shadow guard so dark empty sky doesn't pick up speckled color static.",
+      why: "Space photos combine ruby hydrogen, cool blue reflection dust, and warm starlight — Vibrance enriches faint hues gracefully.",
       pi: "ColorSaturation / CurvesTransformation",
       siril: "Color Saturation",
       ps: "Vibrance + Hue/Saturation",
       other: "Lightroom Calibration",
-      watch: "Always guard dark sky shadows so low-SNR empty space does not pick up artificial rainbow specks.",
+      watch: "Keep 'Protect Dark Sky Shadows' active so background space stays neutral and free of colorful confetti noise.",
+      learnUrl: "https://en.wikipedia.org/wiki/HSL_and_HSV",
+      learnLabel: "How Vibrance & Saturation handle colors (Wikipedia) ↗",
     },
     {
       num: "14",
       img: "/assets/samples/steps/s14.jpg",
-      branch: "FINISHING • NON-LINEAR",
-      title: "14. SCNR Green Neutralization",
-      desc: "Subtractive Chromatic Noise Reduction clamps excess residual green cast using G' = min(G, (R + B)/2) while optionally restoring perceived lightness.",
+      branch: "CHAPTER 4 · POLISH",
+      title: "14. Remove Any Leftover Green Tint (SCNR)",
+      desc: "Real space nebulae and galaxies rarely contain pure green gas. This quick finishing pass trims any lingering green speckles left after stretching while keeping brightness balanced.",
+      why: "Cleans out residual green mottling in dark dust and corners so warm brown and crisp blue tones stand true.",
       pi: "SCNR (Green, Average Neutral)",
       siril: "Remove Green Noise",
       ps: "HLVG (Hasta La Vista Green)",
       other: "Seti Astro Green Remove",
-      watch: "Keep Preserve Lightness active on bright OIII teal targets so teal gas does not drop in brightness.",
+      watch: "Leave 'Preserve Lightness' checked on bright blue-green Oxygen clouds so teal gas doesn't dim.",
+      learnUrl: "https://pixinsight.com/doc/legacy/LE/21_noise_reduction/scnr/scnr.html",
+      learnLabel: "How SCNR green removal works (PixInsight Docs) ↗",
     },
     {
       num: "15",
       img: "/assets/samples/steps/s15.jpg",
-      branch: "FINISHING • EXPORT MASTER",
-      title: "15. Final Curves, Crop & Export",
-      desc: "Shape final tonal depth with interactive monotone cubic-spline RGB/L curves, trim edge stacking artifacts, inspect Before/After Wipe (W), and export 16/32-bit files.",
+      branch: "CHAPTER 4 · POLISH & EXPORT",
+      title: "15. Final Curves, Crop Edges & Save Photo",
+      desc: "Fine-tune contrast on an interactive S-curve, trim rough border edges, swipe Before/After (key W) to compare against your raw frame, and save full-resolution 16-bit TIFF, PNG, 32-bit XISF, or JPEG.",
+      why: "Exporting 16-bit TIFF or PNG preserves fine smooth gradients for printing or further edits without JPEG banding.",
       pi: "CurvesTransformation + DynamicCrop",
       siril: "Curves / Crop / 16-bit Save",
       ps: "Curves + Crop + Save As",
       other: "Lightroom / Darktable Export",
-      watch: "Toggle Clipping Warning (key C) before export to verify bright cores are not hard-clipped red.",
+      watch: "Toggle Clipping Warning (key C) before saving to make sure bright cores aren't flattened white.",
+      learnUrl: "https://en.wikipedia.org/wiki/Curve_(tonality)",
+      learnLabel: "How contrast curves shape final tone (Wikipedia) ↗",
     },
   ];
 
@@ -314,11 +362,13 @@
     const tagEl = document.getElementById("step_branch_tag");
     const titleEl = document.getElementById("step_title");
     const descEl = document.getElementById("step_desc");
+    const whyEl = document.getElementById("step_why");
     const piEl = document.getElementById("map_pi");
     const sirilEl = document.getElementById("map_siril");
     const psEl = document.getElementById("map_ps");
     const otherEl = document.getElementById("map_other");
     const watchEl = document.getElementById("step_watchout");
+    const learnLink = document.getElementById("step_learn_link");
     const prevBtn = document.getElementById("step_prev_btn");
     const nextBtn = document.getElementById("step_next_btn");
 
@@ -332,11 +382,22 @@
       if (tagEl) tagEl.textContent = meta.branch;
       if (titleEl) titleEl.textContent = meta.title;
       if (descEl) descEl.textContent = meta.desc;
+      if (whyEl) {
+        whyEl.innerHTML = "";
+        const strong = document.createElement("strong");
+        strong.textContent = "Why it matters: ";
+        whyEl.appendChild(strong);
+        whyEl.appendChild(document.createTextNode(meta.why));
+      }
       if (piEl) piEl.textContent = meta.pi;
       if (sirilEl) sirilEl.textContent = meta.siril;
       if (psEl) psEl.textContent = meta.ps;
       if (otherEl) otherEl.textContent = meta.other;
-      if (watchEl) watchEl.textContent = `Watch out: ${meta.watch}`;
+      if (watchEl) watchEl.textContent = `Beginner tip: ${meta.watch}`;
+      if (learnLink) {
+        learnLink.href = meta.learnUrl;
+        learnLink.textContent = meta.learnLabel;
+      }
     };
 
     rail.querySelectorAll(".step-num-btn").forEach((btn) => {
@@ -363,6 +424,11 @@
     const btn = document.getElementById("home_upload_btn");
     const input = document.getElementById("home_upload_input");
     const statusEl = document.getElementById("home_upload_status");
+    const box = document.getElementById("home_upload_progress");
+    const stageEl = document.getElementById("home_upload_stage");
+    const pctEl = document.getElementById("home_upload_pct");
+    const fillEl = document.getElementById("home_upload_fill");
+    const etaEl = document.getElementById("home_upload_eta");
     if (!btn || !input) return;
 
     btn.addEventListener("click", () => {
@@ -373,17 +439,38 @@
     input.addEventListener("change", async () => {
       const file = input.files && input.files[0];
       if (!file) return;
+      if (box) box.hidden = false;
       if (statusEl) {
-        statusEl.textContent = `Staging ${file.name} locally and opening Studio...`;
+        statusEl.textContent = `Reading ${file.name} locally before opening Studio...`;
       }
+      const updateBar = (info) => {
+        const pct = Math.max(2, Math.min(100, Number(info.pct || 0)));
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        if (fillEl) fillEl.style.width = `${pct}%`;
+        if (stageEl) {
+          stageEl.textContent =
+            info.phase === "staging"
+              ? `Opening ${file.name} in Studio...`
+              : `Reading ${file.name}...`;
+        }
+        if (etaEl && info.startedAt) {
+          const elapsed = Math.max(0.05, (performance.now() - info.startedAt) / 1000);
+          const ratio = Math.max(0.04, pct / 100);
+          const estTotal = Math.max(elapsed + 0.2, elapsed / ratio);
+          const left = Math.max(0.0, estTotal - elapsed);
+          etaEl.textContent = `Elapsed ${elapsed.toFixed(1)}s · Expected ~${estTotal.toFixed(1)}s · ~${left.toFixed(1)}s left`;
+        }
+      };
+
       try {
         if (window.__astroFiles && typeof window.__astroFiles.stageUpload === "function") {
-          await window.__astroFiles.stageUpload(file);
+          await window.__astroFiles.stageUpload(file, updateBar);
           window.location.href = "/studio?upload=1";
           return;
         }
         throw new Error("Local file staging unavailable in this browser.");
       } catch (err) {
+        if (box) box.hidden = true;
         if (statusEl) {
           statusEl.textContent = `Could not stage ${file.name}: ${
             err && err.message ? err.message : String(err)
@@ -391,6 +478,50 @@
         }
       }
     });
+  }
+
+  function initPwaInstall() {
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+
+    let deferredPrompt = null;
+    const installButtons = Array.from(document.querySelectorAll("[data-install-app]"));
+    const modal = document.getElementById("install_modal");
+    const closeBtn = document.getElementById("install_modal_close");
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installButtons.forEach((b) => {
+        b.textContent = "Install Chrome App";
+      });
+    });
+
+    installButtons.forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          try {
+            await deferredPrompt.userChoice;
+          } catch {}
+          deferredPrompt = null;
+          return;
+        }
+        if (modal) modal.hidden = false;
+      });
+    });
+
+    if (closeBtn && modal) {
+      closeBtn.addEventListener("click", () => {
+        modal.hidden = true;
+      });
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.hidden = true;
+      });
+    }
   }
 
   function initTroubleshootFilters() {
@@ -541,6 +672,7 @@
   initWipe();
   initStepExplorer();
   initHomeUploadHandoff();
+  initPwaInstall();
   initTroubleshootFilters();
   initFilterAdvisor();
   initDatasetFilters();

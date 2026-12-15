@@ -29,7 +29,7 @@ pub use background::{
 };
 pub use color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
 pub use dag::{DagPipelineCache, PipelineParams, StageMetric, process_pipeline};
-pub use debayer::debayer_bilinear;
+pub use debayer::{debayer_bilinear, debayer_bilinear_rows, debayer_superpixel_2x2_rows};
 pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
 pub use denoise::{DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets};
 pub use diagnostics::{DiagnosticSeverity, ImageDiagnostic, diagnose_image};

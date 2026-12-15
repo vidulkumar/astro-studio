@@ -138,11 +138,15 @@ async function verifyStudioDroppedFormats() {
   const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
 
   try {
-    await page.waitForFunction(() => document.body.dataset.astroReady === "1", undefined, {
-      timeout: 30000,
-    });
-    await page.mouse.click(684, 395);
-    await page.waitForTimeout(200);
+    await page.waitForFunction(
+      () =>
+        document.body.dataset.astroReady === "1" &&
+        window.__astroUi &&
+        window.__astroUi.hasImage === false &&
+        window.__astroUi.uploadState === "idle",
+      undefined,
+      { timeout: 30000 },
+    );
 
     const dropFile = async (filename, bytes) => {
       await page.evaluate(
@@ -285,7 +289,16 @@ async function verifyStudioDroppedFormats() {
       return Array.from(buf);
     });
     await dropFile("e2e_capture.dng", dngBytes);
-    await page.waitForTimeout(1600);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === true &&
+        window.__astroUi.uploadState === "ready" &&
+        window.__astroUi.loadedName === "e2e_capture.dng",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.waitForTimeout(500);
     const shotDng = await page.screenshot();
     saveShot(OUT_DIR, "r5_dropped_dng.png", shotDng);
     const topDng = cropStats(shotDng, 480, 150, 880, 310);
@@ -329,7 +342,16 @@ async function verifyStudioDroppedFormats() {
       return Array.from(buf);
     });
     await dropFile("e2e_nebula.xisf", xisfBytes);
-    await page.waitForTimeout(1500);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === true &&
+        window.__astroUi.uploadState === "ready" &&
+        window.__astroUi.loadedName === "e2e_nebula.xisf",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.waitForTimeout(500);
     const shotXisf = await page.screenshot();
     saveShot(OUT_DIR, "r6_dropped_xisf.png", shotXisf);
     const leftXisf = cropStats(shotXisf, 360, 220, 560, 560);
@@ -372,7 +394,16 @@ async function verifyStudioDroppedFormats() {
       return Array.from(new Uint8Array(await new Response(stream).arrayBuffer()));
     });
     await dropFile("e2e_compressed.fits.gz", fitsGzBytes);
-    await page.waitForTimeout(1400);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === true &&
+        window.__astroUi.uploadState === "ready" &&
+        window.__astroUi.loadedName === "e2e_compressed.fits.gz",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.waitForTimeout(500);
     const shotFitsGz = await page.screenshot();
     const diffGz = cropMeanAbsDiff(shotXisf, shotFitsGz, 340, 140, 1020, 640);
     console.log("Dropped .fits.gz diff vs XISF:", diffGz.toFixed(2));
@@ -393,7 +424,16 @@ async function verifyStudioDroppedFormats() {
       return Array.from(new Uint8Array(await blob.arrayBuffer()));
     });
     await dropFile("e2e_nightsky.jpg", jpgBytes);
-    await page.waitForTimeout(1400);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi &&
+        window.__astroUi.hasImage === true &&
+        window.__astroUi.uploadState === "ready" &&
+        window.__astroUi.loadedName === "e2e_nightsky.jpg",
+      undefined,
+      { timeout: 30000 },
+    );
+    await page.waitForTimeout(500);
     const shotJpg = await page.screenshot();
     const diffJpg = cropMeanAbsDiff(shotFitsGz, shotJpg, 340, 140, 1020, 640);
     console.log("Dropped .jpg diff vs fits.gz:", diffJpg.toFixed(2));
@@ -401,7 +441,11 @@ async function verifyStudioDroppedFormats() {
 
     // 5. Unsupported .cr3 should report friendly message without crashing WASM
     await dropFile("unsupported_canon.cr3", new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 99, 114, 120, 32]));
-    await page.waitForTimeout(700);
+    await page.waitForFunction(
+      () => window.__astroUi && typeof window.__astroUi.uploadError === "string" && window.__astroUi.uploadError.length > 0,
+      undefined,
+      { timeout: 10000 },
+    );
     assert(pageErrors.length === 0, `studio raw format pageErrors: ${pageErrors.join("; ")}`);
   } finally {
     await browser.close();

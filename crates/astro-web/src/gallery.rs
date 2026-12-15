@@ -78,7 +78,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 ui.heading("Astrophotography Step-by-Step Journey");
                 ui.add_space(12.0);
                 for target in SampleTarget::ALL {
-                    let selected = app.selected_sample == target;
+                    let selected = !app.is_custom_upload && app.selected_sample == Some(target);
                     if ui.selectable_label(selected, target.label()).clicked() {
                         app.load_sample_target(target, &ctx);
                     }
@@ -90,6 +90,14 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     .color(theme.text_secondary),
             );
             ui.separator();
+            if app.full_image.is_none() {
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new("No image loaded yet — return to Studio to upload a file, or pick a built-in practice target above.")
+                        .color(theme.warning),
+                );
+                ui.add_space(8.0);
+            }
 
             let mut open_step = None;
             let avail_w = ui.available_width().max(320.0);

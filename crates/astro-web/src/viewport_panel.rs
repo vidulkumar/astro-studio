@@ -3,6 +3,7 @@ use astro_gpu::{AstroViewportCallback, PendingCurveLut, PendingGpuImage};
 use egui::{Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::state::{AstroStudioApp, BannerKind};
+use crate::upload_ui::render_empty_or_upload_card;
 
 pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
@@ -166,6 +167,7 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         }
 
         render_upload_banner(app, ui, rect);
+        render_empty_or_upload_card(app, ui, rect);
 
         let is_hovering_file = !ui.ctx().input(|i| i.raw.hovered_files.is_empty());
         if is_hovering_file {
@@ -199,19 +201,13 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
         app.upload_banner = None;
     }
 
-    let (text, border_color, is_loading) = if let Some(name) = &app.loading_file_name {
-        (
-            format!("Reading and decoding {name}..."),
-            theme.border_active,
-            true,
-        )
-    } else if let Some(banner) = &app.upload_banner {
+    let (text, border_color) = if let Some(banner) = &app.upload_banner {
         let col = match banner.kind {
             BannerKind::Error => theme.danger,
             BannerKind::Success => theme.success,
             BannerKind::Info => theme.border_active,
         };
-        (banner.text.clone(), col, false)
+        (banner.text.clone(), col)
     } else {
         return;
     };
@@ -234,11 +230,11 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                             egui::Label::new(
                                 RichText::new(text)
                                     .small()
-                                    .color(if is_loading { theme.accent } else { theme.text_primary }),
+                                    .color(theme.text_primary),
                             )
                             .wrap(),
                         );
-                        if !is_loading && ui.small_button("✕").clicked() {
+                        if ui.small_button("✕").clicked() {
                             dismiss = true;
                         }
                     });
