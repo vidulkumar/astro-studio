@@ -9,3 +9,6 @@ astro-core.workspace = true
 png.workspace = true
 thiserror.workspace = true
 tiff.workspace = true
+
+[dev-dependencies]
+astro-ai.workspace = true

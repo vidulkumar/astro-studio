@@ -3,5 +3,6 @@ web/dist/
 web/node_modules/
 web/.wrangler/
 web/worker-configuration.d.ts
+web/e2e/output/
 *.log
 .DS_Store
