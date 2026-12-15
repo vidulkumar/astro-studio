@@ -210,9 +210,20 @@ async function main() {
     saveShot(OUT_DIR, "p2_07_journey_grid.png", shotGrid);
     const gridDiff = cropMeanAbsDiff(shotStep10, shotGrid, 40, 80, 1400, 860);
     const gridStats = cropStats(shotGrid, 40, 80, 1400, 860);
+    const col2Card = cropStats(shotGrid, 500, 120, 930, 440);
+    const col3Card = cropStats(shotGrid, 960, 120, 1390, 440);
     console.log("Journey Grid diff vs Studio:", gridDiff.toFixed(2), "stats:", gridStats);
+    console.log("Journey Grid Col 2 (Step 3):", col2Card, "Col 3 (Step 4):", col3Card);
     assert(gridDiff > 20, `expected Journey Grid to replace Studio canvas, diff=${gridDiff.toFixed(2)}`);
     assert(gridStats.stdL > 15, `expected rich card grid layout contrast, stdL=${gridStats.stdL.toFixed(1)}`);
+    assert(
+      col2Card.meanL > 18 && col2Card.stdL > 10,
+      `expected Journey Grid Column 2 card rendered, meanL=${col2Card.meanL.toFixed(1)} stdL=${col2Card.stdL.toFixed(1)}`,
+    );
+    assert(
+      col3Card.meanL > 18 && col3Card.stdL > 10,
+      `expected Journey Grid Column 3 card rendered, meanL=${col3Card.meanL.toFixed(1)} stdL=${col3Card.stdL.toFixed(1)}`,
+    );
 
     assert(
       pageErrors.length === 0,
