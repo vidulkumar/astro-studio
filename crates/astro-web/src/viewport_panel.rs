@@ -32,12 +32,14 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             let mut dragging_wipe = false;
             if app.compare.wipe_enabled {
                 let divider_x = rect.left() + app.compare.wipe_x_uv * rect.width();
+                let hover_tol = if rect.width() < 760.0 { 26.0 } else { 12.0 };
+                let interact_tol = if rect.width() < 760.0 { 36.0 } else { 24.0 };
                 let pointer_near = response
                     .hover_pos()
-                    .is_some_and(|p| (p.x - divider_x).abs() < 12.0)
+                    .is_some_and(|p| (p.x - divider_x).abs() < hover_tol)
                     || response
                         .interact_pointer_pos()
-                        .is_some_and(|p| (p.x - divider_x).abs() < 24.0);
+                        .is_some_and(|p| (p.x - divider_x).abs() < interact_tol);
                 if pointer_near
                     && response.dragged_by(egui::PointerButton::Primary)
                     && let Some(pos) = response.interact_pointer_pos()
@@ -62,7 +64,22 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 handle_background_sample_clicks(app, &response, rect, canvas_px, tex_dims);
             }
 
-            if response.hovered() {
+            if response.hovered() || response.dragged() {
+                let pinch_delta = ui.ctx().input(|i| i.zoom_delta());
+                if (pinch_delta - 1.0).abs() > 1e-3 {
+                    let uv = response
+                        .hover_pos()
+                        .or_else(|| response.interact_pointer_pos())
+                        .map(|p| {
+                            [
+                                ((p.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0),
+                                ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0),
+                            ]
+                        })
+                        .unwrap_or([0.5, 0.5]);
+                    app.viewport.zoom_at_uv(pinch_delta, uv, canvas_px);
+                }
+
                 let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
                 if scroll.abs() > 0.01 {
                     let factor = (1.0 + scroll * 0.0022).clamp(0.75, 1.35);

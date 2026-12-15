@@ -30,8 +30,8 @@ export default {
       return jsonResponse({
         status: "ok",
         app: "astro-studio",
-        phase: 3,
-        version: "0.3.0",
+        phase: 4,
+        version: "0.4.0",
         headers: {
           coop: "same-origin",
           coep: "require-corp",
@@ -40,14 +40,17 @@ export default {
       });
     }
 
+    if (url.pathname === "/app" || url.pathname === "/app/") {
+      return Response.redirect(new URL(`/studio${url.search}`, url).toString(), 302);
+    }
+
+    if (url.pathname === "/studio" || url.pathname === "/studio/") {
+      const studioUrl = new URL("/studio.html", url);
+      studioUrl.search = url.search;
+      return env.ASSETS.fetch(new Request(studioUrl.toString(), request));
+    }
+
     if (url.pathname.startsWith("/api/")) {
-      console.log(
-        JSON.stringify({
-          message: "api_not_found",
-          method: request.method,
-          path: url.pathname,
-        }),
-      );
       return jsonResponse({ error: "Not found", path: url.pathname }, 404);
     }
 

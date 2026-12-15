@@ -108,10 +108,38 @@ export function saveShot(outDir, name, buf) {
   return filePath;
 }
 
-export async function launchAstroPage(url = DEFAULT_E2E_URL) {
+export function studioUrl(baseUrl = DEFAULT_E2E_URL, query = "") {
+  return new URL(`/studio${query}`, baseUrl).toString();
+}
+
+// Bottom 14-card progression filmstrip centers in 1440x900 Studio layout (88x82 cards, 2px gap + '›').
+export const FILMSTRIP_14 = {
+  step1: [52, 822],
+  step3: [150, 822],
+  step4: [248, 822],
+  step5: [346, 822],
+  step6: [444, 822],
+  step7: [542, 822],
+  step8: [640, 822],
+  step9: [738, 822],
+  step10: [836, 822],
+  step11: [934, 822],
+  step12: [1032, 822],
+  step13: [1130, 822],
+  step14: [1228, 822],
+  step15: [1326, 822],
+};
+
+export async function launchAstroPage(url = DEFAULT_E2E_URL, options = {}) {
+  const {
+    viewport = { width: 1440, height: 900 },
+    isMobile = false,
+    hasTouch = false,
+    waitForWasm = true,
+  } = options;
   const executablePath = findBrowserExecutable();
   console.log(`Launching headless browser: ${executablePath}`);
-  console.log(`Target URL: ${url}`);
+  console.log(`Target URL: ${url} (${viewport.width}x${viewport.height}, mobile=${isMobile})`);
 
   const browser = await chromium.launch({
     executablePath,
@@ -126,8 +154,10 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL) {
 
   const pageErrors = [];
   const context = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
+    viewport,
     deviceScaleFactor: 1,
+    isMobile,
+    hasTouch,
   });
   const page = await context.newPage();
   page.on("pageerror", (err) => pageErrors.push(err.message));
@@ -136,16 +166,20 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL) {
   const isolated = await page.evaluate(() => window.crossOriginIsolated);
   assert(isolated === true, `expected crossOriginIsolated=true, got ${isolated}`);
 
-  await page.waitForFunction(
-    () => {
-      const el = document.getElementById("loading_overlay");
-      return el && el.style.display === "none";
-    },
-    undefined,
-    { timeout: 60000 },
-  );
+  if (waitForWasm) {
+    await page.waitForFunction(
+      () => {
+        const el = document.getElementById("loading_overlay");
+        return el && el.style.display === "none";
+      },
+      undefined,
+      { timeout: 60000 },
+    );
+    // Let eframe + wgpu render the initial sample frames and thumbnails.
+    await page.waitForTimeout(1000);
+  } else {
+    await page.waitForTimeout(500);
+  }
 
-  // Let eframe + wgpu render the initial sample frames and thumbnails.
-  await page.waitForTimeout(1000);
   return { browser, page, pageErrors };
 }

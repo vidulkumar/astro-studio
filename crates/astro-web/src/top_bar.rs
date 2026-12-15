@@ -14,15 +14,18 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     egui::Panel::top("top_bar")
         .exact_size(42.0)
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().item_spacing.x = 3.5;
             ui.horizontal_centered(|ui| {
+                if ui.small_button("← Home").clicked() {
+                    navigate_home();
+                }
                 ui.label(
                     RichText::new("ASTRO STUDIO")
                         .strong()
-                        .size(15.0)
+                        .size(14.0)
                         .color(theme.accent),
                 );
-                ui.label(RichText::new("P3").small().color(theme.success));
+                ui.label(RichText::new("P4").small().color(theme.success));
                 ui.separator();
 
                 if ui
@@ -32,7 +35,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     app.workspace_mode = WorkspaceMode::Studio;
                 }
                 if ui
-                    .selectable_label(app.workspace_mode == WorkspaceMode::JourneyGrid, "Journey (G)")
+                    .selectable_label(app.workspace_mode == WorkspaceMode::JourneyGrid, "Journey")
                     .clicked()
                 {
                     app.workspace_mode = WorkspaceMode::JourneyGrid;
@@ -43,7 +46,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 let mut next_sample = prev_sample;
                 egui::ComboBox::from_id_salt("sample_picker")
                     .selected_text(next_sample.label())
-                    .width(136.0)
+                    .width(114.0)
                     .show_ui(ui, |ui| {
                         for t in SampleTarget::ALL {
                             ui.selectable_value(&mut next_sample, t, t.label());
@@ -73,11 +76,11 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 });
 
                 ui.separator();
-                if ui.button("Fit (F)").clicked() {
+                if ui.button("Fit").clicked() {
                     app.viewport
                         .fit_to_viewport(app.last_canvas_px, app.active_dims);
                 }
-                if ui.button("1:1 (1)").clicked() {
+                if ui.button("1:1").clicked() {
                     app.viewport.zoom = 1.0;
                     app.viewport.pan = [0.0, 0.0];
                 }
@@ -89,24 +92,24 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 );
 
                 ui.separator();
-                let stf_label = if app.params.stf.enabled { "STF (A)" } else { "STF OFF (A)" };
+                let stf_label = if app.params.stf.enabled { "STF" } else { "STF OFF" };
                 if ui.selectable_label(app.params.stf.enabled, stf_label).clicked() {
                     app.params.stf.enabled = !app.params.stf.enabled;
                     app.refresh_active_stage(true);
                 }
-                if ui.selectable_label(app.compare.wipe_enabled, "Wipe (W)").clicked() {
+                if ui.selectable_label(app.compare.wipe_enabled, "Wipe").clicked() {
                     app.compare.wipe_enabled = !app.compare.wipe_enabled;
                 }
-                if ui.selectable_label(app.compare.blink_before, "Blink (\\)").clicked() {
+                if ui.selectable_label(app.compare.blink_before, "Blink").clicked() {
                     app.compare.blink_before = !app.compare.blink_before;
                 }
-                if ui.selectable_label(app.compare.clipping_overlay, "Clip (C)").clicked() {
+                if ui.selectable_label(app.compare.clipping_overlay, "Clip").clicked() {
                     app.compare.clipping_overlay = !app.compare.clipping_overlay;
                 }
 
                 egui::ComboBox::from_id_salt("chan_mode")
                     .selected_text(app.compare.channel_mode.label())
-                    .width(74.0)
+                    .width(64.0)
                     .show_ui(ui, |ui| {
                         for mode in ChannelViewMode::ALL {
                             ui.selectable_value(&mut app.compare.channel_mode, mode, mode.label());
@@ -157,4 +160,11 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 });
             });
         });
+}
+
+pub fn navigate_home() {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().set_href("/");
+    }
 }

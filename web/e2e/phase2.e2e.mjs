@@ -2,23 +2,24 @@ import { PNG } from "pngjs";
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
+  FILMSTRIP_14,
   assert,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
   saveShot,
+  studioUrl,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
-// Filmstrip card centers in 1440x900 Studio layout (height=126px above 26px status bar).
 const FILMSTRIP_CARDS = {
-  step1: [64, 822],
-  step3: [190, 822],
-  step4: [316, 822],
-  step6: [568, 822],
-  step10: [820, 822],
+  step1: FILMSTRIP_14.step1,
+  step3: FILMSTRIP_14.step3,
+  step4: FILMSTRIP_14.step4,
+  step6: FILMSTRIP_14.step6,
+  step10: FILMSTRIP_14.step10,
 };
 
 function countOverlaySampleGreens(pngBuf) {
@@ -55,7 +56,7 @@ async function main() {
     "missing COEP header on /api/health",
   );
 
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL);
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
 
   try {
     // 1. Verify OPFS checkpoint cache persisted raw Step 1 FITS automatically

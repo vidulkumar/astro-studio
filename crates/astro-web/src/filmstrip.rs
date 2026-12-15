@@ -23,7 +23,7 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                     ui.separator();
                     ui.checkbox(&mut app.show_all_filmstrip_steps, "Show All 15 Steps");
                     ui.label(
-                        RichText::new("Click any card to inspect that stage (P1-P3 active):")
+                        RichText::new("Click any card to inspect that stage (P1-P4 active):")
                             .small()
                             .color(theme.text_secondary),
                     );
@@ -41,7 +41,7 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         let steps: &[PipelineStep] = if app.show_all_filmstrip_steps {
                             &PipelineStep::ALL
                         } else {
@@ -78,7 +78,7 @@ fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineSt
     };
     let bg = if selected { theme.bg_card_selected } else { theme.bg_card };
 
-    let card_size = Vec2::new(112.0, 84.0);
+    let card_size = Vec2::new(88.0, 82.0);
     let (rect, response) = ui.allocate_exact_size(card_size, Sense::click());
     let painter = ui.painter_at(rect);
 

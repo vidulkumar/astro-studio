@@ -16,7 +16,7 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             && let Some(dag) = &app.proxy_dag
         {
             let upstream = astro_core::compute_stats(
-                dag.image_for_step(PipelineStep::Deconvolution, false),
+                dag.image_for_step_with_params(PipelineStep::Denoise, &app.params),
             );
             app.params.ghs = suggest_auto_ghs(&upstream);
             dirty = true;

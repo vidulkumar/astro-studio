@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai_bridge;
 mod app;
 mod curve_widget;
 mod export;
@@ -7,6 +8,7 @@ mod file_dialog;
 mod filmstrip;
 mod gallery;
 mod inspector;
+mod mobile_ui;
 mod opfs;
 mod sidebar;
 mod state;

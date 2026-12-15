@@ -1,3 +1,4 @@
+mod ai_steps;
 mod finishing;
 mod linear;
 mod stretch;
@@ -41,29 +42,37 @@ pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 );
 
                 ui.separator();
-                match app.active_step {
-                    PipelineStep::BackgroundExtraction => linear::render_background(app, ui),
-                    PipelineStep::StarCorrection => linear::render_star_correction(app, ui),
-                    PipelineStep::ColourCalibration => linear::render_color_cal(app, ui),
-                    PipelineStep::Deconvolution => linear::render_deconvolution(app, ui),
-                    PipelineStep::StretchGhs => stretch::render_ghs(app, ui),
-                    PipelineStep::LocalContrast => stretch::render_local_contrast(app, ui),
-                    PipelineStep::Vibrance => finishing::render_vibrance(app, ui),
-                    PipelineStep::ColourNeutralization => finishing::render_scnr(app, ui),
-                    PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, &ctx),
-                    _ => {
-                        if !app.active_step.is_active_current() {
-                            render_upcoming_step_card(app, ui);
-                            ui.separator();
-                        }
-                        linear::render_stf(app, ui);
-                    }
-                }
+                render_step_controls(app, ui, &ctx);
 
                 ui.separator();
                 render_exposure_metadata(app, ui, &ctx);
             });
         });
+}
+
+/// Shared step controls renderer used by desktop inspector and mobile Adjust drawer.
+pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    match app.active_step {
+        PipelineStep::BackgroundExtraction => linear::render_background(app, ui),
+        PipelineStep::StarCorrection => linear::render_star_correction(app, ui),
+        PipelineStep::ColourCalibration => linear::render_color_cal(app, ui),
+        PipelineStep::StarRemoval => ai_steps::render_star_removal(app, ui, ctx),
+        PipelineStep::Deconvolution => linear::render_deconvolution(app, ui),
+        PipelineStep::Denoise => ai_steps::render_denoise(app, ui, ctx),
+        PipelineStep::StretchGhs => stretch::render_ghs(app, ui),
+        PipelineStep::LocalContrast => stretch::render_local_contrast(app, ui),
+        PipelineStep::StarRecomposition => ai_steps::render_star_recompose(app, ui),
+        PipelineStep::Vibrance => finishing::render_vibrance(app, ui),
+        PipelineStep::ColourNeutralization => finishing::render_scnr(app, ui),
+        PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, ctx),
+        _ => {
+            if !app.active_step.is_active_current() {
+                render_upcoming_step_card(app, ui);
+                ui.separator();
+            }
+            linear::render_stf(app, ui);
+        }
+    }
 }
 
 fn render_upcoming_step_card(app: &AstroStudioApp, ui: &mut egui::Ui) {

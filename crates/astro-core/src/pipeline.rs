@@ -80,15 +80,18 @@ impl PipelineStep {
         Self::FinalAdjustment,
     ];
 
-    pub const ACTIVE_CURRENT: [Self; 11] = [
+    pub const ACTIVE_CURRENT: [Self; 14] = [
         Self::SingleExposure,
         Self::AutoStretch,
         Self::BackgroundExtraction,
         Self::StarCorrection,
         Self::ColourCalibration,
+        Self::StarRemoval,
         Self::Deconvolution,
+        Self::Denoise,
         Self::StretchGhs,
         Self::LocalContrast,
+        Self::StarRecomposition,
         Self::Vibrance,
         Self::ColourNeutralization,
         Self::FinalAdjustment,
@@ -215,10 +218,7 @@ impl PipelineStep {
     }
 
     pub const fn is_active_current(self) -> bool {
-        !matches!(
-            self,
-            Self::Stacking | Self::StarRemoval | Self::Denoise | Self::StarRecomposition
-        )
+        !matches!(self, Self::Stacking)
     }
 
     pub const fn summary(self) -> &'static str {

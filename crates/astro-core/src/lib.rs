@@ -1,4 +1,4 @@
-//! Core planar image buffers, Bayer debayering, statistics, STF, and Phase 1–3 DAG pipeline algorithms.
+//! Core planar image buffers, Bayer debayering, statistics, STF, and Phase 1–4 branching DAG algorithms.
 
 pub mod background;
 pub mod color_cal;
@@ -6,6 +6,7 @@ pub mod color_space;
 pub mod dag;
 pub mod debayer;
 pub mod deconvolution;
+pub mod denoise;
 pub mod final_adjust;
 pub mod ghs;
 pub mod image;
@@ -15,6 +16,8 @@ pub mod pipeline;
 pub mod sample;
 pub mod scnr;
 pub mod star_correction;
+pub mod star_recompose;
+pub mod star_removal;
 pub mod stats;
 pub mod stf;
 pub mod vibrance;
@@ -26,6 +29,7 @@ pub use color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
 pub use dag::{DagPipelineCache, PipelineParams, StageMetric, process_pipeline};
 pub use debayer::debayer_bilinear;
 pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
+pub use denoise::{DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets};
 pub use final_adjust::{
     CropRotateConfig, CurveChannel, FinalAdjustConfig, SplineCurve, apply_final_adjustment,
     build_combined_curve_lut_rgba,
@@ -38,6 +42,12 @@ pub use sample::{SampleTarget, generate_sample_target, generate_synthetic_nebula
 pub use scnr::{ScnrChannel, ScnrConfig, ScnrMethod, ScnrResult, apply_scnr, apply_scnr_pixel};
 pub use star_correction::{
     DetectedStar, StarCorrectionConfig, StarCorrectionResult, correct_stars,
+};
+pub use star_recompose::{
+    RecomposeBlendMode, RecomposePreview, StarRecomposeConfig, StarRecomposeResult, recompose_stars,
+};
+pub use star_removal::{
+    StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,
 };
 pub use stats::{ChannelStats, ImageStats, compute_stats};
 pub use stf::{StfChannelParams, StfConfig, StfParams, apply_stf_cpu, compute_auto_stf, mtf};

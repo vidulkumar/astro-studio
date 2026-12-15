@@ -1,24 +1,25 @@
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
+  FILMSTRIP_14,
   assert,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
   saveShot,
+  studioUrl,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
-// Bottom 11-card progression filmstrip centers at 1440x900 (height=120px above 26px status bar).
 const FILMSTRIP_11 = {
-  step5: [442, 822],
-  step8: [694, 822],
-  step11: [946, 822],
-  step13: [1072, 822],
-  step14: [1198, 822],
-  step15: [1324, 822],
+  step5: FILMSTRIP_14.step5,
+  step8: FILMSTRIP_14.step8,
+  step11: FILMSTRIP_14.step11,
+  step13: FILMSTRIP_14.step13,
+  step14: FILMSTRIP_14.step14,
+  step15: FILMSTRIP_14.step15,
 };
 
 async function main() {
@@ -27,9 +28,9 @@ async function main() {
   assert(healthRes.status === 200, `expected /api/health 200, got ${healthRes.status}`);
   const healthJson = await healthRes.json();
   console.log("/api/health:", healthJson);
-  assert(healthJson.phase === 3, `expected phase === 3, got ${healthJson.phase}`);
+  assert(healthJson.phase >= 3, `expected phase >= 3, got ${healthJson.phase}`);
 
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL);
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
 
   try {
     await page.mouse.click(684, 395);

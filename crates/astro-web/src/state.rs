@@ -10,6 +10,9 @@ use astro_core::{
 use astro_gpu::{CompareOverlayConfig, LiveFinishingConfig, ViewportState};
 use astro_io::{decode_fits, encode_fits_u16, load_image_from_bytes};
 
+use crate::ai_bridge::{
+    AiEvent, AiStatus, has_webgpu, is_ai_available, refresh_cached_models_async,
+};
 use crate::export::{ExportFormat, export_image};
 use crate::file_dialog::PendingFileLoad;
 use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available, save_checkpoint_async};
@@ -24,6 +27,16 @@ pub enum WorkspaceMode {
     JourneyGrid,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MobileTab {
+    #[default]
+    View,
+    Steps,
+    Adjust,
+    Compare,
+    Journey,
+}
+
 pub struct StepThumbnail {
     pub texture: egui::TextureHandle,
     pub width: u32,
@@ -32,6 +45,7 @@ pub struct StepThumbnail {
 
 pub struct AstroStudioApp {
     pub workspace_mode: WorkspaceMode,
+    pub mobile_tab: MobileTab,
     pub theme_preset: ThemePreset,
     pub selected_sample: SampleTarget,
 
@@ -79,22 +93,27 @@ pub struct AstroStudioApp {
     pub gpu_backend_label: String,
     pub cross_origin_isolated: Option<bool>,
     pub opfs: OpfsStatus,
+    pub ai: AiStatus,
 
     pub file_tx: Sender<PendingFileLoad>,
     pub file_rx: Receiver<PendingFileLoad>,
     pub opfs_tx: Sender<OpfsEvent>,
     pub opfs_rx: Receiver<OpfsEvent>,
+    pub ai_tx: Sender<AiEvent>,
+    pub ai_rx: Receiver<AiEvent>,
 }
 
 impl AstroStudioApp {
     pub fn init(cc: &eframe::CreationContext<'_>, gpu_backend_label: String) -> Self {
         let (file_tx, file_rx) = channel();
         let (opfs_tx, opfs_rx) = channel();
+        let (ai_tx, ai_rx) = channel();
         let default_params = PipelineParams::default();
         let curve_lut_rgba = Arc::new(build_combined_curve_lut_rgba(&default_params.final_adjust));
 
         let mut app = Self {
             workspace_mode: WorkspaceMode::Studio,
+            mobile_tab: MobileTab::View,
             theme_preset: ThemePreset::default(),
             selected_sample: SampleTarget::RhoOphiuchi,
             full_image: None,
@@ -135,14 +154,22 @@ impl AstroStudioApp {
                 available: is_opfs_available(),
                 ..Default::default()
             },
+            ai: AiStatus {
+                available: is_ai_available(),
+                webgpu_available: has_webgpu(),
+                ..Default::default()
+            },
             file_tx,
             file_rx,
             opfs_tx,
             opfs_rx,
+            ai_tx,
+            ai_rx,
         };
 
         app.theme().apply(&cc.egui_ctx);
-        app.load_sample_target(SampleTarget::RhoOphiuchi, &cc.egui_ctx);
+        refresh_cached_models_async(app.ai_tx.clone(), cc.egui_ctx.clone());
+        app.load_sample_target(initial_sample_from_url(), &cc.egui_ctx);
         app
     }
 
@@ -240,9 +267,11 @@ impl AstroStudioApp {
         }
 
         if let Some(dag) = &mut self.proxy_dag {
-            dag.ensure_up_to(&self.params, PipelineStep::Deconvolution);
-            let dec_stats = compute_stats(dag.image_for_step(PipelineStep::Deconvolution, false));
-            self.params.ghs = astro_core::suggest_auto_ghs(&dec_stats);
+            dag.ensure_up_to(&self.params, PipelineStep::Denoise);
+            let denoise_stats = compute_stats(
+                dag.image_for_step_with_params(PipelineStep::Denoise, &self.params),
+            );
+            self.params.ghs = astro_core::suggest_auto_ghs(&denoise_stats);
         }
         self.rebuild_curve_lut();
 
@@ -264,8 +293,9 @@ impl AstroStudioApp {
     }
 
     pub fn refresh_active_stage(&mut self, mark_thumbnails_dirty: bool) {
-        let upload_step = if self.is_live_gpu_finishing_active() {
-            PipelineStep::LocalContrast
+        let live_finishing = self.is_live_gpu_finishing_active();
+        let ensure_step = if live_finishing {
+            PipelineStep::StarRecomposition
         } else {
             self.active_step
         };
@@ -274,7 +304,16 @@ impl AstroStudioApp {
         };
         let (stats, stf_params) = dag.stats_and_stf_for_step(&self.params, self.active_step);
         let stats_clone = stats.clone();
-        let tex_img = dag.image_for_step(upload_step, self.params.background.show_model_only);
+        if live_finishing {
+            dag.ensure_up_to(&self.params, ensure_step);
+        }
+        let tex_img = if live_finishing {
+            dag.star_recompose_result()
+                .map(|r| &r.image)
+                .unwrap_or_else(|| dag.source())
+        } else {
+            dag.image_for_step_with_params(self.active_step, &self.params)
+        };
         self.active_dims = [tex_img.width, tex_img.height];
         self.active_rgba_cache = Some(Arc::new(tex_img.to_rgba32f_interleaved()));
         self.active_upload_gen = self.active_upload_gen.saturating_add(1);
@@ -349,7 +388,9 @@ impl AstroStudioApp {
         };
         let mut full_dag = DagPipelineCache::new(full.clone(), 1);
         full_dag.ensure_up_to(&self.params, self.active_step);
-        let processed = full_dag.image_for_step(self.active_step, false).clone();
+        let processed = full_dag
+            .image_for_step_with_params(self.active_step, &self.params)
+            .clone();
         let name = full.metadata.name.clone();
         if self.opfs.available {
             save_checkpoint_async(
@@ -389,6 +430,15 @@ impl AstroStudioApp {
             self.opfs.total_bytes = ev.total_bytes;
             self.opfs.last_checkpoint = Some(ev.label);
         }
+
+        while let Ok(ev) = self.ai_rx.try_recv() {
+            self.ai.starless_onnx_bytes = ev.starless_bytes;
+            self.ai.denoise_onnx_bytes = ev.denoise_bytes;
+            if let Some(msg) = ev.message {
+                self.ai.last_message = Some(msg.clone());
+                self.status_message = msg;
+            }
+        }
     }
 
     pub fn should_apply_stf_on_gpu(&self) -> bool {
@@ -398,7 +448,7 @@ impl AstroStudioApp {
     pub fn sample_cursor_display(&self, fx: u32, fy: u32) -> Option<([f32; 3], [f32; 3])> {
         let full = self.full_image.as_ref()?;
         let dag = self.proxy_dag.as_ref()?;
-        let active = dag.image_for_step(self.active_step, self.params.background.show_model_only);
+        let active = dag.image_for_step_with_params(self.active_step, &self.params);
         let px = ((fx as f64 * active.width as f64) / full.width as f64)
             .floor()
             .min((active.width - 1) as f64) as u32;
@@ -426,4 +476,20 @@ fn detect_cross_origin_isolated() -> Option<bool> {
 #[cfg(not(target_arch = "wasm32"))]
 fn detect_cross_origin_isolated() -> Option<bool> {
     None
+}
+
+fn initial_sample_from_url() -> SampleTarget {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(search) = window.location().search()
+    {
+        let q = search.to_ascii_lowercase();
+        if q.contains("target=m42") || q.contains("target=orion") {
+            return SampleTarget::OrionM42;
+        }
+        if q.contains("target=m31") || q.contains("target=andromeda") {
+            return SampleTarget::AndromedaM31;
+        }
+    }
+    SampleTarget::RhoOphiuchi
 }

@@ -1,14 +1,14 @@
 use astro_core::{PipelineStep, SampleTarget};
 use egui::{RichText, Sense, Vec2};
 
-use crate::state::{AstroStudioApp, WorkspaceMode};
+use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
 
 struct JourneyCardMeta {
     step: PipelineStep,
     subtitle: &'static str,
 }
 
-const JOURNEY_CARDS: [JourneyCardMeta; 11] = [
+const JOURNEY_CARDS: [JourneyCardMeta; 14] = [
     JourneyCardMeta {
         step: PipelineStep::SingleExposure,
         subtitle: "Unstretched 16/32-bit linear sensor data — mostly near-black except star cores.",
@@ -30,16 +30,28 @@ const JOURNEY_CARDS: [JourneyCardMeta; 11] = [
         subtitle: "Equalizes sky medians and balances unsaturated star colors to natural white.",
     },
     JourneyCardMeta {
+        step: PipelineStep::StarRemoval,
+        subtitle: "512x512 Hann-feathered AI/wavelet starless fork into starless + stars_only branches.",
+    },
+    JourneyCardMeta {
         step: PipelineStep::Deconvolution,
-        subtitle: "Regularized Richardson-Lucy with Moffat PSF & SNR deringing mask.",
+        subtitle: "Regularized Richardson-Lucy with Moffat PSF & SNR deringing on the starless branch.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::Denoise,
+        subtitle: "4-scale À Trous wavelet shrinkage & ONNX denoise on starless luminance & chrominance.",
     },
     JourneyCardMeta {
         step: PipelineStep::StretchGhs,
-        subtitle: "Generalized Hyperbolic Stretch permanently lifting linear data to display space.",
+        subtitle: "Generalized Hyperbolic Stretch permanently lifting linear starless data to display space.",
     },
     JourneyCardMeta {
         step: PipelineStep::LocalContrast,
         subtitle: "Multi-scale CIELAB L* CLAHE enhancing nebula filaments while guarding sky.",
+    },
+    JourneyCardMeta {
+        step: PipelineStep::StarRecomposition,
+        subtitle: "Independent Arcsinh star stretch & Screen Blend merge back into non-linear canvas.",
     },
     JourneyCardMeta {
         step: PipelineStep::Vibrance,
@@ -73,7 +85,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
             });
             ui.label(
-                RichText::new("Follow all active Phase 1-3 stages from raw linear FITS exposure to finished cubic-spline curves. Click any card to inspect live.")
+                RichText::new("Follow all active Phase 1-4 branching stages from raw linear FITS exposure to finished cubic-spline curves. Click any card to inspect live.")
                     .small()
                     .color(theme.text_secondary),
             );
@@ -110,6 +122,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
             if let Some(step) = open_step {
                 app.workspace_mode = WorkspaceMode::Studio;
+                app.mobile_tab = MobileTab::View;
                 app.select_step(step);
             }
         });

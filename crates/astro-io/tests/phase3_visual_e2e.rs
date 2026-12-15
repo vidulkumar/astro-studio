@@ -289,7 +289,21 @@ fn e2e_phase3_full_11step_progression_contact_sheet() {
         let dag_final = dag.image_for_step(PipelineStep::FinalAdjustment, false);
         assert_eq!(batch_final.r, dag_final.r);
 
-        for &step in &PipelineStep::ACTIVE_CURRENT {
+        const PHASE3_STEPS: [PipelineStep; 11] = [
+            PipelineStep::SingleExposure,
+            PipelineStep::AutoStretch,
+            PipelineStep::BackgroundExtraction,
+            PipelineStep::StarCorrection,
+            PipelineStep::ColourCalibration,
+            PipelineStep::Deconvolution,
+            PipelineStep::StretchGhs,
+            PipelineStep::LocalContrast,
+            PipelineStep::Vibrance,
+            PipelineStep::ColourNeutralization,
+            PipelineStep::FinalAdjustment,
+        ];
+
+        for step in PHASE3_STEPS {
             let panel = match step {
                 PipelineStep::SingleExposure => {
                     dag.image_for_step(PipelineStep::SingleExposure, false).clone()

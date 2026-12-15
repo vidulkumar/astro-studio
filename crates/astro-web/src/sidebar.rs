@@ -89,14 +89,20 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         });
 }
 
-fn step_enable_mut(params: &mut astro_core::PipelineParams, step: PipelineStep) -> Option<&mut bool> {
+pub(crate) fn step_enable_mut(
+    params: &mut astro_core::PipelineParams,
+    step: PipelineStep,
+) -> Option<&mut bool> {
     match step {
         PipelineStep::BackgroundExtraction => Some(&mut params.background.enabled),
         PipelineStep::StarCorrection => Some(&mut params.star_correction.enabled),
         PipelineStep::ColourCalibration => Some(&mut params.color_cal.enabled),
+        PipelineStep::StarRemoval => Some(&mut params.star_removal.enabled),
         PipelineStep::Deconvolution => Some(&mut params.deconvolution.enabled),
+        PipelineStep::Denoise => Some(&mut params.denoise.enabled),
         PipelineStep::StretchGhs => Some(&mut params.ghs.enabled),
         PipelineStep::LocalContrast => Some(&mut params.local_contrast.enabled),
+        PipelineStep::StarRecomposition => Some(&mut params.star_recompose.enabled),
         PipelineStep::Vibrance => Some(&mut params.vibrance.enabled),
         PipelineStep::ColourNeutralization => Some(&mut params.scnr.enabled),
         PipelineStep::FinalAdjustment => Some(&mut params.final_adjust.enabled),

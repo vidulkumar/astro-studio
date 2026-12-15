@@ -6,6 +6,7 @@ use crate::file_dialog::process_dropped_file;
 use crate::filmstrip::render_progression_filmstrip;
 use crate::gallery::render_journey_grid;
 use crate::inspector::render_inspector;
+use crate::mobile_ui::render_mobile_studio;
 use crate::sidebar::render_pipeline_sidebar;
 use crate::state::{AstroStudioApp, WorkspaceMode};
 use crate::top_bar::render_top_bar;
@@ -142,6 +143,12 @@ impl eframe::App for AstroStudioApp {
         self.handle_shortcuts(&ctx);
         self.advance_tour(&ctx);
         self.ensure_thumbnails(&ctx);
+
+        let is_compact = ctx.content_rect().width() < 780.0;
+        if is_compact {
+            render_mobile_studio(self, ui);
+            return;
+        }
 
         render_top_bar(self, ui);
         self.render_status_bar(ui);
