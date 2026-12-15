@@ -141,6 +141,7 @@ pub struct AstroStudioApp {
     pub warmup_frames_seen: u32,
     pub ready_notified: bool,
     pub stage_metrics: Vec<astro_core::StageMetric>,
+    pub ui_probe: crate::ui_probe::UiProbe,
 
     pub status_message: String,
     pub gpu_backend_label: String,
@@ -208,6 +209,7 @@ impl AstroStudioApp {
             warmup_frames_seen: 0,
             ready_notified: false,
             stage_metrics: Vec::new(),
+            ui_probe: crate::ui_probe::UiProbe::default(),
             status_message: "Ready".to_owned(),
             gpu_backend_label,
             opfs: OpfsStatus {
@@ -303,14 +305,57 @@ impl AstroStudioApp {
         if !self.pending_auto_ghs {
             return;
         }
+        let prev_enabled = self.params.ghs.enabled;
         if let Some(dag) = &mut self.proxy_dag {
             dag.ensure_up_to(&self.params, PipelineStep::Denoise);
             let denoise_stats = compute_stats(
                 dag.image_for_step_with_params(PipelineStep::Denoise, &self.params),
             );
             self.params.ghs = astro_core::suggest_auto_ghs(&denoise_stats);
+            self.params.ghs.enabled = prev_enabled;
         }
         self.pending_auto_ghs = false;
+    }
+
+    pub fn enable_all_steps(&mut self) {
+        for step in PipelineStep::ACTIVE_CURRENT {
+            if step.number() >= 3 {
+                self.params.set_step_enabled(step, true);
+            }
+        }
+        self.pending_auto_ghs = true;
+        self.ensure_auto_ghs_computed();
+        self.refresh_active_stage(true);
+        self.status_message = "Enabled all pipeline stages (Steps 3–15)".to_owned();
+    }
+
+    pub fn disable_all_steps(&mut self) {
+        for step in PipelineStep::ACTIVE_CURRENT {
+            if step.number() >= 4 {
+                self.params.set_step_enabled(step, false);
+            }
+        }
+        self.params.stf.enabled = true;
+        self.pending_auto_ghs = false;
+        self.refresh_active_stage(true);
+        self.status_message = "Disabled Steps 4–15 (Auto-STF active)".to_owned();
+    }
+
+    pub fn solo_active_step(&mut self) {
+        let step = self.active_step;
+        for s in PipelineStep::ACTIVE_CURRENT {
+            if s.number() >= 4 {
+                self.params.set_step_enabled(s, s == step);
+            }
+        }
+        self.params.stf.enabled = step != PipelineStep::SingleExposure;
+        if step == PipelineStep::StretchGhs {
+            self.pending_auto_ghs = true;
+            self.ensure_auto_ghs_computed();
+            self.params.ghs.enabled = true;
+        }
+        self.refresh_active_stage(true);
+        self.status_message = format!("Isolated Step {}: {}", step.number(), step.name());
     }
 
     pub fn set_loaded_image(
@@ -418,15 +463,19 @@ impl AstroStudioApp {
         let Some(dag) = &mut self.proxy_dag else {
             return;
         };
-        let (stats, stf_params) = dag.stats_and_stf_for_step(&self.params, self.active_step);
+        let (stats, mut stf_params) = dag.stats_and_stf_for_step(&self.params, self.active_step);
         let stats_clone = stats.clone();
         if live_finishing {
             dag.ensure_up_to(&self.params, ensure_step);
         }
         let tex_img = if live_finishing {
-            dag.star_recompose_result()
+            let base = dag
+                .star_recompose_result()
                 .map(|r| &r.image)
-                .unwrap_or_else(|| dag.source())
+                .unwrap_or_else(|| dag.source());
+            let base_stats = compute_stats(base);
+            stf_params = compute_auto_stf(&base_stats, &self.params.stf);
+            base
         } else {
             dag.image_for_step_with_params(self.active_step, &self.params)
         };

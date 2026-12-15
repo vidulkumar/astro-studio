@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::color_space::{lab_to_rgb, rgb_to_lab, smoothstep};
-use crate::image::AstroImage;
+use crate::color_space::{lab_to_linear_rgb, lab_to_rgb, linear_rgb_to_lab, rgb_to_lab, smoothstep};
+use crate::image::{AstroImage, ColorSpace};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalContrastConfig {
@@ -38,11 +38,17 @@ pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> Loca
     let w = img.width as usize;
     let h = img.height as usize;
     let n = img.pixel_count();
+    let is_linear = img.color_space == ColorSpace::Linear;
 
     let mut labs = Vec::with_capacity(n);
     let mut l_in = Vec::with_capacity(n);
     for i in 0..n {
-        let lab = rgb_to_lab([img.r[i], img.g[i], img.b[i]]);
+        let px = [img.r[i], img.g[i], img.b[i]];
+        let lab = if is_linear {
+            linear_rgb_to_lab(px)
+        } else {
+            rgb_to_lab(px)
+        };
         l_in.push(lab[0]);
         labs.push(lab);
     }
@@ -83,7 +89,11 @@ pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> Loca
         let l_new = (lin + amount * shadow_guard * hi_guard * (combined[i] - lin)).clamp(0.0, 100.0);
         l_out_vec.push(l_new);
         lab[0] = l_new;
-        let rgb = lab_to_rgb(lab);
+        let rgb = if is_linear {
+            lab_to_linear_rgb(lab)
+        } else {
+            lab_to_rgb(lab)
+        };
         r_out.push(rgb[0]);
         g_out.push(rgb[1]);
         b_out.push(rgb[2]);

@@ -10,6 +10,7 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         let avail = ui.available_size();
         let (rect, response) =
             ui.allocate_exact_size(avail.max(Vec2::splat(1.0)), Sense::click_and_drag());
+        app.ui_probe.record_rect("viewport", rect);
 
         let ppp = ui.ctx().pixels_per_point();
         let canvas_px = [

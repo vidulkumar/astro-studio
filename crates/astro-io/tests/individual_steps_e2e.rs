@@ -1,0 +1,250 @@
+use astro_core::{
+    AstroImage, ColorSpace, DagPipelineCache, PipelineParams, PipelineStep, SampleTarget,
+    apply_stf_cpu, compute_auto_stf, compute_stats, generate_sample_target, suggest_auto_ghs,
+};
+
+fn render_display_for_step(
+    source: &AstroImage,
+    params: &PipelineParams,
+    step: PipelineStep,
+) -> (AstroImage, DagPipelineCache) {
+    let mut dag = DagPipelineCache::new(source.clone(), 1);
+    dag.ensure_up_to(params, step);
+    let stage = dag.image_for_step_with_params(step, params);
+    let displayed = if DagPipelineCache::should_apply_stf_view(step, params) {
+        let stats = compute_stats(stage);
+        let stf_cfg = DagPipelineCache::effective_stf_config(step, params);
+        let stf = compute_auto_stf(&stats, &stf_cfg);
+        let n = stage.pixel_count();
+        let mut r = Vec::with_capacity(n);
+        let mut g = Vec::with_capacity(n);
+        let mut b = Vec::with_capacity(n);
+        for i in 0..n {
+            let p = apply_stf_cpu([stage.r[i], stage.g[i], stage.b[i]], &stf);
+            r.push(p[0]);
+            g.push(p[1]);
+            b.push(p[2]);
+        }
+        AstroImage::from_planes(
+            stage.width,
+            stage.height,
+            r,
+            g,
+            b,
+            ColorSpace::NonLinear,
+            stage.metadata.clone(),
+        )
+        .expect("stf display planes valid")
+    } else {
+        stage.clone()
+    };
+    (displayed, dag)
+}
+
+fn assert_finite_unit(img: &AstroImage, context: &str) {
+    for (&r, (&g, &b)) in img.r.iter().zip(img.g.iter().zip(img.b.iter())) {
+        assert!(
+            r.is_finite() && g.is_finite() && b.is_finite(),
+            "{context}: non-finite pixel [{r}, {g}, {b}]"
+        );
+        assert!(
+            (0.0..=1.0).contains(&r) && (0.0..=1.0).contains(&g) && (0.0..=1.0).contains(&b),
+            "{context}: out-of-range pixel [{r}, {g}, {b}]"
+        );
+    }
+}
+
+fn diff_images(a: &AstroImage, b: &AstroImage) -> (f32, f32, usize) {
+    assert_eq!(a.width, b.width);
+    assert_eq!(a.height, b.height);
+    let mut sum_abs = 0.0_f64;
+    let mut max_abs = 0.0_f32;
+    let mut changed_px = 0_usize;
+    let n = a.pixel_count();
+    for i in 0..n {
+        let dr = (a.r[i] - b.r[i]).abs();
+        let dg = (a.g[i] - b.g[i]).abs();
+        let db = (a.b[i] - b.b[i]).abs();
+        let px_max = dr.max(dg).max(db);
+        sum_abs += (dr + dg + db) as f64;
+        max_abs = max_abs.max(px_max);
+        if px_max > 1e-4 {
+            changed_px += 1;
+        }
+    }
+    ((sum_abs / (n * 3) as f64) as f32, max_abs, changed_px)
+}
+
+fn mean_rgb8_luma(rgb8: &[u8]) -> f32 {
+    let mut sum = 0.0_f64;
+    let count = (rgb8.len() / 3).max(1);
+    for px in rgb8.as_chunks::<3>().0 {
+        let r = px[0] as f64 / 255.0;
+        let g = px[1] as f64 / 255.0;
+        let b = px[2] as f64 / 255.0;
+        sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    (sum / count as f64) as f32
+}
+
+#[test]
+fn every_active_step_is_individually_applyable_with_visible_effect() {
+    let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 256, 172);
+    let m31 = generate_sample_target(SampleTarget::AndromedaM31, 256, 172);
+
+    let baseline_off = PipelineParams::all_disabled();
+    let (raw_disp, _) = render_display_for_step(&rho, &baseline_off, PipelineStep::SingleExposure);
+    let raw_stats = compute_stats(&raw_disp);
+    assert!(
+        raw_stats.channels[0].median < 0.05,
+        "expected raw linear dark median < 0.05, got {}",
+        raw_stats.channels[0].median
+    );
+
+    for step in PipelineStep::ACTIVE_CURRENT {
+        let mut only = PipelineParams::only_step(step);
+        if step == PipelineStep::StretchGhs {
+            only.ghs = suggest_auto_ghs(&compute_stats(&rho));
+        }
+
+        let (on_img, mut on_dag) = render_display_for_step(&rho, &only, step);
+        assert_finite_unit(&on_img, step.name());
+
+        if step == PipelineStep::SingleExposure {
+            // Single Exposure shows unstretched linear pixels vs Auto-STF ON baseline.
+            let (stf_img, _) = render_display_for_step(&rho, &baseline_off, PipelineStep::AutoStretch);
+            let (mean_d, max_d, changed) = diff_images(&on_img, &stf_img);
+            assert!(
+                mean_d > 0.15 && max_d > 0.25 && changed > 10_000,
+                "Step 1 must differ strongly from STF view: mean={mean_d}, max={max_d}, changed={changed}"
+            );
+            continue;
+        }
+
+        let mut off_params = only.clone();
+        off_params.set_step_enabled(step, false);
+        let (off_img, _) = render_display_for_step(&rho, &off_params, step);
+        let (mean_d, max_d, changed) = diff_images(&on_img, &off_img);
+
+        assert!(
+            max_d > 0.005 && changed > 20,
+            "Step {} ({}) failed individual ON vs OFF check: mean={mean_d:.5}, max={max_d:.5}, changed={changed}",
+            step.number(),
+            step.name()
+        );
+
+        // Verify thumbnail never turns black when upstream steps (including GHS) are disabled.
+        let (tw, th, thumb_rgb) = on_dag.render_thumbnail_rgb8(&only, step, 128);
+        assert_eq!(thumb_rgb.len(), (tw * th * 3) as usize);
+        let thumb_luma = mean_rgb8_luma(&thumb_rgb);
+        assert!(
+            thumb_luma > 0.08,
+            "Step {} thumbnail is too dark in isolation (luma={thumb_luma:.3})",
+            step.number()
+        );
+
+        match step {
+            PipelineStep::BackgroundExtraction => {
+                let (_, m31_dag) = render_display_for_step(&m31, &only, step);
+                let bg_res = m31_dag.background_result().expect("bg result");
+                assert!(
+                    bg_res.gradient_after < bg_res.gradient_before * 0.4,
+                    "isolated Step 4 must reduce gradient: {} -> {}",
+                    bg_res.gradient_before,
+                    bg_res.gradient_after
+                );
+            }
+            PipelineStep::StarCorrection => {
+                let res = on_dag.star_correction_result().expect("star correction");
+                assert!(res.stars_detected > 5);
+                assert!(res.fwhm_after <= res.fwhm_before);
+            }
+            PipelineStep::ColourCalibration => {
+                let res = on_dag.color_cal_result().expect("color cal");
+                let spread = res.bg_after.into_iter().fold(0.0_f32, f32::max)
+                    - res.bg_after.into_iter().fold(1.0_f32, f32::min);
+                assert!(spread < 0.002, "expected neutral sky bg, got {:?}", res.bg_after);
+            }
+            PipelineStep::StarRemoval => {
+                let res = on_dag.star_removal_result().expect("star removal");
+                assert!(res.star_pixel_ratio > 0.001);
+            }
+            PipelineStep::Deconvolution => {
+                let res = on_dag.deconvolution_result().expect("deconv");
+                assert!(res.sharpness_after > res.sharpness_before);
+            }
+            PipelineStep::Denoise => {
+                let res = on_dag.denoise_result().expect("denoise");
+                assert!(res.noise_after < res.noise_before);
+            }
+            PipelineStep::StretchGhs => {
+                let stretched_node = on_dag.image_for_step_with_params(step, &only);
+                assert_eq!(stretched_node.color_space, ColorSpace::NonLinear);
+                assert!(compute_stats(&on_img).channels[0].median > 0.15);
+            }
+            PipelineStep::LocalContrast => {
+                let lc = on_dag.local_contrast_result().expect("local contrast");
+                assert!(
+                    lc.local_contrast_after > lc.local_contrast_before * 1.08,
+                    "isolated linear Step 11 must lift L* contrast: {} vs {}",
+                    lc.local_contrast_before,
+                    lc.local_contrast_after
+                );
+            }
+            PipelineStep::StarRecomposition => {
+                assert!(
+                    changed > 200,
+                    "Step 12 isolated must detect & recompose stars locally (changed={changed})"
+                );
+            }
+            PipelineStep::Vibrance => {
+                assert!(changed > 500, "Step 13 isolated changed only {changed} px");
+            }
+            PipelineStep::ColourNeutralization => {
+                let scnr = on_dag.scnr_result().expect("scnr result");
+                assert!(scnr.pixels_affected > 0 && changed > 20);
+            }
+            PipelineStep::FinalAdjustment => {
+                assert!(changed > 10_000, "Step 15 isolated changed only {changed} px");
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn every_toggleable_step_contributes_visibly_when_toggled_in_full_pipeline() {
+    let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 256, 172);
+    let mut full = PipelineParams::default();
+    let mut seed_dag = DagPipelineCache::new(rho.clone(), 1);
+    seed_dag.ensure_up_to(&full, PipelineStep::Denoise);
+    let dn_stats = compute_stats(seed_dag.image_for_step_with_params(PipelineStep::Denoise, &full));
+    full.ghs = suggest_auto_ghs(&dn_stats);
+
+    for step in PipelineStep::ACTIVE_CURRENT {
+        if step.number() < 3 {
+            continue;
+        }
+        let (on_img, _) = render_display_for_step(&rho, &full, step);
+        let mut toggled = full.clone();
+        toggled.set_step_enabled(step, false);
+        let (off_img, _) = render_display_for_step(&rho, &toggled, step);
+        let (mean_d, max_d, changed) = diff_images(&on_img, &off_img);
+        assert!(
+            max_d > 0.004 && changed > 15,
+            "Step {} ({}) had no measurable toggle delta in full pipeline: mean={mean_d:.5} max={max_d:.5} changed={changed}",
+            step.number(),
+            step.name()
+        );
+    }
+}
+
+#[test]
+fn step2_stacking_placeholder_evaluates_safely() {
+    let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 96, 64);
+    let params = PipelineParams::default();
+    let (img, _) = render_display_for_step(&rho, &params, PipelineStep::Stacking);
+    assert_finite_unit(&img, "Stacking placeholder");
+    assert_eq!(img.width, rho.width);
+    assert_eq!(img.height, rho.height);
+}

@@ -21,9 +21,9 @@ pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
 
     {
         let cfg = &mut app.params.star_removal;
-        dirty |= ui
-            .checkbox(&mut cfg.enabled, "Enable Step 7 Starless Fork")
-            .changed();
+        let chk = ui.checkbox(&mut cfg.enabled, "Enable Step 7 Starless Fork");
+        app.ui_probe.record_rect("step_enable_chk", chk.rect);
+        dirty |= chk.changed();
 
         ui.label(RichText::new("Branch View").small().color(theme.text_secondary));
         ui.horizontal_wrapped(|ui| {
@@ -127,9 +127,9 @@ pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::C
 
     {
         let cfg = &mut app.params.denoise;
-        dirty |= ui
-            .checkbox(&mut cfg.enabled, "Enable Starless Denoise")
-            .changed();
+        let chk = ui.checkbox(&mut cfg.enabled, "Enable Starless Denoise");
+        app.ui_probe.record_rect("step_enable_chk", chk.rect);
+        dirty |= chk.changed();
 
         egui::ComboBox::from_id_salt("denoise_engine")
             .selected_text(cfg.engine.label())
@@ -223,10 +223,11 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     );
     ui.add_space(4.0);
 
+    let star_removal_enabled = app.params.star_removal.enabled;
     let cfg = &mut app.params.star_recompose;
-    dirty |= ui
-        .checkbox(&mut cfg.enabled, "Merge Stretched Stars Back")
-        .changed();
+    let chk = ui.checkbox(&mut cfg.enabled, "Merge Stretched Stars Back");
+    app.ui_probe.record_rect("step_enable_chk", chk.rect);
+    dirty |= chk.changed();
 
     ui.label(RichText::new("Blend Mode").small().color(theme.text_secondary));
     ui.horizontal_wrapped(|ui| {
@@ -278,6 +279,15 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     if ui.button("Reset Recomposition").clicked() {
         *cfg = StarRecomposeConfig::default();
         dirty = true;
+    }
+
+    if !star_removal_enabled {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Step 7 off — using automatic local star mask.")
+                .small()
+                .color(theme.accent),
+        );
     }
 
     if dirty {

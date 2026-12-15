@@ -13,6 +13,7 @@
     "test:e2e:p4": "node e2e/phase4.e2e.mjs",
     "test:e2e:p4_5": "node e2e/raw_learn_perf.e2e.mjs",
     "test:e2e:ux": "node e2e/ux_upload_guide.e2e.mjs",
+    "test:e2e:steps": "node e2e/individual_steps.e2e.mjs",
     "test:e2e:perf": "node e2e/perf_mobile.mjs",
     "deploy:dry-run": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"

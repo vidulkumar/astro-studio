@@ -74,7 +74,9 @@ pub fn render_stf(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
     let mut dirty = false;
     ui.horizontal(|ui| {
-        dirty |= ui.checkbox(&mut app.params.stf.enabled, "Enable STF (View Only)").changed();
+        let chk = ui.checkbox(&mut app.params.stf.enabled, "Enable STF (View Only)");
+        app.ui_probe.record_rect("step_enable_chk", chk.rect);
+        dirty |= chk.changed();
         dirty |= ui.checkbox(&mut app.params.stf.linked, "Linked RGB").changed();
     });
 
@@ -139,7 +141,9 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let bg = &mut app.params.background;
 
     ui.horizontal(|ui| {
-        dirty |= ui.checkbox(&mut bg.enabled, "Enable Extraction").changed();
+        let chk = ui.checkbox(&mut bg.enabled, "Enable Extraction");
+        app.ui_probe.record_rect("step_enable_chk", chk.rect);
+        dirty |= chk.changed();
         dirty |= ui.checkbox(&mut bg.show_model_only, "Show Model").changed();
     });
     ui.horizontal(|ui| {
@@ -222,7 +226,9 @@ pub fn render_star_correction(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let mut dirty = false;
     let sc = &mut app.params.star_correction;
 
-    dirty |= ui.checkbox(&mut sc.enabled, "Enable Star PSF Correction").changed();
+    let sc_chk = ui.checkbox(&mut sc.enabled, "Enable Star PSF Correction");
+    app.ui_probe.record_rect("step_enable_chk", sc_chk.rect);
+    dirty |= sc_chk.changed();
     dirty |= ui
         .add(egui::Slider::new(&mut sc.threshold_sigma, 3.0..=12.0).text("Detect σ").fixed_decimals(1))
         .changed();
@@ -273,7 +279,9 @@ pub fn render_color_cal(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let mut dirty = false;
     let cc = &mut app.params.color_cal;
 
-    dirty |= ui.checkbox(&mut cc.enabled, "Enable Colour Calibration").changed();
+    let cc_chk = ui.checkbox(&mut cc.enabled, "Enable Colour Calibration");
+    app.ui_probe.record_rect("step_enable_chk", cc_chk.rect);
+    dirty |= cc_chk.changed();
     dirty |= ui.checkbox(&mut cc.neutralize_background, "Background Neutralization").changed();
     dirty |= ui.checkbox(&mut cc.white_balance_stars, "Star White-Reference Balance").changed();
     dirty |= ui
@@ -320,6 +328,12 @@ pub fn render_color_cal(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .color(theme.accent),
         );
     }
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new("Preview uses Linked RGB STF so sky cast & RGB gain edits stay visible.")
+            .small()
+            .color(theme.text_muted),
+    );
 }
 
 pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
@@ -328,7 +342,9 @@ pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let dec = &mut app.params.deconvolution;
 
     ui.horizontal(|ui| {
-        dirty |= ui.checkbox(&mut dec.enabled, "Enable RL Deconvolution").changed();
+        let dec_chk = ui.checkbox(&mut dec.enabled, "Enable RL Deconvolution");
+        app.ui_probe.record_rect("step_enable_chk", dec_chk.rect);
+        dirty |= dec_chk.changed();
         dirty |= ui.checkbox(&mut dec.luminance_only, "Luminance Only").changed();
     });
     dirty |= ui

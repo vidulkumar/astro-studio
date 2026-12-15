@@ -137,10 +137,9 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 let steps = &PipelineStep::ACTIVE_CURRENT;
                 let idx = steps.iter().position(|&s| s == app.active_step).unwrap_or(0);
 
-                if ui
-                    .add(egui::Button::new("◀").min_size(Vec2::new(32.0, 26.0)))
-                    .clicked()
-                {
+                let prev_resp = ui.add(egui::Button::new("◀").min_size(Vec2::new(32.0, 26.0)));
+                app.ui_probe.record_rect("mobile_prev", prev_resp.rect);
+                if prev_resp.clicked() {
                     let prev = steps[(idx + steps.len() - 1) % steps.len()];
                     app.select_step(prev);
                 }
@@ -151,13 +150,12 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     app.active_step.short_name(),
                 );
                 let adjust_open = app.mobile_tab == MobileTab::Adjust;
-                if ui
-                    .selectable_label(
-                        adjust_open,
-                        RichText::new(stage_text).strong().color(theme.accent),
-                    )
-                    .clicked()
-                {
+                let stage_resp = ui.selectable_label(
+                    adjust_open,
+                    RichText::new(stage_text).strong().color(theme.accent),
+                );
+                app.ui_probe.record_rect("mobile_stage_btn", stage_resp.rect);
+                if stage_resp.clicked() {
                     app.mobile_tab = if adjust_open {
                         MobileTab::View
                     } else {
@@ -165,23 +163,23 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     };
                 }
 
-                if ui
-                    .add(egui::Button::new("▶").min_size(Vec2::new(32.0, 26.0)))
-                    .clicked()
-                {
+                let next_resp = ui.add(egui::Button::new("▶").min_size(Vec2::new(32.0, 26.0)));
+                app.ui_probe.record_rect("mobile_next", next_resp.rect);
+                if next_resp.clicked() {
                     let next = steps[(idx + 1) % steps.len()];
                     app.select_step(next);
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Fit").clicked() {
+                    let fit_resp = ui.small_button("Fit");
+                    app.ui_probe.record_rect("mobile_fit", fit_resp.rect);
+                    if fit_resp.clicked() {
                         app.viewport
                             .fit_to_viewport(app.last_canvas_px, app.active_dims);
                     }
-                    if ui
-                        .selectable_label(app.params.stf.enabled, "STF")
-                        .clicked()
-                    {
+                    let stf_resp = ui.selectable_label(app.params.stf.enabled, "STF");
+                    app.ui_probe.record_rect("mobile_stf", stf_resp.rect);
+                    if stf_resp.clicked() {
                         app.params.stf.enabled = !app.params.stf.enabled;
                         app.refresh_active_stage(true);
                     }
@@ -218,7 +216,16 @@ fn render_mobile_nav_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     )
                     .min_size(Vec2::new(btn_w, 40.0))
                     .selected(selected);
-                    if ui.add(btn).clicked() {
+                    let tab_resp = ui.add(btn);
+                    let probe_key = match tab {
+                        MobileTab::View => "mobile_tab_view",
+                        MobileTab::Steps => "mobile_tab_steps",
+                        MobileTab::Adjust => "mobile_tab_adjust",
+                        MobileTab::Compare => "mobile_tab_compare",
+                        MobileTab::Journey => "mobile_tab_journey",
+                    };
+                    app.ui_probe.record_rect(probe_key, tab_resp.rect);
+                    if tab_resp.clicked() {
                         app.mobile_tab = if selected && tab != MobileTab::View {
                             MobileTab::View
                         } else {
@@ -248,11 +255,12 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .exact_size(drawer_h)
         .show(ui, |ui| {
             ui.add_space(4.0);
+            let mut action: Option<u8> = None;
             ui.horizontal(|ui| {
                 let heading = match app.mobile_tab {
-                    MobileTab::Steps => "15-STEP PIPELINE",
-                    MobileTab::Adjust => "ADJUST & LEARN",
-                    MobileTab::Compare => "COMPARE, WIPE & THEME",
+                    MobileTab::Steps => "STEPS",
+                    MobileTab::Adjust => "ADJUST",
+                    MobileTab::Compare => "COMPARE & THEME",
                     _ => "",
                 };
                 ui.label(
@@ -262,11 +270,39 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         .color(theme.accent),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Close ✕").clicked() {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let close_resp = ui.small_button("Close ✕");
+                    app.ui_probe.record_rect("mobile_drawer_close", close_resp.rect);
+                    if close_resp.clicked() {
                         app.mobile_tab = MobileTab::View;
+                    }
+                    if app.mobile_tab == MobileTab::Steps {
+                        let off_resp = ui.small_button("Off");
+                        app.ui_probe.record_rect("mobile_all_off", off_resp.rect);
+                        if off_resp.clicked() {
+                            action = Some(2);
+                        }
+                    }
+                    if matches!(app.mobile_tab, MobileTab::Steps | MobileTab::Adjust) {
+                        let all_resp = ui.small_button("All");
+                        app.ui_probe.record_rect("mobile_all_on", all_resp.rect);
+                        if all_resp.clicked() {
+                            action = Some(1);
+                        }
+                        let solo_resp = ui.small_button("Solo");
+                        app.ui_probe.record_rect("mobile_solo", solo_resp.rect);
+                        if solo_resp.clicked() {
+                            action = Some(0);
+                        }
                     }
                 });
             });
+            match action {
+                Some(0) => app.solo_active_step(),
+                Some(1) => app.enable_all_steps(),
+                Some(2) => app.disable_all_steps(),
+                _ => {}
+            }
             ui.separator();
 
             egui::ScrollArea::vertical()
@@ -325,17 +361,17 @@ fn render_mobile_steps_list(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             } else {
                 format!("{} (soon)", step.name())
             };
-            if ui
-                .selectable_label(
-                    selected,
-                    RichText::new(label).color(if active {
-                        theme.text_primary
-                    } else {
-                        theme.text_muted
-                    }),
-                )
-                .clicked()
-            {
+            let label_resp = ui.selectable_label(
+                selected,
+                RichText::new(label).color(if active {
+                    theme.text_primary
+                } else {
+                    theme.text_muted
+                }),
+            );
+            app.ui_probe
+                .record_rect(format!("mobile_step_{}", step.number()), label_resp.rect);
+            if label_resp.clicked() {
                 clicked_step = Some(step);
             }
 
@@ -344,10 +380,17 @@ fn render_mobile_steps_list(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(flag) = step_enable_mut(&mut app.params, step)
-                    && ui.checkbox(flag, "").changed()
-                {
-                    dirty = true;
+                // Leave clearance for the vertical ScrollArea bar so mobile touch taps never hit the scrollbar.
+                ui.add_space(14.0);
+                if let Some(flag) = step_enable_mut(&mut app.params, step) {
+                    let chk_resp = ui.checkbox(flag, "");
+                    app.ui_probe.record_rect(
+                        format!("mobile_chk_{}", step.number()),
+                        chk_resp.rect,
+                    );
+                    if chk_resp.changed() {
+                        dirty = true;
+                    }
                 }
             });
         });

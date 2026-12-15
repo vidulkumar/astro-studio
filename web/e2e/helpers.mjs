@@ -101,6 +101,70 @@ export function cropMeanAbsDiff(pngBufA, pngBufB, x0, y0, x1, y1) {
   return diff / count;
 }
 
+export function cropDiffMetrics(pngBufA, pngBufB, x0, y0, x1, y1, pixelThreshold = 6) {
+  const a = PNG.sync.read(pngBufA);
+  const b = PNG.sync.read(pngBufB);
+  assert(
+    a.width === b.width && a.height === b.height,
+    "screenshot dimensions must match",
+  );
+  const minX = Math.max(0, Math.floor(x0));
+  const minY = Math.max(0, Math.floor(y0));
+  const maxX = Math.min(a.width, Math.ceil(x1));
+  const maxY = Math.min(a.height, Math.ceil(y1));
+  let sumAbs = 0;
+  let maxPixelDiff = 0;
+  let changedPixels = 0;
+  let totalPixels = 0;
+  for (let y = minY; y < maxY; y++) {
+    for (let x = minX; x < maxX; x++) {
+      const idx = (y * a.width + x) * 4;
+      const dr = Math.abs(a.data[idx] - b.data[idx]);
+      const dg = Math.abs(a.data[idx + 1] - b.data[idx + 1]);
+      const db = Math.abs(a.data[idx + 2] - b.data[idx + 2]);
+      const pxMax = Math.max(dr, dg, db);
+      sumAbs += dr + dg + db;
+      if (pxMax > maxPixelDiff) maxPixelDiff = pxMax;
+      if (pxMax >= pixelThreshold) changedPixels++;
+      totalPixels++;
+    }
+  }
+  const denom = Math.max(1, totalPixels);
+  return {
+    meanAbsDiff: sumAbs / (denom * 3),
+    maxPixelDiff,
+    changedPixels,
+    changedPct: (changedPixels / denom) * 100,
+    totalPixels,
+  };
+}
+
+export function cropHighFreqRoughness(pngBuf, x0, y0, x1, y1) {
+  const png = PNG.sync.read(pngBuf);
+  const minX = Math.max(0, Math.floor(x0));
+  const minY = Math.max(0, Math.floor(y0));
+  const maxX = Math.min(png.width - 1, Math.ceil(x1));
+  const maxY = Math.min(png.height - 1, Math.ceil(y1));
+  const luma = (x, y) => {
+    const idx = (y * png.width + x) * 4;
+    return (
+      0.2126 * png.data[idx] +
+      0.7152 * png.data[idx + 1] +
+      0.0722 * png.data[idx + 2]
+    );
+  };
+  let sum = 0;
+  let count = 0;
+  for (let y = minY; y < maxY; y++) {
+    for (let x = minX; x < maxX; x++) {
+      const c = luma(x, y);
+      sum += Math.abs(c - luma(x + 1, y)) + Math.abs(c - luma(x, y + 1));
+      count++;
+    }
+  }
+  return sum / Math.max(1, count);
+}
+
 export function saveShot(outDir, name, buf) {
   fs.mkdirSync(outDir, { recursive: true });
   const filePath = path.join(outDir, name);

@@ -40,6 +40,68 @@ pub struct PipelineParams {
     pub final_adjust: FinalAdjustConfig,
 }
 
+impl PipelineParams {
+    /// Returns default parameters with all toggleable processing stages (Steps 4–15) disabled
+    /// and Step 3 Auto-STF enabled so individual stages can be evaluated cleanly in isolation.
+    pub fn all_disabled() -> Self {
+        let mut p = Self::default();
+        for step in PipelineStep::ACTIVE_CURRENT {
+            if step.number() >= 4 {
+                p.set_step_enabled(step, false);
+            }
+        }
+        p.stf.enabled = true;
+        p
+    }
+
+    pub fn is_step_enabled(&self, step: PipelineStep) -> bool {
+        match step {
+            PipelineStep::SingleExposure => true,
+            PipelineStep::Stacking => false,
+            PipelineStep::AutoStretch => self.stf.enabled,
+            PipelineStep::BackgroundExtraction => self.background.enabled,
+            PipelineStep::StarCorrection => self.star_correction.enabled,
+            PipelineStep::ColourCalibration => self.color_cal.enabled,
+            PipelineStep::StarRemoval => self.star_removal.enabled,
+            PipelineStep::Deconvolution => self.deconvolution.enabled,
+            PipelineStep::Denoise => self.denoise.enabled,
+            PipelineStep::StretchGhs => self.ghs.enabled,
+            PipelineStep::LocalContrast => self.local_contrast.enabled,
+            PipelineStep::StarRecomposition => self.star_recompose.enabled,
+            PipelineStep::Vibrance => self.vibrance.enabled,
+            PipelineStep::ColourNeutralization => self.scnr.enabled,
+            PipelineStep::FinalAdjustment => self.final_adjust.enabled,
+        }
+    }
+
+    pub fn set_step_enabled(&mut self, step: PipelineStep, enabled: bool) {
+        match step {
+            PipelineStep::AutoStretch => self.stf.enabled = enabled,
+            PipelineStep::BackgroundExtraction => self.background.enabled = enabled,
+            PipelineStep::StarCorrection => self.star_correction.enabled = enabled,
+            PipelineStep::ColourCalibration => self.color_cal.enabled = enabled,
+            PipelineStep::StarRemoval => self.star_removal.enabled = enabled,
+            PipelineStep::Deconvolution => self.deconvolution.enabled = enabled,
+            PipelineStep::Denoise => self.denoise.enabled = enabled,
+            PipelineStep::StretchGhs => self.ghs.enabled = enabled,
+            PipelineStep::LocalContrast => self.local_contrast.enabled = enabled,
+            PipelineStep::StarRecomposition => self.star_recompose.enabled = enabled,
+            PipelineStep::Vibrance => self.vibrance.enabled = enabled,
+            PipelineStep::ColourNeutralization => self.scnr.enabled = enabled,
+            PipelineStep::FinalAdjustment => self.final_adjust.enabled = enabled,
+            PipelineStep::SingleExposure | PipelineStep::Stacking => {}
+        }
+    }
+
+    /// Configures the pipeline so only `step` executes while Steps 4–15 other than `step` stay disabled.
+    pub fn only_step(step: PipelineStep) -> Self {
+        let mut p = Self::all_disabled();
+        p.set_step_enabled(step, true);
+        p.stf.enabled = step != PipelineStep::SingleExposure;
+        p
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StageMetric {
     pub step: PipelineStep,
@@ -107,7 +169,8 @@ pub struct DagPipelineCache {
     denoise: CachedNode<(DenoiseConfig, u64), DenoiseResult>,
     ghs: CachedNode<GhsConfig, AstroImage>,
     lc: CachedNode<LocalContrastConfig, LocalContrastResult>,
-    recompose: CachedNode<StarRecomposeConfig, StarRecomposeResult>,
+    recompose: CachedNode<(StarRecomposeConfig, bool), StarRecomposeResult>,
+    recompose_local_starless: Option<AstroImage>,
     vib: CachedNode<VibranceConfig, AstroImage>,
     scnr: CachedNode<ScnrConfig, ScnrResult>,
     final_adj: CachedNode<FinalAdjustConfig, AstroImage>,
@@ -134,6 +197,7 @@ impl DagPipelineCache {
             ghs: CachedNode::default(),
             lc: CachedNode::default(),
             recompose: CachedNode::default(),
+            recompose_local_starless: None,
             vib: CachedNode::default(),
             scnr: CachedNode::default(),
             final_adj: CachedNode::default(),
@@ -158,6 +222,7 @@ impl DagPipelineCache {
         self.ghs.invalidate();
         self.lc.invalidate();
         self.recompose.invalidate();
+        self.recompose_local_starless = None;
         self.vib.invalidate();
         self.scnr.invalidate();
         self.final_adj.invalidate();
@@ -293,12 +358,33 @@ impl DagPipelineCache {
         // Merge Step 12 + Non-linear finishing (Steps 13-15)
         let lc_img = self.lc.res.as_ref().map(|r| &r.image).unwrap_or(ghs_img);
         let stars_only_ref = self.removal.res.as_ref().map(|r| &r.stars_only).unwrap_or(cc_img);
+        let recompose_key = (params.star_recompose.clone(), params.star_removal.enabled);
+        let recompose_local_starless = &mut self.recompose_local_starless;
         dirty |= self.recompose.update_if_needed(
             step_num >= 12,
             dirty,
             self.source_gen,
-            &params.star_recompose,
-            || recompose_stars(lc_img, stars_only_ref, &params.star_recompose),
+            &recompose_key,
+            || {
+                if params.star_recompose.enabled && !params.star_removal.enabled {
+                    // When Step 7 is disabled, compute a local morphological star split so Step 12 still
+                    // stretches and recomposes stars cleanly instead of receiving empty zeros.
+                    let local_cfg = StarRemovalConfig {
+                        enabled: true,
+                        ..params.star_removal.clone()
+                    };
+                    let local_split = remove_stars(lc_img, &local_cfg);
+                    *recompose_local_starless = Some(local_split.starless.clone());
+                    recompose_stars(
+                        &local_split.starless,
+                        &local_split.stars_only,
+                        &params.star_recompose,
+                    )
+                } else {
+                    *recompose_local_starless = None;
+                    recompose_stars(lc_img, stars_only_ref, &params.star_recompose)
+                }
+            },
         );
 
         let merged_img = self.recompose.res.as_ref().map(|r| &r.image).unwrap_or(lc_img);
@@ -348,7 +434,15 @@ impl DagPipelineCache {
             11 => self.lc.res.as_ref().map(|r| &r.image).unwrap_or(&self.source),
             12 => match params.star_recompose.preview {
                 RecomposePreview::Merged => self.recompose.res.as_ref().map(|r| &r.image),
-                RecomposePreview::StarlessOnly => self.lc.res.as_ref().map(|r| &r.image),
+                RecomposePreview::StarlessOnly => {
+                    if !params.star_removal.enabled {
+                        self.recompose_local_starless
+                            .as_ref()
+                            .or_else(|| self.lc.res.as_ref().map(|r| &r.image))
+                    } else {
+                        self.lc.res.as_ref().map(|r| &r.image)
+                    }
+                }
                 RecomposePreview::StretchedStarsOnly => {
                     self.recompose.res.as_ref().map(|r| &r.stretched_stars)
                 }
@@ -402,6 +496,18 @@ impl DagPipelineCache {
         self.scnr.res.as_ref()
     }
 
+    pub fn effective_stf_config(step: PipelineStep, params: &PipelineParams) -> StfConfig {
+        if step == PipelineStep::ColourCalibration {
+            // Link RGB STF channels on Step 6 so color-balance and green-cast shifts remain visible.
+            StfConfig {
+                linked: true,
+                ..params.stf
+            }
+        } else {
+            params.stf
+        }
+    }
+
     pub fn stats_and_stf_for_step(
         &mut self,
         params: &PipelineParams,
@@ -413,7 +519,8 @@ impl DagPipelineCache {
         self.cached_stats_step = Some(step);
         self.cached_stats_gen = self.source_gen;
         let stats = self.cached_stats.as_ref().expect("stats computed");
-        let stf = compute_auto_stf(stats, &params.stf);
+        let stf_cfg = Self::effective_stf_config(step, params);
+        let stf = compute_auto_stf(stats, &stf_cfg);
         (stats, stf)
     }
 
@@ -426,6 +533,11 @@ impl DagPipelineCache {
         }
         if step == PipelineStep::StarRemoval
             && params.star_removal.preview == StarRemovalPreview::StarsOnly
+        {
+            return false;
+        }
+        if step == PipelineStep::StarRecomposition
+            && params.star_recompose.preview == RecomposePreview::StretchedStarsOnly
         {
             return false;
         }
@@ -450,9 +562,10 @@ impl DagPipelineCache {
         let full = self
             .image_for_step_with_params(step, params)
             .downscale_proxy(max_long_edge.max(16));
-        let stf = if apply_stf && step.number() < 10 {
+        let stf = if apply_stf {
             let stats = compute_stats(&full);
-            Some(compute_auto_stf(&stats, &params.stf))
+            let stf_cfg = Self::effective_stf_config(step, params);
+            Some(compute_auto_stf(&stats, &stf_cfg))
         } else {
             None
         };

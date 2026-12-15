@@ -13,12 +13,33 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .max_size(320.0)
         .show(ui, |ui| {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new("PIPELINE STAGES")
-                    .small()
-                    .strong()
-                    .color(theme.text_secondary),
-            );
+            let mut action: Option<u8> = None;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("STAGES")
+                        .small()
+                        .strong()
+                        .color(theme.text_secondary),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let off_resp = ui.small_button("Off");
+                    app.ui_probe.record_rect("all_off", off_resp.rect);
+                    if off_resp.clicked() {
+                        action = Some(2);
+                    }
+                    let all_resp = ui.small_button("All");
+                    app.ui_probe.record_rect("all_on", all_resp.rect);
+                    if all_resp.clicked() {
+                        action = Some(1);
+                    }
+                    let solo_resp = ui.small_button("Solo");
+                    app.ui_probe.record_rect("solo", solo_resp.rect);
+                    if solo_resp.clicked() {
+                        action = Some(0);
+                    }
+                });
+            });
             ui.separator();
 
             let mut clicked_step = None;
@@ -77,26 +98,41 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         } else {
                             RichText::new(label_text).color(theme.text_muted)
                         };
-                        if ui.selectable_label(selected, text).clicked() {
+                        let label_resp = ui.selectable_label(selected, text);
+                        app.ui_probe
+                            .record_rect(format!("sidebar_step_{}", step.number()), label_resp.rect);
+                        if label_resp.clicked() {
                             clicked_step = Some(step);
                             app.workspace_mode = WorkspaceMode::Studio;
                         }
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if let Some(flag) = step_enable_mut(&mut app.params, step)
-                                && ui.checkbox(flag, "").changed()
-                            {
-                                dirty = true;
+                            if let Some(flag) = step_enable_mut(&mut app.params, step) {
+                                let chk_resp = ui.checkbox(flag, "");
+                                app.ui_probe.record_rect(
+                                    format!("sidebar_chk_{}", step.number()),
+                                    chk_resp.rect,
+                                );
+                                if chk_resp.changed() {
+                                    dirty = true;
+                                }
                             }
                         });
                     });
                 }
             });
 
-            if let Some(step) = clicked_step {
-                app.select_step(step);
-            } else if dirty {
-                app.refresh_active_stage(true);
+            match action {
+                Some(0) => app.solo_active_step(),
+                Some(1) => app.enable_all_steps(),
+                Some(2) => app.disable_all_steps(),
+                _ => {
+                    if let Some(step) = clicked_step {
+                        app.select_step(step);
+                    } else if dirty {
+                        app.refresh_active_stage(true);
+                    }
+                }
             }
         });
 }
@@ -106,6 +142,7 @@ pub(crate) fn step_enable_mut(
     step: PipelineStep,
 ) -> Option<&mut bool> {
     match step {
+        PipelineStep::AutoStretch => Some(&mut params.stf.enabled),
         PipelineStep::BackgroundExtraction => Some(&mut params.background.enabled),
         PipelineStep::StarCorrection => Some(&mut params.star_correction.enabled),
         PipelineStep::ColourCalibration => Some(&mut params.color_cal.enabled),

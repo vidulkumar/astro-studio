@@ -9,9 +9,9 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let mut dirty = false;
 
     ui.horizontal(|ui| {
-        dirty |= ui
-            .checkbox(&mut app.params.ghs.enabled, "Enable GHS Stretch")
-            .changed();
+        let chk = ui.checkbox(&mut app.params.ghs.enabled, "Enable GHS Stretch");
+        app.ui_probe.record_rect("step_enable_chk", chk.rect);
+        dirty |= chk.changed();
         if ui.button("Auto Preset").clicked()
             && let Some(dag) = &app.proxy_dag
         {
@@ -79,7 +79,9 @@ pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let lc = &mut app.params.local_contrast;
 
     ui.horizontal(|ui| {
-        dirty |= ui.checkbox(&mut lc.enabled, "Enable CIELAB CLAHE").changed();
+        let chk = ui.checkbox(&mut lc.enabled, "Enable CIELAB CLAHE");
+        app.ui_probe.record_rect("step_enable_chk", chk.rect);
+        dirty |= chk.changed();
         dirty |= ui.checkbox(&mut lc.multi_scale, "Multi-Scale").changed();
     });
     dirty |= ui

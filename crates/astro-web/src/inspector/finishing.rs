@@ -19,7 +19,9 @@ pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let mut commit_dag = false;
     let vib = &mut app.params.vibrance;
 
-    commit_dag |= ui.checkbox(&mut vib.enabled, "Enable Adaptive Vibrance").changed();
+    let chk = ui.checkbox(&mut vib.enabled, "Enable Adaptive Vibrance");
+    app.ui_probe.record_rect("step_enable_chk", chk.rect);
+    commit_dag |= chk.changed();
     commit_dag |= ui.checkbox(&mut vib.protect_shadows, "Protect Dark Sky Shadows").changed();
 
     handle_gpu_slider(
@@ -59,7 +61,9 @@ pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let mut commit_dag = false;
     let scnr = &mut app.params.scnr;
 
-    commit_dag |= ui.checkbox(&mut scnr.enabled, "Enable SCNR").changed();
+    let chk = ui.checkbox(&mut scnr.enabled, "Enable SCNR");
+    app.ui_probe.record_rect("step_enable_chk", chk.rect);
+    commit_dag |= chk.changed();
     commit_dag |= ui.checkbox(&mut scnr.preserve_lightness, "Preserve Lightness").changed();
 
     let mut ch = scnr.channel;
@@ -123,9 +127,9 @@ pub fn render_final_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
     let mut lut_dirty = false;
     let mut commit_dag = false;
 
-    commit_dag |= ui
-        .checkbox(&mut app.params.final_adjust.enabled, "Enable Curves & Levels")
-        .changed();
+    let fa_chk = ui.checkbox(&mut app.params.final_adjust.enabled, "Enable Curves & Levels");
+    app.ui_probe.record_rect("step_enable_chk", fa_chk.rect);
+    commit_dag |= fa_chk.changed();
 
     let stats_ref = app.active_stats.as_ref();
     if draw_curve_editor(

@@ -149,11 +149,13 @@ impl eframe::App for AstroStudioApp {
 
         self.handle_shortcuts(&ctx);
         self.advance_tour(&ctx);
+        self.ui_probe.begin_frame();
         let is_compact = ctx.content_rect().width() < 780.0;
         self.step_background_warmup(&ctx, is_compact);
 
         if is_compact {
             render_mobile_studio(self, ui);
+            crate::ui_probe::UiProbe::publish_app(self, is_compact);
             return;
         }
 
@@ -171,5 +173,6 @@ impl eframe::App for AstroStudioApp {
                 render_journey_grid(self, ui);
             }
         }
+        crate::ui_probe::UiProbe::publish_app(self, is_compact);
     }
 }

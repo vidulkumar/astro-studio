@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::color_space::{hsl_to_rgb, rec709_luma, rgb_to_hsl, smoothstep};
-use crate::image::AstroImage;
+use crate::image::{AstroImage, ColorSpace};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VibranceConfig {
@@ -45,6 +45,11 @@ fn hue_bell(hue_01: f32, center_deg: f32, half_width_deg: f32) -> f32 {
 /// Applies vibrance, global saturation, and selective blue-reflection / warm-dust boost to one pixel.
 #[inline]
 pub fn apply_vibrance_pixel(rgb: [f32; 3], cfg: &VibranceConfig) -> [f32; 3] {
+    apply_vibrance_pixel_in_space(rgb, cfg, false)
+}
+
+#[inline]
+fn apply_vibrance_pixel_in_space(rgb: [f32; 3], cfg: &VibranceConfig, is_linear: bool) -> [f32; 3] {
     if !cfg.enabled {
         return rgb;
     }
@@ -55,8 +60,13 @@ pub fn apply_vibrance_pixel(rgb: [f32; 3], cfg: &VibranceConfig) -> [f32; 3] {
     }
 
     let lum = rec709_luma(rgb);
+    let perceptual_lum = if is_linear {
+        lum.clamp(0.0, 1.0).powf(1.0 / 2.2)
+    } else {
+        lum
+    };
     let shadow_guard = if cfg.protect_shadows {
-        smoothstep(0.08, 0.30, lum)
+        smoothstep(0.08, 0.30, perceptual_lum)
     } else {
         1.0
     };
@@ -80,13 +90,14 @@ pub fn apply_vibrance(img: &AstroImage, cfg: &VibranceConfig) -> AstroImage {
         return img.clone();
     }
 
+    let is_linear = img.color_space == ColorSpace::Linear;
     let n = img.pixel_count();
     let mut r = Vec::with_capacity(n);
     let mut g = Vec::with_capacity(n);
     let mut b = Vec::with_capacity(n);
 
     for i in 0..n {
-        let p = apply_vibrance_pixel([img.r[i], img.g[i], img.b[i]], cfg);
+        let p = apply_vibrance_pixel_in_space([img.r[i], img.g[i], img.b[i]], cfg, is_linear);
         r.push(p[0]);
         g.push(p[1]);
         b.push(p[2]);

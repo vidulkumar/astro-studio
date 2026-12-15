@@ -14,6 +14,7 @@ mod sidebar;
 mod state;
 mod theme;
 mod top_bar;
+mod ui_probe;
 mod viewport_panel;
 mod widgets;
 

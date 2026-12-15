@@ -57,11 +57,11 @@ fn lab_f_inv(t: f32) -> f32 {
     }
 }
 
-/// Converts normalized sRGB `[0, 1]^3` into D65 CIE `L*` `[0, 100]`, `a*`, `b*`.
-pub fn rgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
-    let r = srgb_to_linear(rgb[0]);
-    let g = srgb_to_linear(rgb[1]);
-    let b = srgb_to_linear(rgb[2]);
+/// Converts normalized linear RGB `[0, 1]^3` into D65 CIE `L*` `[0, 100]`, `a*`, `b*`.
+fn xyz_linear_to_lab(rgb: [f32; 3]) -> [f32; 3] {
+    let r = rgb[0].clamp(0.0, 1.0);
+    let g = rgb[1].clamp(0.0, 1.0);
+    let b = rgb[2].clamp(0.0, 1.0);
 
     let x = (0.412_456_4 * r + 0.357_576_1 * g + 0.180_437_5 * b) / D65_XN;
     let y = (0.212_672_9 * r + 0.715_152_2 * g + 0.072_175_0 * b) / D65_YN;
@@ -74,8 +74,7 @@ pub fn rgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
 
-/// Converts D65 CIE `L*a*b*` back into clamped sRGB `[0, 1]^3`.
-pub fn lab_to_rgb(lab: [f32; 3]) -> [f32; 3] {
+fn lab_to_xyz_linear(lab: [f32; 3]) -> [f32; 3] {
     let fy = (lab[0] + 16.0) / 116.0;
     let fx = fy + lab[1] / 500.0;
     let fz = fy - lab[2] / 200.0;
@@ -84,11 +83,40 @@ pub fn lab_to_rgb(lab: [f32; 3]) -> [f32; 3] {
     let y = D65_YN * lab_f_inv(fy);
     let z = D65_ZN * lab_f_inv(fz);
 
-    let r = 3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z;
-    let g = -0.969_266 * x + 1.876_010_8 * y + 0.041_556_0 * z;
-    let b = 0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z;
+    [
+        (3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z).clamp(0.0, 1.0),
+        (-0.969_266 * x + 1.876_010_8 * y + 0.041_556_0 * z).clamp(0.0, 1.0),
+        (0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z).clamp(0.0, 1.0),
+    ]
+}
 
-    [linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b)]
+/// Converts normalized linear RGB `[0, 1]^3` into D65 CIE `L*a*b*`.
+pub fn linear_rgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
+    xyz_linear_to_lab(rgb)
+}
+
+/// Converts D65 CIE `L*a*b*` back into clamped linear RGB `[0, 1]^3`.
+pub fn lab_to_linear_rgb(lab: [f32; 3]) -> [f32; 3] {
+    lab_to_xyz_linear(lab)
+}
+
+/// Converts normalized sRGB `[0, 1]^3` into D65 CIE `L*` `[0, 100]`, `a*`, `b*`.
+pub fn rgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
+    xyz_linear_to_lab([
+        srgb_to_linear(rgb[0]),
+        srgb_to_linear(rgb[1]),
+        srgb_to_linear(rgb[2]),
+    ])
+}
+
+/// Converts D65 CIE `L*a*b*` back into clamped sRGB `[0, 1]^3`.
+pub fn lab_to_rgb(lab: [f32; 3]) -> [f32; 3] {
+    let lin = lab_to_xyz_linear(lab);
+    [
+        linear_to_srgb(lin[0]),
+        linear_to_srgb(lin[1]),
+        linear_to_srgb(lin[2]),
+    ]
 }
 
 /// Converts RGB `[0, 1]^3` into `[h, s, l]` where `h`, `s`, `l` are all in `[0, 1]`.
@@ -183,10 +211,20 @@ mod tests {
             let back_hsl = hsl_to_rgb(hsl);
             let lab = rgb_to_lab(sample);
             let back_lab = lab_to_rgb(lab);
+            let lin_lab = linear_rgb_to_lab(sample);
+            let back_lin_lab = lab_to_linear_rgb(lin_lab);
             for c in 0..3 {
                 assert!((sample[c] - back_hsl[c]).abs() < 1e-4);
                 assert!((sample[c] - back_lab[c]).abs() < 1e-4);
+                assert!((sample[c] - back_lin_lab[c]).abs() < 1e-4);
             }
+        }
+        let dark_astro = [0.015_f32, 0.022, 0.018];
+        let dark_lab = linear_rgb_to_lab(dark_astro);
+        assert!(dark_lab[0] > 10.0, "expected linear L* > 10, got {}", dark_lab[0]);
+        let back_dark = lab_to_linear_rgb(dark_lab);
+        for c in 0..3 {
+            assert!((dark_astro[c] - back_dark[c]).abs() < 1e-4);
         }
     }
 }

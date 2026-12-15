@@ -161,7 +161,7 @@ pub fn recompose_stars(
         mr,
         mg,
         mb,
-        ColorSpace::NonLinear,
+        starless.color_space,
         starless.metadata.clone(),
     )
     .expect("recomposed dimensions valid");
