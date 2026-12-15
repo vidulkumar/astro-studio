@@ -141,6 +141,7 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL) {
       const el = document.getElementById("loading_overlay");
       return el && el.style.display === "none";
     },
+    undefined,
     { timeout: 60000 },
   );
 
