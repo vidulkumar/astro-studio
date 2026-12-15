@@ -71,6 +71,8 @@ jobs:
     needs: ci-and-build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    env:
+      CF_TOKEN_PRESENT: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     permissions:
       contents: read
       deployments: write
@@ -85,7 +87,7 @@ jobs:
           path: web/dist
 
       - name: Setup Node.js
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        if: env.CF_TOKEN_PRESENT == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -93,12 +95,12 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Install Worker dependencies
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        if: env.CF_TOKEN_PRESENT == 'true'
         working-directory: web
         run: npm ci
 
       - name: Deploy to Cloudflare Workers (astro.orosant.com)
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        if: env.CF_TOKEN_PRESENT == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -107,7 +109,7 @@ jobs:
           command: deploy
 
       - name: Notify missing CLOUDFLARE_API_TOKEN secret
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' }}
+        if: env.CF_TOKEN_PRESENT != 'true'
         run: |
           echo "### Cloudflare auto-deploy skipped" >> "$GITHUB_STEP_SUMMARY"
           echo "Add \`CLOUDFLARE_API_TOKEN\` in repository **Settings -> Secrets and variables -> Actions** to enable automatic production deployments on push to \`main\`." >> "$GITHUB_STEP_SUMMARY"
