@@ -1,0 +1,368 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use astro_core::{
+    AstroImage, BayerPattern, DagPipelineCache, ImageStats, PipelineParams, PipelineStep,
+    SampleTarget, StfParams, apply_stf_cpu, compute_auto_stf, compute_stats, debayer_bilinear,
+    generate_sample_target,
+};
+use astro_gpu::{CompareOverlayConfig, ViewportState};
+use astro_io::{decode_fits, encode_fits_u16, load_image_from_bytes};
+
+use crate::export::{ExportFormat, export_image};
+use crate::file_dialog::PendingFileLoad;
+use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available, save_checkpoint_async};
+
+pub const PROXY_MAX_LONG_EDGE: u32 = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkspaceMode {
+    #[default]
+    Studio,
+    JourneyGrid,
+}
+
+pub struct StepThumbnail {
+    pub texture: egui::TextureHandle,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub struct AstroStudioApp {
+    pub workspace_mode: WorkspaceMode,
+    pub selected_sample: SampleTarget,
+
+    pub full_image: Option<AstroImage>,
+    pub raw_mono_bayer: Option<Vec<f32>>,
+    pub proxy_dag: Option<DagPipelineCache>,
+    pub proxy_source_gen: u64,
+
+    pub active_rgba_cache: Option<Arc<Vec<f32>>>,
+    pub active_dims: [u32; 2],
+    pub active_upload_gen: u64,
+
+    pub before_rgba_cache: Option<Arc<Vec<f32>>>,
+    pub before_dims: [u32; 2],
+    pub before_upload_gen: u64,
+    pub before_stf_params: StfParams,
+
+    pub params: PipelineParams,
+    pub active_stats: Option<ImageStats>,
+    pub active_stf_params: StfParams,
+    pub histogram_stretched: bool,
+
+    pub viewport: ViewportState,
+    pub compare: CompareOverlayConfig,
+    pub last_canvas_px: [f32; 2],
+    pub cursor_full_pos: Option<(u32, u32)>,
+
+    pub active_step: PipelineStep,
+    pub selected_bayer: BayerPattern,
+    pub show_all_filmstrip_steps: bool,
+    pub filmstrip_collapsed: bool,
+
+    pub tour_playing: bool,
+    pub tour_last_tick: f64,
+
+    pub thumbnails: HashMap<PipelineStep, StepThumbnail>,
+    pub thumbnails_dirty: bool,
+    pub stage_metrics: Vec<astro_core::StageMetric>,
+
+    pub status_message: String,
+    pub gpu_backend_label: String,
+    pub cross_origin_isolated: Option<bool>,
+    pub opfs: OpfsStatus,
+
+    pub file_tx: Sender<PendingFileLoad>,
+    pub file_rx: Receiver<PendingFileLoad>,
+    pub opfs_tx: Sender<OpfsEvent>,
+    pub opfs_rx: Receiver<OpfsEvent>,
+}
+
+impl AstroStudioApp {
+    pub fn init(cc: &eframe::CreationContext<'_>, gpu_backend_label: String) -> Self {
+        let (file_tx, file_rx) = channel();
+        let (opfs_tx, opfs_rx) = channel();
+
+        let mut app = Self {
+            workspace_mode: WorkspaceMode::Studio,
+            selected_sample: SampleTarget::RhoOphiuchi,
+            full_image: None,
+            raw_mono_bayer: None,
+            proxy_dag: None,
+            proxy_source_gen: 0,
+            active_rgba_cache: None,
+            active_dims: [1, 1],
+            active_upload_gen: 0,
+            before_rgba_cache: None,
+            before_dims: [1, 1],
+            before_upload_gen: 0,
+            before_stf_params: StfParams::default(),
+            params: PipelineParams::default(),
+            active_stats: None,
+            active_stf_params: StfParams::default(),
+            histogram_stretched: true,
+            viewport: ViewportState::default(),
+            compare: CompareOverlayConfig::default(),
+            last_canvas_px: [960.0, 680.0],
+            cursor_full_pos: None,
+            active_step: PipelineStep::AutoStretch,
+            selected_bayer: BayerPattern::None,
+            show_all_filmstrip_steps: false,
+            filmstrip_collapsed: false,
+            tour_playing: false,
+            tour_last_tick: 0.0,
+            thumbnails: HashMap::new(),
+            thumbnails_dirty: true,
+            stage_metrics: Vec::new(),
+            status_message: "Ready".to_owned(),
+            gpu_backend_label,
+            cross_origin_isolated: detect_cross_origin_isolated(),
+            opfs: OpfsStatus {
+                available: is_opfs_available(),
+                ..Default::default()
+            },
+            file_tx,
+            file_rx,
+            opfs_tx,
+            opfs_rx,
+        };
+
+        app.load_sample_target(SampleTarget::RhoOphiuchi, &cc.egui_ctx);
+        app
+    }
+
+    pub fn load_sample_target(&mut self, target: SampleTarget, ctx: &egui::Context) {
+        self.selected_sample = target;
+        let synthetic = generate_sample_target(target, 1280, 854);
+        let fits_bytes = encode_fits_u16(&synthetic);
+        match decode_fits(&fits_bytes, target.filename()) {
+            Ok(mut loaded) => {
+                loaded.image.metadata.fits_headers = synthetic.metadata.fits_headers;
+                self.set_loaded_image(loaded.image, loaded.raw_mono, true, ctx);
+                self.status_message = format!("Loaded 16-bit FITS sample: {}", target.label());
+            }
+            Err(err) => {
+                self.status_message = format!("Failed to load sample FITS: {err}");
+            }
+        }
+    }
+
+    pub fn set_loaded_image(
+        &mut self,
+        image: AstroImage,
+        raw_mono: Option<Vec<f32>>,
+        reset_fit: bool,
+        ctx: &egui::Context,
+    ) {
+        self.selected_bayer = image.metadata.bayer;
+        self.raw_mono_bayer = raw_mono;
+        self.proxy_source_gen = self.proxy_source_gen.saturating_add(1);
+        let proxy = image.downscale_proxy(PROXY_MAX_LONG_EDGE);
+
+        let before_rgba = Arc::new(proxy.to_rgba32f_interleaved());
+        let before_stats = compute_stats(&proxy);
+        self.before_stf_params = compute_auto_stf(&before_stats, &self.params.stf);
+        self.before_dims = [proxy.width, proxy.height];
+        self.before_rgba_cache = Some(before_rgba);
+        self.before_upload_gen = self.before_upload_gen.saturating_add(1);
+
+        if let Some(dag) = &mut self.proxy_dag {
+            dag.set_source(proxy, self.proxy_source_gen);
+        } else {
+            self.proxy_dag = Some(DagPipelineCache::new(proxy, self.proxy_source_gen));
+        }
+
+        if let Some(dag) = &mut self.proxy_dag {
+            dag.ensure_up_to(&self.params, PipelineStep::ColourCalibration);
+            let cc_stats = compute_stats(dag.image_for_step(PipelineStep::ColourCalibration, false));
+            self.params.ghs = astro_core::suggest_auto_ghs(&cc_stats);
+        }
+
+        // Persist raw linear source checkpoint into OPFS browser disk cache.
+        if self.opfs.available {
+            let bytes = encode_fits_u16(&image);
+            save_checkpoint_async(
+                format!("step1_{}.fits", image.metadata.name),
+                bytes,
+                self.opfs_tx.clone(),
+                ctx.clone(),
+            );
+        }
+
+        self.full_image = Some(image);
+        if reset_fit {
+            self.viewport.fit_requested = true;
+        }
+        self.refresh_active_stage(true);
+    }
+
+    pub fn refresh_active_stage(&mut self, mark_thumbnails_dirty: bool) {
+        let Some(dag) = &mut self.proxy_dag else {
+            return;
+        };
+        let (stats, stf_params) = dag.stats_and_stf_for_step(&self.params, self.active_step);
+        let stats_clone = stats.clone();
+        let active_img = dag.image_for_step(self.active_step, self.params.background.show_model_only);
+        self.active_dims = [active_img.width, active_img.height];
+        self.active_rgba_cache = Some(Arc::new(active_img.to_rgba32f_interleaved()));
+        self.active_upload_gen = self.active_upload_gen.saturating_add(1);
+        self.active_stats = Some(stats_clone);
+        self.active_stf_params = stf_params;
+        if mark_thumbnails_dirty {
+            self.thumbnails_dirty = true;
+        }
+    }
+
+    pub fn ensure_thumbnails(&mut self, ctx: &egui::Context) {
+        if !self.thumbnails_dirty {
+            return;
+        }
+        let Some(dag) = &mut self.proxy_dag else {
+            return;
+        };
+        let steps = [
+            PipelineStep::SingleExposure,
+            PipelineStep::AutoStretch,
+            PipelineStep::BackgroundExtraction,
+            PipelineStep::ColourCalibration,
+            PipelineStep::StretchGhs,
+        ];
+        for step in steps {
+            let (w, h, rgb) = dag.render_thumbnail_rgb8(&self.params, step, 360);
+            let color_img = egui::ColorImage::from_rgb([w as usize, h as usize], &rgb);
+            let name = format!("step_{}_thumb", step.number());
+            if let Some(existing) = self.thumbnails.get_mut(&step) {
+                existing
+                    .texture
+                    .set(color_img, egui::TextureOptions::LINEAR);
+                existing.width = w;
+                existing.height = h;
+            } else {
+                let texture = ctx.load_texture(name, color_img, egui::TextureOptions::LINEAR);
+                self.thumbnails.insert(
+                    step,
+                    StepThumbnail {
+                        texture,
+                        width: w,
+                        height: h,
+                    },
+                );
+            }
+        }
+        self.stage_metrics = dag.stage_metrics(&self.params);
+        self.thumbnails_dirty = false;
+    }
+
+    pub fn select_step(&mut self, step: PipelineStep) {
+        if self.active_step != step {
+            self.active_step = step;
+            self.refresh_active_stage(false);
+        }
+    }
+
+    pub fn apply_bayer_change(&mut self, new_pattern: BayerPattern, ctx: &egui::Context) {
+        self.selected_bayer = new_pattern;
+        let Some(raw) = self.raw_mono_bayer.clone() else {
+            return;
+        };
+        let Some(prev) = &self.full_image else {
+            return;
+        };
+        match debayer_bilinear(&raw, prev.width, prev.height, new_pattern, prev.metadata.clone()) {
+            Ok(debayered) => {
+                self.set_loaded_image(debayered, Some(raw), false, ctx);
+                self.status_message = format!("Re-debayered with {}", new_pattern.label());
+            }
+            Err(err) => {
+                self.status_message = format!("Debayer failed: {err}");
+            }
+        }
+    }
+
+    pub fn export_current_full_res(&mut self, format: ExportFormat, ctx: &egui::Context) {
+        let Some(full) = &self.full_image else {
+            self.status_message = "No image loaded to export".to_owned();
+            return;
+        };
+        let mut full_dag = DagPipelineCache::new(full.clone(), 1);
+        full_dag.ensure_up_to(&self.params, self.active_step);
+        let processed = full_dag.image_for_step(self.active_step, false).clone();
+        let name = full.metadata.name.clone();
+        if self.opfs.available {
+            save_checkpoint_async(
+                format!("export_step{}_{}.fits", self.active_step.number(), name),
+                encode_fits_u16(&processed),
+                self.opfs_tx.clone(),
+                ctx.clone(),
+            );
+        }
+        match export_image(&processed, &name, format) {
+            Ok(msg) => self.status_message = msg,
+            Err(err) => self.status_message = format!("Export failed: {err}"),
+        }
+    }
+
+    pub fn poll_async_events(&mut self, ctx: &egui::Context) {
+        while let Ok(msg) = self.file_rx.try_recv() {
+            match msg.bytes {
+                Ok(bytes) => match load_image_from_bytes(&msg.filename, &bytes) {
+                    Ok(loaded) => {
+                        let dims = format!("{}x{}", loaded.image.width, loaded.image.height);
+                        let fmt = loaded.image.metadata.bit_depth_label.clone();
+                        self.set_loaded_image(loaded.image, loaded.raw_mono, true, ctx);
+                        self.status_message = format!("Loaded {} ({dims}, {fmt})", msg.filename);
+                    }
+                    Err(err) => {
+                        self.status_message = format!("Error loading {}: {err}", msg.filename);
+                    }
+                },
+                Err(err) => {
+                    self.status_message = format!("File read failed for {}: {err}", msg.filename);
+                }
+            }
+        }
+
+        while let Ok(ev) = self.opfs_rx.try_recv() {
+            self.opfs.total_bytes = ev.total_bytes;
+            self.opfs.last_checkpoint = Some(ev.label);
+        }
+    }
+
+    pub fn should_apply_stf_on_gpu(&self) -> bool {
+        DagPipelineCache::should_apply_stf_view(self.active_step, &self.params)
+    }
+
+    pub fn sample_cursor_display(&self, fx: u32, fy: u32) -> Option<([f32; 3], [f32; 3])> {
+        let full = self.full_image.as_ref()?;
+        let dag = self.proxy_dag.as_ref()?;
+        let active = dag.image_for_step(self.active_step, self.params.background.show_model_only);
+        let px = ((fx as f64 * active.width as f64) / full.width as f64)
+            .floor()
+            .min((active.width - 1) as f64) as u32;
+        let py = ((fy as f64 * active.height as f64) / full.height as f64)
+            .floor()
+            .min((active.height - 1) as f64) as u32;
+        let val = active.sample_pixel(px, py)?;
+        let disp = if self.should_apply_stf_on_gpu() {
+            apply_stf_cpu(val, &self.active_stf_params)
+        } else {
+            val
+        };
+        Some((val, disp))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn detect_cross_origin_isolated() -> Option<bool> {
+    let window = web_sys::window()?;
+    js_sys::Reflect::get(&window, &"crossOriginIsolated".into())
+        .ok()
+        .and_then(|v| v.as_bool())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn detect_cross_origin_isolated() -> Option<bool> {
+    None
+}

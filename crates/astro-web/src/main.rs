@@ -1,10 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod export;
 mod file_dialog;
+mod filmstrip;
+mod gallery;
+mod inspector;
+mod opfs;
+mod sidebar;
+mod state;
+mod top_bar;
+mod viewport_panel;
 mod widgets;
 
-use app::AstroStudioApp;
+use state::AstroStudioApp;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {

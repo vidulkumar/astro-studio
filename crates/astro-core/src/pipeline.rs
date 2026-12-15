@@ -180,6 +180,17 @@ impl PipelineStep {
         matches!(self, Self::SingleExposure | Self::AutoStretch)
     }
 
+    pub const fn is_active_current(self) -> bool {
+        matches!(
+            self,
+            Self::SingleExposure
+                | Self::AutoStretch
+                | Self::BackgroundExtraction
+                | Self::ColourCalibration
+                | Self::StretchGhs
+        )
+    }
+
     pub const fn summary(self) -> &'static str {
         match self {
             Self::SingleExposure => {

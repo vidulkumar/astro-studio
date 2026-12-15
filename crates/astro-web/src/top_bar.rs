@@ -1,0 +1,166 @@
+use astro_core::SampleTarget;
+use astro_gpu::ChannelViewMode;
+use egui::{Color32, RichText};
+
+use crate::export::ExportFormat;
+use crate::file_dialog::trigger_open_file_dialog;
+use crate::state::{AstroStudioApp, WorkspaceMode};
+
+pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    egui::Panel::top("top_bar")
+        .exact_size(42.0)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.horizontal_centered(|ui| {
+                ui.label(
+                    RichText::new("ASTRO STUDIO")
+                        .strong()
+                        .size(15.0)
+                        .color(Color32::from_rgb(125, 211, 252)),
+                );
+                ui.label(
+                    RichText::new("Phase 2")
+                        .small()
+                        .color(Color32::from_rgb(74, 222, 128)),
+                );
+                ui.separator();
+
+                if ui
+                    .selectable_label(app.workspace_mode == WorkspaceMode::Studio, "Studio")
+                    .clicked()
+                {
+                    app.workspace_mode = WorkspaceMode::Studio;
+                }
+                if ui
+                    .selectable_label(
+                        app.workspace_mode == WorkspaceMode::JourneyGrid,
+                        "Journey (G)",
+                    )
+                    .clicked()
+                {
+                    app.workspace_mode = WorkspaceMode::JourneyGrid;
+                }
+
+                ui.separator();
+                let prev_sample = app.selected_sample;
+                let mut next_sample = prev_sample;
+                egui::ComboBox::from_id_salt("sample_picker")
+                    .selected_text(next_sample.label())
+                    .width(142.0)
+                    .show_ui(ui, |ui| {
+                        for t in SampleTarget::ALL {
+                            ui.selectable_value(&mut next_sample, t, t.label());
+                        }
+                    });
+                if next_sample != prev_sample {
+                    app.load_sample_target(next_sample, &ctx);
+                }
+
+                if ui.button("Open").clicked() {
+                    trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+                }
+
+                ui.menu_button("Export", |ui| {
+                    if ui.button("16-bit TIFF (Full Res)").clicked() {
+                        app.export_current_full_res(ExportFormat::Tiff16, &ctx);
+                        ui.close();
+                    }
+                    if ui.button("16-bit PNG (Full Res)").clicked() {
+                        app.export_current_full_res(ExportFormat::Png16, &ctx);
+                        ui.close();
+                    }
+                });
+
+                ui.separator();
+                if ui.button("Fit (F)").clicked() {
+                    app.viewport
+                        .fit_to_viewport(app.last_canvas_px, app.active_dims);
+                }
+                if ui.button("1:1 (1)").clicked() {
+                    app.viewport.zoom = 1.0;
+                    app.viewport.pan = [0.0, 0.0];
+                }
+                ui.label(
+                    RichText::new(format!("{:.0}%", app.viewport.zoom * 100.0))
+                        .monospace()
+                        .small()
+                        .color(Color32::from_rgb(203, 213, 225)),
+                );
+
+                ui.separator();
+                let stf_label = if app.params.stf.enabled {
+                    "STF (A)"
+                } else {
+                    "STF OFF (A)"
+                };
+                if ui
+                    .selectable_label(app.params.stf.enabled, stf_label)
+                    .clicked()
+                {
+                    app.params.stf.enabled = !app.params.stf.enabled;
+                    app.refresh_active_stage(true);
+                }
+                if ui
+                    .selectable_label(app.compare.wipe_enabled, "Wipe (W)")
+                    .clicked()
+                {
+                    app.compare.wipe_enabled = !app.compare.wipe_enabled;
+                }
+                if ui
+                    .selectable_label(app.compare.blink_before, "Blink (\\)")
+                    .clicked()
+                {
+                    app.compare.blink_before = !app.compare.blink_before;
+                }
+                if ui
+                    .selectable_label(app.compare.clipping_overlay, "Clip (C)")
+                    .clicked()
+                {
+                    app.compare.clipping_overlay = !app.compare.clipping_overlay;
+                }
+
+                egui::ComboBox::from_id_salt("chan_mode")
+                    .selected_text(app.compare.channel_mode.label())
+                    .width(74.0)
+                    .show_ui(ui, |ui| {
+                        for mode in ChannelViewMode::ALL {
+                            ui.selectable_value(&mut app.compare.channel_mode, mode, mode.label());
+                        }
+                    });
+
+                let tour_label = if app.tour_playing { "Stop Tour" } else { "Tour" };
+                if ui.selectable_label(app.tour_playing, tour_label).clicked() {
+                    app.tour_playing = !app.tour_playing;
+                    if app.tour_playing {
+                        app.workspace_mode = WorkspaceMode::Studio;
+                        app.tour_last_tick = ui.ctx().input(|i| i.time);
+                    }
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(isolated) = app.cross_origin_isolated {
+                        let (text, color) = if isolated {
+                            ("COOP/COEP", Color32::from_rgb(74, 222, 128))
+                        } else {
+                            ("No Isolation", Color32::from_rgb(251, 191, 36))
+                        };
+                        ui.label(RichText::new(text).small().color(color));
+                        ui.separator();
+                    }
+                    let opfs_mb = app.opfs.total_bytes as f64 / (1024.0 * 1024.0);
+                    ui.label(
+                        RichText::new(format!("OPFS {opfs_mb:.1} MB"))
+                            .small()
+                            .color(Color32::from_rgb(148, 163, 184)),
+                    );
+                    ui.separator();
+                    ui.label(
+                        RichText::new(&app.gpu_backend_label)
+                            .small()
+                            .color(Color32::from_rgb(148, 163, 184)),
+                    );
+                });
+            });
+        });
+}

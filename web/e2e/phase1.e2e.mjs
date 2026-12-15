@@ -1,162 +1,28 @@
-import fs from "node:fs";
-import path from "node:path";
-import { chromium } from "playwright-core";
-import { PNG } from "pngjs";
+import {
+  DEFAULT_E2E_URL,
+  DEFAULT_OUT_DIR,
+  assert,
+  cropMeanAbsDiff,
+  cropStats,
+  launchAstroPage,
+  saveShot,
+} from "./helpers.mjs";
 
-const E2E_URL = process.env.E2E_URL || "https://astro.orosant.com";
-const OUT_DIR =
-  process.env.E2E_OUT_DIR || path.resolve(process.cwd(), "e2e/output");
-
-function findBrowserExecutable() {
-  const candidates = [
-    process.env.CHROME_PATH,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error(
-    "No Chromium/Chrome/Edge binary found; set CHROME_PATH env variable.",
-  );
-}
-
-function assert(cond, msg) {
-  if (!cond) {
-    throw new Error(`E2E assertion failed: ${msg}`);
-  }
-}
-
-function cropStats(pngBuf, x0, y0, x1, y1) {
-  const png = PNG.sync.read(pngBuf);
-  let sumR = 0;
-  let sumG = 0;
-  let sumB = 0;
-  let sumL = 0;
-  let sumL2 = 0;
-  let count = 0;
-
-  const minX = Math.max(0, x0);
-  const minY = Math.max(0, y0);
-  const maxX = Math.min(png.width, x1);
-  const maxY = Math.min(png.height, y1);
-
-  for (let y = minY; y < maxY; y++) {
-    for (let x = minX; x < maxX; x++) {
-      const idx = (y * png.width + x) * 4;
-      const r = png.data[idx];
-      const g = png.data[idx + 1];
-      const b = png.data[idx + 2];
-      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      sumR += r;
-      sumG += g;
-      sumB += b;
-      sumL += l;
-      sumL2 += l * l;
-      count++;
-    }
-  }
-
-  const meanR = sumR / count;
-  const meanG = sumG / count;
-  const meanB = sumB / count;
-  const meanL = sumL / count;
-  const varianceL = Math.max(0, sumL2 / count - meanL * meanL);
-  return {
-    meanR,
-    meanG,
-    meanB,
-    meanL,
-    stdL: Math.sqrt(varianceL),
-  };
-}
-
-function cropMeanAbsDiff(pngBufA, pngBufB, x0, y0, x1, y1) {
-  const a = PNG.sync.read(pngBufA);
-  const b = PNG.sync.read(pngBufB);
-  assert(
-    a.width === b.width && a.height === b.height,
-    "screenshot dimensions must match",
-  );
-  let diff = 0;
-  let count = 0;
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
-      const idx = (y * a.width + x) * 4;
-      diff +=
-        Math.abs(a.data[idx] - b.data[idx]) +
-        Math.abs(a.data[idx + 1] - b.data[idx + 1]) +
-        Math.abs(a.data[idx + 2] - b.data[idx + 2]);
-      count += 3;
-    }
-  }
-  return diff / count;
-}
-
-function saveShot(name, buf) {
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const filePath = path.join(OUT_DIR, name);
-  fs.writeFileSync(filePath, buf);
-  return filePath;
-}
+const E2E_URL = DEFAULT_E2E_URL;
+const OUT_DIR = DEFAULT_OUT_DIR;
 
 async function main() {
-  const executablePath = findBrowserExecutable();
-  console.log(`Launching headless browser: ${executablePath}`);
-  console.log(`Target URL: ${E2E_URL}`);
+  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL);
 
-  const browser = await chromium.launch({
-    executablePath,
-    headless: true,
-    args: [
-      "--use-gl=angle",
-      "--use-angle=swiftshader",
-      "--enable-unsafe-swiftshader",
-      "--ignore-gpu-blocklist",
-    ],
-  });
-
-  const pageErrors = [];
   try {
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-      deviceScaleFactor: 1,
-    });
-    const page = await context.newPage();
-    page.on("pageerror", (err) => pageErrors.push(err.message));
-
-    await page.goto(E2E_URL, { waitUntil: "domcontentloaded", timeout: 45000 });
-
-    const isolated = await page.evaluate(() => window.crossOriginIsolated);
-    assert(isolated === true, `expected crossOriginIsolated=true, got ${isolated}`);
-
-    await page.waitForFunction(
-      () => {
-        const el = document.getElementById("loading_overlay");
-        return el && el.style.display === "none";
-      },
-      { timeout: 30000 },
-    );
-
-    // Let eframe + wgpu render the initial sample nebula frames.
-    await page.waitForTimeout(900);
-
-    // Focus the central GPU viewport canvas.
-    await page.mouse.click(690, 450);
+    // Focus the central GPU viewport canvas (Studio viewport: x 238..1130, y 42..748).
+    await page.mouse.click(684, 395);
     await page.waitForTimeout(250);
 
     // 1. Initial state: STF ON + Unlinked RGB
     const shotUnlinked = await page.screenshot();
-    saveShot("live_01_stf_unlinked.png", shotUnlinked);
-    const s1 = cropStats(shotUnlinked, 280, 80, 1100, 820);
+    saveShot(OUT_DIR, "live_01_stf_unlinked.png", shotUnlinked);
+    const s1 = cropStats(shotUnlinked, 280, 115, 1100, 675);
     console.log("Shot 1 (STF Unlinked):", s1);
     assert(s1.meanL > 40, `expected bright STF stretch, got meanL=${s1.meanL}`);
     assert(s1.stdL > 10, `expected nebula contrast, got stdL=${s1.stdL}`);
@@ -165,13 +31,13 @@ async function main() {
     await page.keyboard.press("KeyA");
     await page.waitForTimeout(350);
     const shotRaw = await page.screenshot();
-    saveShot("live_02_raw_linear_stf_off.png", shotRaw);
-    const s2 = cropStats(shotRaw, 280, 80, 1100, 820);
+    saveShot(OUT_DIR, "live_02_raw_linear_stf_off.png", shotRaw);
+    const s2 = cropStats(shotRaw, 280, 115, 1100, 675);
     console.log("Shot 2 (Raw Linear STF OFF):", s2);
     assert(s2.meanL < 25, `expected near-black raw linear, got meanL=${s2.meanL}`);
     assert(
       s1.meanL - s2.meanL > 30,
-      `expected large luminance drop when toggling STF OFF`,
+      "expected large luminance drop when toggling STF OFF",
     );
 
     // 3. Press 'A' (STF ON) then 'L' (Linked RGB) -> green sky cast appears
@@ -180,8 +46,8 @@ async function main() {
     await page.keyboard.press("KeyL");
     await page.waitForTimeout(350);
     const shotLinked = await page.screenshot();
-    saveShot("live_03_stf_linked.png", shotLinked);
-    const s3 = cropStats(shotLinked, 280, 180, 1100, 740);
+    saveShot(OUT_DIR, "live_03_stf_linked.png", shotLinked);
+    const s3 = cropStats(shotLinked, 280, 180, 1100, 670);
     const skyUnlinked = cropStats(shotUnlinked, 270, 180, 390, 260);
     const skyLinked = cropStats(shotLinked, 270, 180, 390, 260);
     console.log("Shot 3 (STF Linked):", s3, "skyUnlinked:", skyUnlinked, "skyLinked:", skyLinked);
@@ -200,21 +66,21 @@ async function main() {
     await page.waitForTimeout(200);
     await page.keyboard.press("Digit1");
     await page.waitForTimeout(150);
-    await page.mouse.move(690, 450);
+    await page.mouse.move(684, 395);
     await page.mouse.down();
-    await page.mouse.move(830, 560, { steps: 8 });
+    await page.mouse.move(824, 505, { steps: 8 });
     await page.mouse.up();
     await page.waitForTimeout(300);
     const shotZoomPan = await page.screenshot();
-    saveShot("live_04_zoom_pan.png", shotZoomPan);
-    const zoomDiff = cropMeanAbsDiff(shotUnlinked, shotZoomPan, 280, 80, 1100, 820);
+    saveShot(OUT_DIR, "live_04_zoom_pan.png", shotZoomPan);
+    const zoomDiff = cropMeanAbsDiff(shotUnlinked, shotZoomPan, 280, 115, 1100, 675);
     console.log("Zoom+Pan mean abs diff vs Fit:", zoomDiff);
     assert(zoomDiff > 6, `expected zoom+pan to shift pixels, diff=${zoomDiff}`);
 
     await page.keyboard.press("KeyF");
     await page.waitForTimeout(350);
     const shotRefit = await page.screenshot();
-    const refitDiff = cropMeanAbsDiff(shotUnlinked, shotRefit, 280, 80, 1100, 820);
+    const refitDiff = cropMeanAbsDiff(shotUnlinked, shotRefit, 280, 115, 1100, 675);
     console.log("Refit mean abs diff vs initial:", refitDiff);
     assert(refitDiff < 5, `expected Fit ('F') to restore framing, diff=${refitDiff}`);
 
@@ -294,10 +160,10 @@ async function main() {
 
     await page.waitForTimeout(1400);
     const shotDropped = await page.screenshot();
-    saveShot("live_05_dropped_bayer_fits.png", shotDropped);
+    saveShot(OUT_DIR, "live_05_dropped_bayer_fits.png", shotDropped);
 
-    const topNeb = cropStats(shotDropped, 500, 180, 880, 360);
-    const botNeb = cropStats(shotDropped, 500, 550, 880, 730);
+    const topNeb = cropStats(shotDropped, 500, 145, 860, 320);
+    const botNeb = cropStats(shotDropped, 500, 465, 860, 640);
     console.log("Dropped RGGB Top Nebula:", topNeb);
     console.log("Dropped RGGB Bottom Nebula:", botNeb);
     assert(
@@ -313,7 +179,7 @@ async function main() {
       pageErrors.length === 0,
       `unexpected page errors: ${pageErrors.join("; ")}`,
     );
-    console.log(`ALL LIVE E2E CHECKS PASSED! Screenshots saved to ${OUT_DIR}`);
+    console.log(`ALL PHASE 1 LIVE E2E CHECKS PASSED! Screenshots saved to ${OUT_DIR}`);
   } finally {
     await browser.close();
   }

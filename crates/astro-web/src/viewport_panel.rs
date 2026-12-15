@@ -1,0 +1,281 @@
+use astro_core::PipelineStep;
+use astro_gpu::{AstroViewportCallback, PendingGpuImage};
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
+
+use crate::state::AstroStudioApp;
+
+pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    egui::CentralPanel::no_frame().show(ui, |ui| {
+        let avail = ui.available_size();
+        let (rect, response) =
+            ui.allocate_exact_size(avail.max(Vec2::splat(1.0)), Sense::click_and_drag());
+
+        let ppp = ui.ctx().pixels_per_point();
+        let canvas_px = [
+            (rect.width() * ppp).max(1.0),
+            (rect.height() * ppp).max(1.0),
+        ];
+        app.last_canvas_px = canvas_px;
+
+        let tex_dims = app.active_dims;
+        if app.full_image.is_some() && tex_dims[0] > 0 && tex_dims[1] > 0 {
+            if app.viewport.fit_requested {
+                app.viewport.fit_to_viewport(canvas_px, tex_dims);
+            }
+
+            if response.double_clicked() {
+                app.viewport.fit_to_viewport(canvas_px, tex_dims);
+            }
+
+            // Handle Split-Screen Wipe handle dragging before pan dragging.
+            let mut dragging_wipe = false;
+            if app.compare.wipe_enabled {
+                let divider_x = rect.left() + app.compare.wipe_x_uv * rect.width();
+                let pointer_near = response
+                    .hover_pos()
+                    .is_some_and(|p| (p.x - divider_x).abs() < 12.0)
+                    || response
+                        .interact_pointer_pos()
+                        .is_some_and(|p| (p.x - divider_x).abs() < 24.0);
+                if pointer_near
+                    && response.dragged_by(egui::PointerButton::Primary)
+                    && let Some(pos) = response.interact_pointer_pos()
+                {
+                    app.compare.wipe_x_uv =
+                        ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.05, 0.95);
+                    dragging_wipe = true;
+                }
+            }
+
+            if !dragging_wipe
+                && (response.dragged_by(egui::PointerButton::Primary)
+                    || response.dragged_by(egui::PointerButton::Middle))
+            {
+                let delta = response.drag_delta();
+                app.viewport
+                    .pan_by_screen_delta([delta.x * ppp, delta.y * ppp]);
+            }
+
+            // Interactive Step 4 Background Sample placement & removal on click.
+            if app.active_step == PipelineStep::BackgroundExtraction {
+                handle_background_sample_clicks(app, &response, rect, canvas_px, tex_dims);
+            }
+
+            if response.hovered() {
+                let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+                if scroll.abs() > 0.01 {
+                    let factor = (1.0 + scroll * 0.0022).clamp(0.75, 1.35);
+                    let uv = response
+                        .hover_pos()
+                        .map(|p| {
+                            [
+                                ((p.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0),
+                                ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0),
+                            ]
+                        })
+                        .unwrap_or([0.5, 0.5]);
+                    app.viewport.zoom_at_uv(factor, uv, canvas_px);
+                }
+            }
+
+            app.cursor_full_pos = response.hover_pos().and_then(|pos| {
+                let uv = [
+                    (pos.x - rect.left()) / rect.width().max(1.0),
+                    (pos.y - rect.top()) / rect.height().max(1.0),
+                ];
+                let (tx, ty) = app.viewport.uv_to_texture_pixel(uv, canvas_px, tex_dims)?;
+                let full = app.full_image.as_ref()?;
+                let fx = ((tx as f64 * full.width as f64) / tex_dims[0] as f64)
+                    .floor()
+                    .min((full.width - 1) as f64) as u32;
+                let fy = ((ty as f64 * full.height as f64) / tex_dims[1] as f64)
+                    .floor()
+                    .min((full.height - 1) as f64) as u32;
+                Some((fx, fy))
+            });
+
+            let pending_image = app.active_rgba_cache.as_ref().map(|rgba| PendingGpuImage {
+                generation: app.active_upload_gen,
+                width: tex_dims[0],
+                height: tex_dims[1],
+                rgba32f: std::sync::Arc::clone(rgba),
+            });
+            let pending_before_image =
+                app.before_rgba_cache
+                    .as_ref()
+                    .map(|rgba| PendingGpuImage {
+                        generation: app.before_upload_gen,
+                        width: app.before_dims[0],
+                        height: app.before_dims[1],
+                        rgba32f: std::sync::Arc::clone(rgba),
+                    });
+
+            let mut compare = app.compare;
+            compare.before_stf_enabled = app.params.stf.enabled;
+            compare.before_stf_params = app.before_stf_params;
+
+            let callback = egui_wgpu::Callback::new_paint_callback(
+                rect,
+                AstroViewportCallback {
+                    viewport_px: canvas_px,
+                    viewport_state: app.viewport,
+                    stf_enabled: app.should_apply_stf_on_gpu(),
+                    stf_params: app.active_stf_params,
+                    compare,
+                    pending_image,
+                    pending_before_image,
+                },
+            );
+            ui.painter().add(callback);
+
+            // Overlay Step 4 sample grid circles when editing Background Extraction.
+            if app.active_step == PipelineStep::BackgroundExtraction {
+                draw_background_sample_overlay(app, ui.painter_at(rect), rect, canvas_px, tex_dims);
+            }
+
+            // Overlay Split-Screen Wipe labels.
+            if app.compare.wipe_enabled {
+                draw_wipe_labels(app, ui.painter_at(rect), rect);
+            }
+        } else {
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_rgb(11, 13, 18));
+        }
+
+        let is_hovering_file = !ui.ctx().input(|i| i.raw.hovered_files.is_empty());
+        if is_hovering_file {
+            ui.painter().rect_filled(
+                rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(14, 165, 233, 45),
+            );
+            ui.painter().rect_stroke(
+                rect.shrink(6.0),
+                8.0,
+                Stroke::new(2.0, Color32::from_rgb(56, 189, 248)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    });
+}
+
+fn handle_background_sample_clicks(
+    app: &mut AstroStudioApp,
+    response: &egui::Response,
+    rect: Rect,
+    canvas_px: [f32; 2],
+    tex_dims: [u32; 2],
+) {
+    let left_click = response.clicked();
+    let right_click = response.secondary_clicked();
+    if !left_click && !right_click {
+        return;
+    }
+    let Some(pos) = response.interact_pointer_pos() else {
+        return;
+    };
+    let uv = [
+        (pos.x - rect.left()) / rect.width().max(1.0),
+        (pos.y - rect.top()) / rect.height().max(1.0),
+    ];
+    let Some((tx, ty)) = app.viewport.uv_to_texture_pixel(uv, canvas_px, tex_dims) else {
+        return;
+    };
+    let nx = (tx as f32 + 0.5) / tex_dims[0].max(1) as f32;
+    let ny = (ty as f32 + 0.5) / tex_dims[1].max(1) as f32;
+
+    if left_click {
+        app.params.background.manual_samples.push([nx, ny]);
+        app.refresh_active_stage(true);
+        app.status_message = format!("Added manual sky sample at ({nx:.2}, {ny:.2})");
+    } else if right_click {
+        if let Some((idx, _)) = app
+            .params
+            .background
+            .manual_samples
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let da = (a[0] - nx).powi(2) + (a[1] - ny).powi(2);
+                let db = (b[0] - nx).powi(2) + (b[1] - ny).powi(2);
+                da.total_cmp(&db)
+            })
+            && ((app.params.background.manual_samples[idx][0] - nx).powi(2)
+                + (app.params.background.manual_samples[idx][1] - ny).powi(2))
+                < 0.04 * 0.04
+        {
+            app.params.background.manual_samples.remove(idx);
+        } else {
+            app.params.background.removed_auto_points.push([nx, ny]);
+        }
+        app.refresh_active_stage(true);
+    }
+}
+
+fn draw_background_sample_overlay(
+    app: &AstroStudioApp,
+    painter: egui::Painter,
+    rect: Rect,
+    canvas_px: [f32; 2],
+    tex_dims: [u32; 2],
+) {
+    let Some(dag) = &app.proxy_dag else {
+        return;
+    };
+    let Some(bg_res) = dag.background_result() else {
+        return;
+    };
+    for s in &bg_res.samples {
+        let uv = app
+            .viewport
+            .image_norm_to_screen_uv([s.x, s.y], canvas_px, tex_dims);
+        let center = Pos2::new(
+            rect.left() + uv[0] * rect.width(),
+            rect.top() + uv[1] * rect.height(),
+        );
+        if !rect.contains(center) {
+            continue;
+        }
+        if s.rejected {
+            let col = Color32::from_rgba_unmultiplied(244, 63, 94, 150);
+            painter.line_segment(
+                [Pos2::new(center.x - 3.5, center.y - 3.5), Pos2::new(center.x + 3.5, center.y + 3.5)],
+                Stroke::new(1.2, col),
+            );
+            painter.line_segment(
+                [Pos2::new(center.x - 3.5, center.y + 3.5), Pos2::new(center.x + 3.5, center.y - 3.5)],
+                Stroke::new(1.2, col),
+            );
+        } else {
+            let col = if s.manual {
+                Color32::from_rgb(56, 189, 248)
+            } else {
+                Color32::from_rgb(74, 222, 128)
+            };
+            painter.circle_stroke(center, 5.5, Stroke::new(1.5, col));
+        }
+    }
+}
+
+fn draw_wipe_labels(app: &AstroStudioApp, painter: egui::Painter, rect: Rect) {
+    let div_x = rect.left() + app.compare.wipe_x_uv * rect.width();
+    let label_y = rect.top() + 12.0;
+
+    let before_pos = Pos2::new((div_x - 10.0).max(rect.left() + 120.0), label_y);
+    painter.text(
+        before_pos,
+        egui::Align2::RIGHT_TOP,
+        "BEFORE (Step 1 + STF)",
+        egui::FontId::proportional(11.5),
+        Color32::from_rgb(203, 213, 225),
+    );
+
+    let after_pos = Pos2::new((div_x + 10.0).min(rect.right() - 140.0), label_y);
+    painter.text(
+        after_pos,
+        egui::Align2::LEFT_TOP,
+        format!("AFTER (Step {}. {})", app.active_step.number(), app.active_step.name()),
+        egui::FontId::proportional(11.5),
+        Color32::from_rgb(125, 211, 252),
+    );
+}

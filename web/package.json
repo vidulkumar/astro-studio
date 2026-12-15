@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "dev": "wrangler dev",
     "test:e2e": "node e2e/phase1.e2e.mjs",
+    "test:e2e:p2": "node e2e/phase2.e2e.mjs",
     "deploy:dry-run": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"
   },
