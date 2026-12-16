@@ -89,18 +89,24 @@ async function verifyLandingAndGuidesDesktop() {
     await page.locator("#pipeline").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
     for (let stepNum = 0; stepNum <= 17; stepNum++) {
-      await page.click(`.step-num-btn[data-step="${stepNum}"]`);
-      await page.waitForTimeout(80);
-      const src = await page.getAttribute("#step_preview_img", "src");
-      const imgOk = await page.evaluate(() => {
-        const el = document.getElementById("step_preview_img");
-        return Boolean(el && el.complete && el.naturalWidth > 0);
-      });
       const pad = String(stepNum).padStart(2, "0");
-      assert(
-        src === `/assets/samples/steps/s${pad}.jpg` && imgOk,
-        `expected exact /assets/samples/steps/s${pad}.jpg and naturalWidth>0, got ${src} (ok=${imgOk})`,
+      const expectedSrc = `/assets/samples/steps/s${pad}.jpg`;
+      await page.click(`.step-num-btn[data-step="${stepNum}"]`);
+      await page.waitForFunction(
+        (targetSrc) => {
+          const el = document.getElementById("step_preview_img");
+          return Boolean(
+            el &&
+              el.getAttribute("src") === targetSrc &&
+              el.complete &&
+              el.naturalWidth > 0,
+          );
+        },
+        expectedSrc,
+        { timeout: 10000 },
       );
+      const src = await page.getAttribute("#step_preview_img", "src");
+      assert(src === expectedSrc, `expected exact ${expectedSrc}, got ${src}`);
       const pi = await page.textContent("#map_pi");
       assert(pi && pi.trim().length > 2, `missing PixInsight equivalent at step ${pad}`);
       const why = await page.textContent("#step_why");
