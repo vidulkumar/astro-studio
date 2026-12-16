@@ -165,13 +165,18 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 draw_background_sample_overlay(app, ui.painter_at(rect), rect, canvas_px, tex_dims);
             }
 
-            if app.compare.wipe_enabled {
+            if app.compare.side_by_side {
+                draw_side_by_side_labels(app, eval_step, ui.painter_at(rect), rect);
+            } else if app.compare.wipe_enabled {
                 draw_wipe_labels(app, eval_step, ui.painter_at(rect), rect);
             }
         } else {
             ui.painter().rect_filled(rect, 0.0, theme.bg_app);
         }
 
+        if app.full_image.is_some() && !is_compact && rect.height() > 260.0 {
+            render_floating_canvas_hud(app, ui, rect);
+        }
         render_upload_banner(app, ui, rect);
         render_empty_or_upload_card(app, ui, rect);
 
@@ -218,14 +223,19 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
         return;
     };
 
+    let has_saved = app.available_saved_recipe.is_some();
     let rec_action = (app.active_preset == Some(astro_core::PresetId::CleanStart))
         .then(|| app.recommended_preset.clone())
         .flatten();
-    let max_w = (rect.width() - 28.0).clamp(180.0, 660.0);
-    let reserve_btn = if rec_action.is_some() { 155.0 } else { 42.0 };
+    let max_w = (rect.width() - 28.0).clamp(180.0, 700.0);
+    let mut reserve_btn = if rec_action.is_some() { 155.0 } else { 42.0 };
+    if has_saved {
+        reserve_btn += 120.0;
+    }
     let label_max_w = (max_w - reserve_btn).max(110.0);
     let mut dismiss = false;
     let mut apply_recommended = false;
+    let mut restore_saved = false;
     egui::Area::new(ui.scope_id().with("viewport_upload_banner"))
         .order(egui::Order::Foreground)
         .fixed_pos(Pos2::new(rect.left() + 12.0, rect.top() + 8.0))
@@ -249,6 +259,22 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                                 .wrap(),
                             );
                         });
+                        if has_saved
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Restore Edits")
+                                            .small()
+                                            .strong()
+                                            .color(theme.success),
+                                    )
+                                    .fill(theme.bg_card)
+                                    .stroke(Stroke::new(1.0, theme.success)),
+                                )
+                                .clicked()
+                        {
+                            restore_saved = true;
+                        }
                         if let Some(rec) = &rec_action {
                             let btn_lbl = format!(
                                 "Try ★ {}",
@@ -276,7 +302,10 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                 });
         });
 
-    if apply_recommended {
+    if restore_saved {
+        app.restore_saved_recipe();
+        app.upload_banner = None;
+    } else if apply_recommended {
         app.apply_recommended_preset();
         app.upload_banner = None;
     } else if dismiss {
@@ -462,6 +491,18 @@ fn draw_wipe_labels(
     let div_x = rect.left() + app.compare.wipe_x_uv * rect.width();
     let label_y = rect.top() + 12.0;
 
+    // Centered Nebula Orange pill handle along the wipe line.
+    let knob = Pos2::new(div_x, rect.center().y);
+    painter.circle_filled(knob, 13.0, theme.bg_panel);
+    painter.circle_stroke(knob, 13.0, Stroke::new(1.8, theme.primary_cta));
+    painter.text(
+        knob,
+        egui::Align2::CENTER_CENTER,
+        "‹ ›",
+        egui::FontId::proportional(11.0),
+        theme.text_primary,
+    );
+
     let before_label = match app.compare_ref {
         CompareReference::Original => "BEFORE (Original)",
         CompareReference::PreviousStep => "BEFORE (Previous Step)",
@@ -485,6 +526,109 @@ fn draw_wipe_labels(
         egui::Align2::LEFT_TOP,
         after_label,
         egui::FontId::proportional(11.5),
-        theme.accent,
+        theme.info_amber,
     );
+}
+
+fn draw_side_by_side_labels(
+    app: &AstroStudioApp,
+    eval_step: PipelineStep,
+    painter: egui::Painter,
+    rect: Rect,
+) {
+    let theme = app.theme();
+    let before_label = match app.compare_ref {
+        CompareReference::Original => "BEFORE · Original",
+        CompareReference::PreviousStep => "BEFORE · Prev Step",
+    };
+    let after_label = match app.view_mode {
+        PipelineViewMode::UpToSelected => format!("AFTER · Step {}. {}", eval_step.number(), eval_step.short_name()),
+        PipelineViewMode::FinalOutput => "AFTER · Final Output".to_owned(),
+    };
+    let mid_x = rect.center().x;
+    for (x, text, col) in [
+        (rect.left() + 12.0, before_label, theme.text_primary),
+        (mid_x + 12.0, after_label.as_str(), theme.info_amber),
+    ] {
+        painter.text(
+            Pos2::new(x, rect.top() + 10.0),
+            egui::Align2::LEFT_TOP,
+            text,
+            egui::FontId::proportional(11.5),
+            col,
+        );
+    }
+}
+
+fn render_floating_canvas_hud(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
+    let ctx = ui.ctx();
+    let theme = app.theme();
+
+    egui::Area::new(ui.scope_id().with("canvas_floating_hud"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(Pos2::new(rect.center().x, rect.bottom() - 12.0))
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme.bg_panel.linear_multiply(0.94))
+                .stroke(Stroke::new(1.0, theme.border_copper))
+                .corner_radius(egui::CornerRadius::same(16))
+                .inner_margin(egui::Margin::symmetric(10, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if ui.small_button("−").on_hover_text("Zoom out").clicked() {
+                            app.viewport.zoom = (app.viewport.zoom * 0.8).clamp(0.05, 32.0);
+                        }
+                        if ui
+                            .small_button(format!("{:.0}%", app.viewport.zoom * 100.0))
+                            .on_hover_text("Reset to 1:1 (100%) pixel zoom")
+                            .clicked()
+                        {
+                            app.viewport.zoom = 1.0;
+                            app.viewport.pan = [0.0, 0.0];
+                        }
+                        if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+                            app.viewport.zoom = (app.viewport.zoom * 1.25).clamp(0.05, 32.0);
+                        }
+                        if ui.small_button("Fit").on_hover_text("Fit image to canvas (F)").clicked() {
+                            app.viewport
+                                .fit_to_viewport(app.last_canvas_px, app.active_dims);
+                        }
+
+                        ui.separator();
+
+                        let wipe_r = ui
+                            .selectable_label(app.compare.wipe_enabled, "Wipe")
+                            .on_hover_text("Split wipe before/after (W)");
+                        app.ui_probe.record_rect("hud_wipe_btn", wipe_r.rect);
+                        if wipe_r.clicked() {
+                            app.toggle_wipe();
+                        }
+
+                        let sbs_r = ui
+                            .selectable_label(app.compare.side_by_side, "Side-by-Side")
+                            .on_hover_text("Synchronized side-by-side comparison (S)");
+                        app.ui_probe.record_rect("hud_sbs_btn", sbs_r.rect);
+                        if sbs_r.clicked() {
+                            app.toggle_side_by_side();
+                        }
+
+                        if ui
+                            .selectable_label(app.compare.blink_before, "Blink")
+                            .on_hover_text("Toggle original image preview (\\)")
+                            .clicked()
+                        {
+                            app.compare.blink_before = !app.compare.blink_before;
+                        }
+                        if ui
+                            .selectable_label(app.compare.clipping_overlay, "Clip")
+                            .on_hover_text("Highlight clipped whites/blacks (C)")
+                            .clicked()
+                        {
+                            app.compare.clipping_overlay = !app.compare.clipping_overlay;
+                        }
+                    });
+                });
+        });
 }

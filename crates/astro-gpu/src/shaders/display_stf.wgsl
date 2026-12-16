@@ -328,27 +328,45 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let pan = u.view_transform.xy;
     let zoom = max(u.view_transform.z, 0.01);
     let is_srgb = u.stf_shadows.w > 0.5;
-    let wipe_enabled = u.stf_midtones.w > 0.5;
+    let compare_mode = u.stf_midtones.w;
+    let side_by_side = compare_mode > 1.5;
+    let wipe_enabled = compare_mode > 0.5 && !side_by_side;
     let wipe_x_uv = u.stf_highlights.w;
 
-    if wipe_enabled && abs(in.uv.x - wipe_x_uv) * canvas_size.x < 1.5 {
-        var line = vec3<f32>(0.22, 0.74, 0.97);
+    if side_by_side && abs(in.uv.x - 0.5) * canvas_size.x < 1.0 {
+        var line = vec3<f32>(0.42, 0.20, 0.12);
         if is_srgb {
             line = srgb_to_linear(line);
         }
         return vec4<f32>(line, 1.0);
     }
 
-    let delta_screen = (in.uv - vec2<f32>(0.5)) * canvas_size;
-    let tex_px = img_dims * 0.5 + pan + delta_screen / zoom;
+    if wipe_enabled && abs(in.uv.x - wipe_x_uv) * canvas_size.x < 1.5 {
+        var line = vec3<f32>(0.945, 0.353, 0.141);
+        if is_srgb {
+            line = srgb_to_linear(line);
+        }
+        return vec4<f32>(line, 1.0);
+    }
+
+    var eff_zoom = zoom;
+    var delta_screen = (in.uv - vec2<f32>(0.5)) * canvas_size;
+    if side_by_side {
+        let is_left_pane = in.uv.x < 0.5;
+        let pane_u = select((in.uv.x - 0.5) * 2.0, in.uv.x * 2.0, is_left_pane);
+        delta_screen = (vec2<f32>(pane_u, in.uv.y) - vec2<f32>(0.5)) * vec2<f32>(canvas_size.x * 0.5, canvas_size.y);
+        eff_zoom = max(zoom * 0.5, 0.01);
+    }
+    let tex_px = img_dims * 0.5 + pan + delta_screen / eff_zoom;
 
     if tex_px.x < 0.0 || tex_px.y < 0.0 || tex_px.x >= img_dims.x || tex_px.y >= img_dims.y {
-        let border_px = 1.2 / zoom;
+        let border_px = 1.2 / eff_zoom;
         let near_x = tex_px.x >= -border_px && tex_px.x <= img_dims.x + border_px;
         let near_y = tex_px.y >= -border_px && tex_px.y <= img_dims.y + border_px;
-        var bg = vec3<f32>(0.043, 0.051, 0.071);
+        // Strictly neutral obsidian surround (#090909) so chrome never tints color perception.
+        var bg = vec3<f32>(0.035, 0.035, 0.035);
         if near_x && near_y {
-            bg = vec3<f32>(0.16, 0.21, 0.30);
+            bg = vec3<f32>(0.24, 0.13, 0.09);
         }
         if is_srgb {
             bg = srgb_to_linear(bg);
@@ -356,12 +374,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(bg, 1.0);
     }
 
-    let show_before = (u.before_shadows.w > 0.5) || (wipe_enabled && in.uv.x < wipe_x_uv);
+    let show_before = (u.before_shadows.w > 0.5)
+        || (side_by_side && in.uv.x < 0.5)
+        || (wipe_enabled && in.uv.x < wipe_x_uv);
     var rgb = vec3<f32>(0.0);
 
     if show_before {
         let b_coord = (tex_px / img_dims) * before_dims;
-        rgb = sample_tex(before_tex, b_coord, before_dims, zoom);
+        rgb = sample_tex(before_tex, b_coord, before_dims, eff_zoom);
         if u.before_midtones.w > 0.5 {
             rgb = apply_stf(
                 rgb,
@@ -371,7 +391,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             );
         }
     } else {
-        rgb = sample_tex(img_tex, tex_px, img_dims, zoom);
+        rgb = sample_tex(img_tex, tex_px, img_dims, eff_zoom);
         if u.view_transform.w > 0.5 {
             rgb = apply_stf(
                 rgb,

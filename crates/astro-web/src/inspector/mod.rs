@@ -83,6 +83,7 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     }
 
     let mut auto_clicked = false;
+    let mut reset_clicked = false;
     let mut toggled = false;
     ui.horizontal(|ui| {
         if step.number() >= 3 {
@@ -101,7 +102,7 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 3.0;
             let tips_btn = ui
                 .selectable_label(app.show_control_tips, RichText::new("Tips").small())
                 .on_hover_text("Show plain-English notes directly beneath every control");
@@ -111,6 +112,14 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
             }
 
             if step.number() >= 3 {
+                let reset_resp = ui
+                    .small_button("Reset")
+                    .on_hover_text("Reset parameters for this step back to defaults");
+                app.ui_probe.record_rect("step_reset_btn", reset_resp.rect);
+                if reset_resp.clicked() {
+                    reset_clicked = true;
+                }
+
                 let is_synced = app.is_step_auto_synced(step);
                 let auto_lbl = if is_synced { "Auto ✓" } else { "Auto" };
                 let mut auto_btn_widget = egui::Button::new(
@@ -120,10 +129,10 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
                         .color(if is_synced {
                             theme.text_primary
                         } else {
-                            theme.accent
+                            theme.info_amber
                         }),
                 )
-                .min_size(egui::Vec2::new(48.0, 20.0));
+                .min_size(egui::Vec2::new(46.0, 20.0));
                 if is_synced {
                     auto_btn_widget = auto_btn_widget
                         .fill(theme.accent_fill)
@@ -155,12 +164,12 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     ui.add_space(3.0);
     egui::Frame::NONE
         .fill(theme.bg_card)
-        .stroke(Stroke::new(1.0, theme.border_subtle))
+        .stroke(Stroke::new(1.0, theme.border_copper))
         .corner_radius(egui::CornerRadius::same(5))
         .inner_margin(egui::Margin::symmetric(8, 5))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Aim for:").small().strong().color(theme.accent));
+                ui.label(RichText::new("Aim for:").small().strong().color(theme.info_amber));
                 ui.label(RichText::new(guide.aim_for).small().color(theme.text_primary));
             });
         });
@@ -202,6 +211,8 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
 
     if auto_clicked {
         app.auto_tune_active_step();
+    } else if reset_clicked {
+        app.reset_active_step();
     } else if dirty {
         app.mark_step_edited(step);
         app.refresh_active_stage(true);

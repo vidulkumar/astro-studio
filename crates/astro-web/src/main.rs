@@ -3,6 +3,7 @@
 mod ai_bridge;
 mod app;
 mod async_events;
+mod beginner_ui;
 mod curve_widget;
 mod export;
 mod file_dialog;
@@ -14,6 +15,7 @@ mod opfs;
 mod pipeline_runner;
 mod sidebar;
 mod state;
+mod storage;
 mod theme;
 mod top_bar;
 mod ui_common;

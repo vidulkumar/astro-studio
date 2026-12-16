@@ -389,7 +389,7 @@ impl CallbackTrait for AstroViewportCallback {
                 self.stf_params.channels[0].midtones,
                 self.stf_params.channels[1].midtones,
                 self.stf_params.channels[2].midtones,
-                if self.compare.wipe_enabled { 1.0 } else { 0.0 },
+                compare_mode_code(&self.compare),
             ],
             stf_highlights: [
                 self.stf_params.channels[0].highlights,
@@ -460,6 +460,16 @@ impl CallbackTrait for AstroViewportCallback {
     }
 }
 
+pub fn compare_mode_code(compare: &CompareOverlayConfig) -> f32 {
+    if compare.side_by_side {
+        2.0
+    } else if compare.wipe_enabled {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +505,15 @@ mod tests {
         assert!(DISPLAY_STF_WGSL.contains("curve_lut_tex"));
         assert!(DISPLAY_STF_WGSL.contains("apply_final_gpu"));
         assert!(DISPLAY_STF_WGSL.contains("textureLoad"));
+    }
+
+    #[test]
+    fn compare_mode_encoding_distinguishes_wipe_and_side_by_side() {
+        let mut cfg = CompareOverlayConfig::default();
+        assert_eq!(compare_mode_code(&cfg), 0.0);
+        cfg.wipe_enabled = true;
+        assert_eq!(compare_mode_code(&cfg), 1.0);
+        cfg.side_by_side = true;
+        assert_eq!(compare_mode_code(&cfg), 2.0);
     }
 }

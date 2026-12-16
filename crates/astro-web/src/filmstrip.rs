@@ -28,6 +28,19 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                             .color(theme.text_secondary),
                     );
                 }
+                if !app.pending_thumbnails.is_empty() && app.warmup_total_steps > 0 {
+                    let total = app.warmup_total_steps.max(1);
+                    let done = total.saturating_sub(app.pending_thumbnails.len());
+                    let pct = ((done as f32 / total as f32) * 100.0).clamp(5.0, 99.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("Previews {done}/{total} ({pct:.0}%)"))
+                                .small()
+                                .monospace()
+                                .color(theme.info_amber),
+                        );
+                    });
+                }
             });
 
             if app.filmstrip_collapsed {

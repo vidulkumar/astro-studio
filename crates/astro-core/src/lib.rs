@@ -13,6 +13,7 @@ pub mod diagnostics;
 pub mod final_adjust;
 pub mod ghs;
 pub mod guide;
+pub mod history;
 pub mod image;
 pub mod linear_crop;
 pub mod local_contrast;
@@ -55,6 +56,7 @@ pub use ghs::{
     sample_ghs_curve, suggest_auto_ghs, suggest_auto_ghs_with_target,
 };
 pub use guide::{STEP_GUIDES, StepSoftwareMap, control_hint, step_guide};
+pub use history::{EditHistory, HistoryEntry};
 pub use image::{AstroImage, BayerPattern, ColorSpace, CoreError, ImageMetadata};
 pub use linear_crop::{
     LinearCropConfig, LinearCropResult, apply_linear_crop, detect_black_borders,

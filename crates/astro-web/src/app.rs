@@ -2,13 +2,14 @@ use astro_core::PipelineStep;
 use astro_gpu::init_gpu_resources;
 use egui::RichText;
 
+use crate::beginner_ui::{render_beginner_inspector, render_beginner_sidebar};
 use crate::file_dialog::process_dropped_file;
 use crate::filmstrip::render_progression_filmstrip;
 use crate::gallery::render_journey_grid;
 use crate::inspector::render_inspector;
 use crate::mobile_ui::render_mobile_studio;
 use crate::sidebar::render_pipeline_sidebar;
-use crate::state::{AstroStudioApp, WorkspaceMode};
+use crate::state::{AstroStudioApp, EditorExperience, WorkspaceMode};
 use crate::top_bar::render_top_bar;
 use crate::viewport_panel::render_viewport_panel;
 
@@ -29,42 +30,64 @@ impl AstroStudioApp {
         }
         let mut refresh = false;
         let mut cycle_theme = false;
-        ctx.input(|i| {
-            if i.key_pressed(egui::Key::A) {
+        let mut do_undo = false;
+        let mut do_redo = false;
+        ctx.input_mut(|i| {
+            let cmd_mods = egui::Modifiers::COMMAND;
+            let cmd_shift_mods = egui::Modifiers {
+                shift: true,
+                ..egui::Modifiers::COMMAND
+            };
+            if i.consume_key(cmd_shift_mods, egui::Key::Z)
+                || i.consume_key(cmd_mods, egui::Key::Y)
+            {
+                do_redo = true;
+            } else if i.consume_key(cmd_mods, egui::Key::Z) {
+                do_undo = true;
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::A) {
                 self.params.stf.enabled = !self.params.stf.enabled;
                 refresh = true;
             }
-            if i.key_pressed(egui::Key::L) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::L) {
                 self.params.stf.linked = !self.params.stf.linked;
                 refresh = true;
             }
-            if i.key_pressed(egui::Key::F) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
                 self.viewport
                     .fit_to_viewport(self.last_canvas_px, self.active_dims);
             }
-            if i.key_pressed(egui::Key::Num1) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::Num1) {
                 self.viewport.zoom = 1.0;
                 self.viewport.pan = [0.0, 0.0];
             }
-            if i.key_pressed(egui::Key::W) {
-                self.compare.wipe_enabled = !self.compare.wipe_enabled;
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::W) {
+                self.toggle_wipe();
             }
-            if i.key_pressed(egui::Key::Backslash) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::S) {
+                self.toggle_side_by_side();
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::Backslash) {
                 self.compare.blink_before = !self.compare.blink_before;
             }
-            if i.key_pressed(egui::Key::C) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::C) {
                 self.compare.clipping_overlay = !self.compare.clipping_overlay;
             }
-            if i.key_pressed(egui::Key::G) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::G) {
                 self.workspace_mode = match self.workspace_mode {
                     WorkspaceMode::Studio => WorkspaceMode::JourneyGrid,
                     WorkspaceMode::JourneyGrid => WorkspaceMode::Studio,
                 };
             }
-            if i.key_pressed(egui::Key::T) {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::T) {
                 cycle_theme = true;
             }
         });
+        if do_undo {
+            self.undo();
+        } else if do_redo {
+            self.redo();
+        }
         if cycle_theme {
             self.set_theme(self.theme_preset.next(), ctx);
         }
@@ -117,10 +140,14 @@ impl AstroStudioApp {
                                 .color(theme.accent),
                             );
                         } else {
+                            let opfs_mb = self.opfs.total_bytes as f64 / (1024.0 * 1024.0);
                             ui.label(
-                                RichText::new("A: STF | W: Wipe | \\: Blink | C: Clip | G: Journey | T: Theme")
-                                    .small()
-                                    .color(theme.text_muted),
+                                RichText::new(format!(
+                                    "{} · Cache {opfs_mb:.1} MB · A: STF | W: Wipe | S: Split | Ctrl+Z: Undo | T: Theme",
+                                    self.gpu_backend_label
+                                ))
+                                .small()
+                                .color(theme.text_muted),
                             );
                         }
                     });
@@ -134,6 +161,9 @@ impl eframe::App for AstroStudioApp {
         let ctx = ui.ctx().clone();
         self.poll_async_events(&ctx);
         self.flush_pending_downstream_resync(&ctx);
+        self.flush_autosave_and_continuous_history(&ctx);
+        self.frame_pre_edit_snapshot = (!self.history.has_pending_continuous())
+            .then(|| self.snapshot_entry("Adjust"));
 
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for handle in dropped {
@@ -158,6 +188,7 @@ impl eframe::App for AstroStudioApp {
 
         if is_compact {
             render_mobile_studio(self, ui);
+            self.flush_autosave_and_continuous_history(&ctx);
             crate::ui_probe::UiProbe::publish_app(self, is_compact);
             return;
         }
@@ -168,16 +199,25 @@ impl eframe::App for AstroStudioApp {
         match self.workspace_mode {
             WorkspaceMode::Studio => {
                 render_progression_filmstrip(self, ui);
-                render_pipeline_sidebar(self, ui);
-                render_inspector(self, ui);
+                match self.editor_mode {
+                    EditorExperience::Beginner => {
+                        render_beginner_sidebar(self, ui);
+                        render_beginner_inspector(self, ui);
+                    }
+                    EditorExperience::Advanced => {
+                        render_pipeline_sidebar(self, ui);
+                        render_inspector(self, ui);
+                    }
+                }
                 render_viewport_panel(self, ui);
             }
             WorkspaceMode::JourneyGrid => {
                 render_journey_grid(self, ui);
             }
         }
+        self.flush_autosave_and_continuous_history(&ctx);
         crate::ui_probe::UiProbe::publish_app(self, is_compact);
-        if self.pending_downstream_resync_after.is_some() {
+        if self.pending_downstream_resync_after.is_some() || self.recipe_autosave_dirty {
             ctx.request_repaint();
         }
     }

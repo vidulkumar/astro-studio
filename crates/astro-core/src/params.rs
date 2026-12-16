@@ -138,4 +138,102 @@ impl PipelineParams {
             .find(|&s| s.number() < target && self.is_step_enabled(s))
             .unwrap_or(PipelineStep::SingleExposure)
     }
+
+    /// Resets only the parameter block for `step` back to defaults while preserving its enabled flag.
+    pub fn reset_step_defaults(&mut self, step: PipelineStep) {
+        let enabled = self.is_step_enabled(step);
+        match step {
+            PipelineStep::AutoStretch => {
+                self.stf = StfConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::LinearCrop => {
+                self.linear_crop = LinearCropConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::BackgroundExtraction => {
+                self.background = BackgroundConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::StarCorrection => {
+                self.star_correction = StarCorrectionConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::ColourCalibration => {
+                self.color_cal = ColorCalConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::StarRemoval => {
+                self.star_removal = StarRemovalConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::Deconvolution => {
+                self.deconvolution = DeconvolutionConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::Denoise => {
+                self.denoise = DenoiseConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::StretchGhs => {
+                self.ghs = GhsConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::ChromaCleanup => {
+                self.chroma_cleanup = ChromaCleanupConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::LocalContrast => {
+                self.local_contrast = LocalContrastConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::StarRecomposition => {
+                self.star_recompose = StarRecomposeConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::ColourNeutralization => {
+                self.scnr = ScnrConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::Vibrance => {
+                self.vibrance = VibranceConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::FinalAdjustment => {
+                self.final_adjust = FinalAdjustConfig {
+                    enabled,
+                    ..Default::default()
+                };
+            }
+            PipelineStep::SingleExposure | PipelineStep::Stacking => {}
+        }
+    }
 }

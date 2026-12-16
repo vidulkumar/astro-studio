@@ -3,11 +3,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use astro_core::{
-    AstroImage, BayerPattern, CurveChannel, DagPipelineCache, ImageDiagnostic, ImageStats,
-    PipelineParams, PipelineStep, PresetId, PresetRecommendation, SampleTarget, StfParams,
-    apply_preset_adaptive, auto_tune_all_enabled, auto_tune_step_with_preset,
-    build_combined_curve_lut_rgba, build_preset_params, compute_stats, generate_sample_target,
-    preset_info, recommend_preset, resync_auto_steps,
+    AstroImage, BayerPattern, CurveChannel, DagPipelineCache, EditHistory, HistoryEntry,
+    ImageDiagnostic, ImageStats, PipelineParams, PipelineStep, PresetId, PresetRecommendation,
+    SampleTarget, StfParams, apply_preset_adaptive, auto_tune_all_enabled,
+    auto_tune_step_with_preset, build_combined_curve_lut_rgba, build_preset_params, compute_stats,
+    generate_sample_target, preset_info, recommend_preset, resync_auto_steps,
 };
 use astro_gpu::{CompareOverlayConfig, ViewportState};
 
@@ -64,6 +64,22 @@ impl UploadBanner {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EditorExperience {
+    Beginner,
+    #[default]
+    Advanced,
+}
+
+impl EditorExperience {
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Beginner => "beginner",
+            Self::Advanced => "advanced",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceMode {
     #[default]
     Studio,
@@ -103,6 +119,8 @@ pub struct StepThumbnail {
 }
 
 pub struct AstroStudioApp {
+    pub editor_mode: EditorExperience,
+    pub collapsed_groups: [bool; 4],
     pub workspace_mode: WorkspaceMode,
     pub mobile_tab: MobileTab,
     pub theme_preset: ThemePreset,
@@ -113,6 +131,12 @@ pub struct AstroStudioApp {
     pub auto_synced_steps: [bool; 18],
     pub step_auto_notes: HashMap<PipelineStep, String>,
     pub pending_downstream_resync_after: Option<u8>,
+    pub history: EditHistory,
+    pub frame_pre_edit_snapshot: Option<HistoryEntry>,
+    pub pending_edit_label: Option<String>,
+    pub recipe_autosave_dirty: bool,
+    pub recipe_saved_label: Option<String>,
+    pub available_saved_recipe: Option<crate::storage::SavedRecipe>,
     pub view_mode: PipelineViewMode,
     pub compare_ref: CompareReference,
     pub is_custom_upload: bool,
@@ -196,7 +220,14 @@ impl AstroStudioApp {
         let default_params = PipelineParams::clean_start(true);
         let curve_lut_rgba = Arc::new(build_combined_curve_lut_rgba(&default_params.final_adjust));
 
+        let initial_mode = crate::async_events::initial_mode_from_url()
+            .or_else(crate::storage::load_mode_pref)
+            .unwrap_or(EditorExperience::Advanced);
+        let collapse_filmstrip = matches!(initial_mode, EditorExperience::Beginner);
+
         let mut app = Self {
+            editor_mode: initial_mode,
+            collapsed_groups: [false; 4],
             workspace_mode: WorkspaceMode::Studio,
             mobile_tab: MobileTab::View,
             theme_preset: ThemePreset::default(),
@@ -207,6 +238,12 @@ impl AstroStudioApp {
             auto_synced_steps: [false; 18],
             step_auto_notes: HashMap::new(),
             pending_downstream_resync_after: None,
+            history: EditHistory::default(),
+            frame_pre_edit_snapshot: None,
+            pending_edit_label: None,
+            recipe_autosave_dirty: false,
+            recipe_saved_label: None,
+            available_saved_recipe: None,
             view_mode: PipelineViewMode::UpToSelected,
             compare_ref: CompareReference::Original,
             is_custom_upload: false,
@@ -244,7 +281,7 @@ impl AstroStudioApp {
             active_step: PipelineStep::AutoStretch,
             selected_bayer: BayerPattern::None,
             show_all_filmstrip_steps: false,
-            filmstrip_collapsed: false,
+            filmstrip_collapsed: collapse_filmstrip,
             show_control_tips: false,
             tour_playing: false,
             tour_last_tick: 0.0,
@@ -290,6 +327,19 @@ impl AstroStudioApp {
             if let Some(preset) = initial_preset_from_url() {
                 app.apply_preset_with_step_jump(preset, false);
             }
+            if let Some(step) = crate::async_events::initial_step_from_url() {
+                app.select_step(step);
+                if crate::async_events::initial_enable_from_url()
+                    && step.is_processing_stage()
+                    && !app.params.is_step_enabled(step)
+                {
+                    app.toggle_step_enabled(step);
+                    app.auto_tune_active_step();
+                }
+            }
+            app.history.clear();
+            app.recipe_autosave_dirty = false;
+            app.recipe_saved_label = None;
         } else {
             app.ready_notified = true;
             set_body_ready_flag(true);
@@ -299,6 +349,168 @@ impl AstroStudioApp {
 
     pub fn theme(&self) -> ThemeTokens {
         ThemeTokens::from_preset(self.theme_preset)
+    }
+
+    pub fn set_editor_mode(&mut self, mode: EditorExperience, persist: bool) {
+        if self.editor_mode != mode {
+            self.editor_mode = mode;
+            self.filmstrip_collapsed = matches!(mode, EditorExperience::Beginner);
+            self.status_message = match mode {
+                EditorExperience::Beginner => {
+                    "Switched to Beginner Mode — guided darkroom & smart presets".to_owned()
+                }
+                EditorExperience::Advanced => {
+                    "Switched to Advanced Mode — full 17-step pipeline".to_owned()
+                }
+            };
+        }
+        if persist {
+            crate::storage::save_mode_pref(mode);
+        }
+    }
+
+    pub fn snapshot_entry(&self, label: impl Into<String>) -> HistoryEntry {
+        HistoryEntry::new(
+            label,
+            self.params.clone(),
+            self.active_step,
+            self.active_preset,
+            self.auto_synced_steps,
+        )
+    }
+
+    pub fn mark_recipe_dirty(&mut self) {
+        self.recipe_autosave_dirty = true;
+        self.recipe_saved_label = None;
+    }
+
+    fn apply_history_entry(&mut self, entry: HistoryEntry, prefix: &str) {
+        let label = entry.label.clone();
+        self.params = entry.params;
+        self.active_preset = entry.active_preset;
+        self.auto_synced_steps = entry.auto_synced_steps;
+        self.step_auto_notes.clear();
+        self.pending_downstream_resync_after = None;
+        self.pending_auto_ghs = false;
+        self.recompute_preset_customized();
+        self.rebuild_curve_lut();
+        self.refresh_active_stage(true);
+        self.mark_recipe_dirty();
+        self.status_message = if label.is_empty() {
+            prefix.to_owned()
+        } else {
+            format!("{prefix}: {label}")
+        };
+    }
+
+    pub fn undo(&mut self) {
+        let cur = self.snapshot_entry("Current");
+        if let Some(prev) = self.history.undo(cur) {
+            self.apply_history_entry(prev, "Undid");
+        }
+    }
+
+    pub fn redo(&mut self) {
+        let cur = self.snapshot_entry("Current");
+        if let Some(next) = self.history.redo(cur) {
+            self.apply_history_entry(next, "Redid");
+        }
+    }
+
+    pub fn jump_to_history(&mut self, idx: usize) {
+        let cur = self.snapshot_entry("Current");
+        if let Some(target) = self.history.jump_to_undo_index(idx, cur) {
+            self.apply_history_entry(target, "Reverted before");
+        }
+    }
+
+    pub fn toggle_wipe(&mut self) {
+        self.compare.wipe_enabled = !self.compare.wipe_enabled;
+        if self.compare.wipe_enabled {
+            self.compare.side_by_side = false;
+        }
+    }
+
+    pub fn toggle_side_by_side(&mut self) {
+        self.compare.side_by_side = !self.compare.side_by_side;
+        if self.compare.side_by_side {
+            self.compare.wipe_enabled = false;
+        }
+    }
+
+    pub fn flush_autosave_and_continuous_history(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        if self.history.has_pending_continuous() {
+            let lbl = self
+                .pending_edit_label
+                .take()
+                .unwrap_or_else(|| format!("Adjust Step {}", self.active_step.number()));
+            if self.history.commit_continuous(&self.params, lbl) {
+                self.mark_recipe_dirty();
+            }
+        }
+        if self.recipe_autosave_dirty
+            && let Some(full) = &self.full_image
+        {
+            let recipe = crate::storage::SavedRecipe {
+                image_name: full.metadata.name.clone(),
+                params: self.params.clone(),
+                active_preset: self.active_preset,
+                active_step: self.active_step,
+                auto_synced_steps: self.auto_synced_steps,
+            };
+            crate::storage::save_recipe(&recipe);
+            self.recipe_autosave_dirty = false;
+            self.recipe_saved_label = Some("Saved".to_owned());
+        }
+    }
+
+    pub fn restore_saved_recipe(&mut self) {
+        let Some(recipe) = self.available_saved_recipe.take() else {
+            return;
+        };
+        let before = self.snapshot_entry("Restore Saved Edits");
+        self.params = recipe.params;
+        self.active_preset = recipe.active_preset;
+        self.active_step = recipe.active_step;
+        self.auto_synced_steps = recipe.auto_synced_steps;
+        self.step_auto_notes.clear();
+        self.pending_downstream_resync_after = None;
+        self.recompute_preset_customized();
+        self.rebuild_curve_lut();
+        self.refresh_active_stage(true);
+        self.history.record_discrete(before, &self.params);
+        self.recipe_autosave_dirty = false;
+        self.recipe_saved_label = Some("Saved".to_owned());
+        self.status_message = format!("Restored previous edits for {}", recipe.image_name);
+    }
+
+    pub fn reset_active_step(&mut self) {
+        let step = self.active_step;
+        let before = self.snapshot_entry(format!("Reset Step {}", step.number()));
+        self.params.reset_step_defaults(step);
+        self.auto_synced_steps[step.number() as usize] = false;
+        self.step_auto_notes.remove(&step);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
+        self.recompute_preset_customized();
+        self.rebuild_curve_lut();
+        self.refresh_active_stage(true);
+        self.status_message = format!("Reset Step {}: {}", step.number(), step.name());
+    }
+
+    pub fn restore_original(&mut self) {
+        self.apply_preset_with_step_jump(PresetId::CleanStart, false);
+        if let Some(full) = &self.full_image {
+            crate::storage::clear_recipe(&full.metadata.name);
+        }
+        self.available_saved_recipe = None;
+        self.recipe_autosave_dirty = false;
+        self.recipe_saved_label = None;
+        self.status_message = "Restored original unprocessed image (Clean Start)".to_owned();
     }
 
     pub fn set_theme(&mut self, preset: ThemePreset, ctx: &egui::Context) {
@@ -383,6 +595,8 @@ impl AstroStudioApp {
     }
 
     pub fn apply_preset_with_step_jump(&mut self, preset_id: PresetId, jump_if_early: bool) {
+        let info = preset_info(preset_id);
+        let before = self.snapshot_entry(format!("Preset: {}", info.short_label));
         self.active_preset = Some(preset_id);
         self.preset_customized = false;
         self.auto_synced_steps = [false; 18];
@@ -418,8 +632,10 @@ impl AstroStudioApp {
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
 
-        let info = preset_info(preset_id);
         self.status_message = if enabled.is_empty() {
             format!("Applied {} — all editing steps OFF", info.name)
         } else {
@@ -457,6 +673,7 @@ impl AstroStudioApp {
     }
 
     pub fn auto_tune_all_enabled_steps(&mut self) {
+        let before = self.snapshot_entry("Auto-Tune All Active");
         let notes = {
             let Some(dag) = &mut self.proxy_dag else {
                 self.status_message = "Load an image first to Auto-tune active steps.".to_owned();
@@ -472,6 +689,9 @@ impl AstroStudioApp {
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
         let cnt = self
             .params
             .enabled_processing_steps()
@@ -482,11 +702,15 @@ impl AstroStudioApp {
     }
 
     pub fn toggle_step_enabled(&mut self, step: PipelineStep) {
-        let Some(slot) = self.params.step_enabled_mut(step) else {
+        let Some(cur_enabled) = self.params.step_enabled_mut(step).map(|b| *b) else {
             return;
         };
-        let next = !*slot;
-        *slot = next;
+        let next = !cur_enabled;
+        let action_verb = if next { "Enable" } else { "Disable" };
+        let before = self.snapshot_entry(format!("{action_verb} Step {}", step.number()));
+        if let Some(slot) = self.params.step_enabled_mut(step) {
+            *slot = next;
+        }
         if self.active_preset == Some(PresetId::CleanStart) && next && step.is_processing_stage()
         {
             self.active_preset = None;
@@ -518,6 +742,9 @@ impl AstroStudioApp {
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
         self.status_message = if next {
             format!("Enabled Step {}: {}", step.number(), step.name())
         } else if resync_count > 0 {
@@ -532,9 +759,14 @@ impl AstroStudioApp {
     }
 
     /// Automatically enables a processing step (`4..=17`) when the user edits any of its sliders
-    /// while it was turned off, preserves any guiding preset, and queues downstream Auto re-sync.
+    /// while it was turned off, preserves any guiding preset, records coalesced history, and queues downstream Auto re-sync.
     pub fn mark_step_edited(&mut self, step: PipelineStep) {
+        if let Some(pre) = self.frame_pre_edit_snapshot.clone() {
+            self.history.begin_continuous(pre);
+            self.pending_edit_label = Some(format!("Adjust Step {} ({})", step.number(), step.short_name()));
+        }
         if !step.is_processing_stage() {
+            self.mark_recipe_dirty();
             return;
         }
         if self.active_preset == Some(PresetId::CleanStart) {
@@ -595,6 +827,7 @@ impl AstroStudioApp {
     /// preserving any active preset intent and re-syncing downstream Auto steps.
     pub fn auto_tune_active_step(&mut self) {
         let step = self.active_step;
+        let before = self.snapshot_entry(format!("Auto Step {}", step.number()));
         if self.active_preset == Some(PresetId::CleanStart) && step.is_processing_stage() {
             self.active_preset = None;
         }
@@ -660,6 +893,9 @@ impl AstroStudioApp {
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
         self.status_message = if resync_n > 0 {
             format!("{summary} (+{resync_n} downstream synced)")
         } else {
@@ -668,6 +904,7 @@ impl AstroStudioApp {
     }
 
     pub fn enable_all_steps(&mut self) {
+        let before = self.snapshot_entry("Enable All Steps");
         for step in PipelineStep::ACTIVE_CURRENT {
             if step.number() >= 3 {
                 self.params.set_step_enabled(step, true);
@@ -681,6 +918,9 @@ impl AstroStudioApp {
         self.pending_auto_ghs = true;
         self.ensure_auto_ghs_computed();
         self.refresh_active_stage(true);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
         self.status_message = "Enabled all steps (03–17)".to_owned();
     }
 
@@ -690,6 +930,7 @@ impl AstroStudioApp {
 
     pub fn solo_active_step(&mut self) {
         let step = self.active_step;
+        let before = self.snapshot_entry(format!("Solo Step {}", step.number()));
         for s in PipelineStep::ACTIVE_CURRENT {
             if s.is_processing_stage() {
                 self.params.set_step_enabled(s, s == step);
@@ -707,6 +948,9 @@ impl AstroStudioApp {
             self.params.ghs.enabled = true;
         }
         self.refresh_active_stage(true);
+        if self.history.record_discrete(before, &self.params) {
+            self.mark_recipe_dirty();
+        }
         self.status_message = format!("Only Step {} active: {}", step.number(), step.name());
     }
 

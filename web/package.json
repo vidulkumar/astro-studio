@@ -16,6 +16,7 @@
     "test:e2e:steps": "node e2e/individual_steps.e2e.mjs",
     "test:e2e:uploads": "node e2e/upload_formats_changes.e2e.mjs",
     "test:e2e:presets": "node e2e/presets_and_pipeline.e2e.mjs",
+    "test:e2e:redesign": "node e2e/redesign_ux.e2e.mjs",
     "test:e2e:perf": "node e2e/perf_mobile.mjs",
     "deploy:dry-run": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"

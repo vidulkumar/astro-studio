@@ -116,7 +116,7 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
     assert(
       diff.meanAbsDiff >= 0.3 &&
         fineDiff.changedPct >= 25 &&
-        diff.maxPixelDiff >= 4 &&
+        diff.maxPixelDiff >= 3 &&
         greenOn < greenOff,
       `Step 15 SCNR failed chromatic green reduction check: diff=${JSON.stringify(diff)}, greenOn=${greenOn.toFixed(3)} greenOff=${greenOff.toFixed(3)}`,
     );

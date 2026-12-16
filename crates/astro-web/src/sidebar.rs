@@ -1,19 +1,22 @@
 use astro_core::PipelineStep;
-use egui::RichText;
+use egui::{ProgressBar, RichText};
 
 use crate::state::AstroStudioApp;
-use crate::ui_common::render_step_list_rows;
+use crate::ui_common::{render_mode_segmented_toggle, render_step_list_rows};
 
 pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
 
     egui::Panel::left("pipeline_sidebar")
         .resizable(true)
-        .default_size(238.0)
-        .min_size(205.0)
+        .default_size(244.0)
+        .min_size(214.0)
         .max_size(320.0)
         .show(ui, |ui| {
             ui.add_space(4.0);
+            render_mode_segmented_toggle(app, ui, "");
+            ui.add_space(5.0);
+
             let mut action: Option<u8> = None;
             let enabled_n = app.params.enabled_processing_steps().len();
             let total_n = PipelineStep::ACTIVE_CURRENT
@@ -22,7 +25,7 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .count();
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("STAGES ({enabled_n}/{total_n})"))
+                    RichText::new(format!("PIPELINE ({enabled_n}/{total_n})"))
                         .small()
                         .strong()
                         .color(theme.text_secondary),
@@ -46,11 +49,20 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     }
                 });
             });
+
+            let frac = (enabled_n as f32 / total_n.max(1) as f32).clamp(0.0, 1.0);
+            ui.add(
+                ProgressBar::new(frac)
+                    .fill(theme.primary_cta)
+                    .desired_height(3.0),
+            );
             ui.separator();
 
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                render_step_list_rows(app, ui, false);
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    render_step_list_rows(app, ui, false);
+                });
 
             match action {
                 Some(0) => app.solo_active_step(),

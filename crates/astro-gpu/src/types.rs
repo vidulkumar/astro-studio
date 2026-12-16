@@ -37,6 +37,7 @@ impl ChannelViewMode {
 pub struct CompareOverlayConfig {
     pub wipe_enabled: bool,
     pub wipe_x_uv: f32,
+    pub side_by_side: bool,
     pub blink_before: bool,
     pub before_stf_enabled: bool,
     pub before_stf_params: StfParams,
@@ -49,6 +50,7 @@ impl Default for CompareOverlayConfig {
         Self {
             wipe_enabled: false,
             wipe_x_uv: 0.5,
+            side_by_side: false,
             blink_before: false,
             before_stf_enabled: true,
             before_stf_params: StfParams::default(),

@@ -15,8 +15,8 @@ use crate::file_dialog::{
 };
 use crate::opfs::save_checkpoint_async;
 use crate::state::{
-    AstroStudioApp, CompareReference, MOBILE_PROXY_MAX_LONG_EDGE, MobileTab, PROXY_MAX_LONG_EDGE,
-    PipelineViewMode, UploadBanner, WorkspaceMode,
+    AstroStudioApp, CompareReference, EditorExperience, MOBILE_PROXY_MAX_LONG_EDGE, MobileTab,
+    PROXY_MAX_LONG_EDGE, PipelineViewMode, UploadBanner, WorkspaceMode,
 };
 use crate::upload_job::{ExportJob, PreparedUpload, UploadError, UploadJob, UploadTickOutcome};
 
@@ -93,6 +93,7 @@ impl AstroStudioApp {
         if reset_fit {
             self.compare.blink_before = false;
             self.compare.wipe_enabled = false;
+            self.compare.side_by_side = false;
             self.compare.clipping_overlay = false;
             self.tour_playing = false;
             self.params = PipelineParams::clean_start(is_linear_dark);
@@ -101,6 +102,17 @@ impl AstroStudioApp {
             self.auto_synced_steps = [false; 18];
             self.step_auto_notes.clear();
             self.pending_downstream_resync_after = None;
+            self.history.clear();
+            self.frame_pre_edit_snapshot = None;
+            self.pending_edit_label = None;
+            self.recipe_autosave_dirty = false;
+            self.recipe_saved_label = None;
+            self.available_saved_recipe = if is_custom_upload {
+                crate::storage::load_recipe(&image.metadata.name)
+                    .filter(|r| !r.params.enabled_processing_steps().is_empty())
+            } else {
+                None
+            };
             self.view_mode = PipelineViewMode::UpToSelected;
             self.compare_ref = CompareReference::Original;
             self.active_curve_channel = CurveChannel::Master;
@@ -401,6 +413,67 @@ pub(crate) fn initial_sample_from_url() -> Option<SampleTarget> {
         }
     }
     None
+}
+
+pub(crate) fn initial_mode_from_url() -> Option<EditorExperience> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(search) = window.location().search()
+    {
+        for part in search.trim_start_matches('?').split('&') {
+            if let Some(val) = part.strip_prefix("mode=") {
+                if val.eq_ignore_ascii_case("beginner") {
+                    return Some(EditorExperience::Beginner);
+                }
+                if val.eq_ignore_ascii_case("advanced") {
+                    return Some(EditorExperience::Advanced);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = EditorExperience::Beginner;
+    }
+    None
+}
+
+pub(crate) fn initial_step_from_url() -> Option<PipelineStep> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(search) = window.location().search()
+    {
+        for part in search.trim_start_matches('?').split('&') {
+            if let Some(val) = part.strip_prefix("step=") {
+                if let Ok(num) = val.parse::<u8>()
+                    && let Some(step) = PipelineStep::ALL.iter().copied().find(|s| s.number() == num)
+                {
+                    return Some(step);
+                }
+                if let Some(step) = PipelineStep::ALL
+                    .iter()
+                    .copied()
+                    .find(|s| s.slug().eq_ignore_ascii_case(val))
+                {
+                    return Some(step);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn initial_enable_from_url() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(search) = window.location().search()
+    {
+        return search
+            .trim_start_matches('?')
+            .split('&')
+            .any(|part| part.eq_ignore_ascii_case("enable=1") || part.eq_ignore_ascii_case("enable=true"));
+    }
+    false
 }
 
 pub(crate) fn initial_preset_from_url() -> Option<PresetId> {

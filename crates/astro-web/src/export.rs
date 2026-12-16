@@ -1,6 +1,8 @@
 use astro_core::AstroImage;
 use astro_io::{encode_jpeg_u8, encode_png_u16, encode_tiff_u16, encode_xisf_f32};
 
+use egui::{RichText, Stroke};
+
 use crate::state::AstroStudioApp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,14 +54,41 @@ impl ExportFormat {
 }
 
 pub fn render_export_menu(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    ui.menu_button("Export", |ui| {
-        for fmt in ExportFormat::ALL {
-            if ui.button(fmt.menu_label()).clicked() {
-                app.export_current_full_res(fmt, ctx);
-                ui.close();
-            }
-        }
+    let theme = app.theme();
+    let mut chosen: Option<ExportFormat> = None;
+    let menu_resp = ui.scope(|ui| {
+        let vis = &mut ui.style_mut().visuals;
+        vis.widgets.inactive.weak_bg_fill = theme.primary_cta;
+        vis.widgets.inactive.bg_fill = theme.primary_cta;
+        vis.widgets.inactive.fg_stroke.color = theme.primary_cta_text;
+        vis.widgets.inactive.bg_stroke = Stroke::new(1.0, theme.primary_cta);
+        vis.widgets.hovered.weak_bg_fill = theme.primary_cta;
+        vis.widgets.hovered.bg_fill = theme.primary_cta;
+        vis.widgets.hovered.fg_stroke.color = theme.primary_cta_text;
+        vis.widgets.hovered.bg_stroke = Stroke::new(1.0, theme.info_amber);
+        vis.widgets.active.weak_bg_fill = theme.accent_fill;
+        vis.widgets.active.bg_fill = theme.accent_fill;
+        ui.menu_button(
+            RichText::new("Export ▾")
+                .small()
+                .strong()
+                .color(theme.primary_cta_text),
+            |ui| {
+                ui.set_min_width(185.0);
+                for fmt in ExportFormat::ALL {
+                    if ui.button(fmt.menu_label()).clicked() {
+                        chosen = Some(fmt);
+                        ui.close();
+                    }
+                }
+            },
+        )
     });
+    app.ui_probe
+        .record_rect("top_export_btn", menu_resp.inner.response.rect);
+    if let Some(fmt) = chosen {
+        app.export_current_full_res(fmt, ctx);
+    }
 }
 
 pub fn render_export_buttons(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {

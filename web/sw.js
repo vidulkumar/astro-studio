@@ -1,6 +1,7 @@
-const CACHE_NAME = "astro-studio-v1";
+const CACHE_NAME = "astro-studio-v2";
 const PRECACHE_URLS = [
   "/",
+  "/learn",
   "/studio",
   "/landing.css",
   "/landing.js",
@@ -78,6 +79,8 @@ self.addEventListener("fetch", (event) => {
   if (
     req.mode === "navigate" ||
     url.pathname === "/" ||
+    url.pathname === "/learn" ||
+    url.pathname === "/learn.html" ||
     url.pathname === "/studio" ||
     url.pathname === "/studio.html" ||
     /\.(html|js|css|webmanifest)$/.test(url.pathname)

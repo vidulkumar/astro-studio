@@ -1,0 +1,478 @@
+//! Beginner Darkroom Mode UI: guided 4-step workflow backed directly by `PipelineParams`
+//! and synced Auto-tuning so switching to Advanced preserves every adjustment losslessly.
+
+use astro_core::{PipelineStep, PresetId, auto_tune_step_with_preset, preset_info, step_guide};
+use egui::{RichText, Stroke, Vec2};
+
+use crate::export::render_export_buttons;
+use crate::inspector::render_diagnostics_section;
+use crate::state::{AstroStudioApp, EditorExperience};
+use crate::ui_common::render_mode_segmented_toggle;
+use crate::widgets::draw_histogram;
+
+const BEGINNER_SCENES: [(PresetId, &str, &str); 6] = [
+    (
+        PresetId::BalancedDeepSky,
+        "Nebula / Deep-Sky",
+        "Dark or balanced sky stacks with rich dust and stars",
+    ),
+    (
+        PresetId::BrightCoreHdr,
+        "Galaxy / Bright Core",
+        "Protects blown-out Orion or Andromeda centers",
+    ),
+    (
+        PresetId::WidefieldMilkyWay,
+        "Milky Way Widefield",
+        "Evens horizon glow without hollowing Milky Way clouds",
+    ),
+    (
+        PresetId::HeavyLightPollution,
+        "City Light Pollution",
+        "Removes orange/magenta city gradients & color blotches",
+    ),
+    (
+        PresetId::NoisyShortExposure,
+        "Noisy / Phone Shot",
+        "Calms high-ISO grain and blotches from short captures",
+    ),
+    (
+        PresetId::PreStretchedPhoto,
+        "Already Stretched",
+        "Subtle polish for JPEGs, PNGs, or Phone Night Mode",
+    ),
+];
+
+pub fn render_beginner_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    egui::Panel::left("beginner_sidebar")
+        .resizable(true)
+        .default_size(256.0)
+        .min_size(226.0)
+        .max_size(320.0)
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            render_mode_segmented_toggle(app, ui, "");
+            ui.separator();
+
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    render_beginner_scene_section(app, ui);
+                    ui.add_space(8.0);
+                    render_beginner_cleanup_section(app, ui);
+                    ui.add_space(8.0);
+                    render_beginner_sliders(app, ui, false);
+                    ui.add_space(8.0);
+                    render_beginner_compare_export(app, ui, &ctx);
+                });
+        });
+}
+
+pub fn render_beginner_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let theme = app.theme();
+    let guide = step_guide(app.active_step);
+    let mut switch_to_adv = false;
+
+    egui::Panel::right("beginner_inspector")
+        .resizable(true)
+        .default_size(300.0)
+        .min_size(265.0)
+        .max_size(380.0)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("GUIDED DARKROOM")
+                            .small()
+                            .strong()
+                            .color(theme.info_amber),
+                    );
+                    if let Some(rec) = &app.recommended_preset {
+                        let rec_info = preset_info(rec.preset);
+                        egui::Frame::NONE
+                            .fill(theme.bg_card)
+                            .stroke(Stroke::new(1.0, theme.border_copper))
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!("Detected: {}", rec_info.name))
+                                        .small()
+                                        .strong()
+                                        .color(theme.text_primary),
+                                );
+                                ui.label(
+                                    RichText::new(&rec.reason)
+                                        .small()
+                                        .color(theme.text_secondary),
+                                );
+                            });
+                        ui.add_space(6.0);
+                    }
+
+                    egui::Frame::NONE
+                        .fill(theme.bg_card)
+                        .stroke(Stroke::new(1.0, theme.border_subtle))
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Current Stage: {}. {}",
+                                    app.active_step.number(),
+                                    app.active_step.name()
+                                ))
+                                .strong()
+                                .color(theme.text_primary),
+                            );
+                            ui.add_space(3.0);
+                            ui.label(
+                                RichText::new(guide.goal)
+                                    .small()
+                                    .color(theme.text_secondary),
+                            );
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(format!("Aim for: {}", guide.aim_for))
+                                    .small()
+                                    .color(theme.info_amber),
+                            );
+                        });
+
+                    if let Some(stats) = &app.active_stats {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("Tonal Histogram")
+                                .small()
+                                .strong()
+                                .color(theme.text_secondary),
+                        );
+                        draw_histogram(
+                            ui,
+                            stats,
+                            &app.active_stf_params,
+                            app.should_apply_stf_on_gpu(),
+                            &theme,
+                        );
+                    }
+
+                    ui.add_space(8.0);
+                    render_diagnostics_section(app, ui);
+
+                    ui.separator();
+                    ui.label(
+                        RichText::new("Want individual step parameters, curves, or PSF tuning?")
+                            .small()
+                            .color(theme.text_muted),
+                    );
+                    ui.add_space(4.0);
+                    if ui
+                        .button("Switch to Full 17-Step Advanced Mode →")
+                        .clicked()
+                    {
+                        switch_to_adv = true;
+                    }
+                });
+        });
+
+    if switch_to_adv {
+        app.set_editor_mode(EditorExperience::Advanced, true);
+    }
+}
+
+pub fn render_beginner_mobile_presets(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    render_beginner_scene_section(app, ui);
+    ui.add_space(6.0);
+    render_beginner_cleanup_section(app, ui);
+}
+
+pub fn render_beginner_mobile_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    render_beginner_sliders(app, ui, true);
+}
+
+fn render_beginner_scene_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let theme = app.theme();
+    ui.label(
+        RichText::new("1. CHOOSE PHOTO TYPE")
+            .small()
+            .strong()
+            .color(theme.info_amber),
+    );
+    ui.add_space(3.0);
+
+    let am_btn = egui::Button::new(
+        RichText::new("★ Auto Match My Photo")
+            .strong()
+            .color(theme.primary_cta_text),
+    )
+    .fill(theme.primary_cta)
+    .stroke(Stroke::new(1.0, theme.primary_cta))
+    .min_size(Vec2::new(ui.available_width().max(160.0), 30.0));
+    let am_resp = ui.add(am_btn);
+    app.ui_probe
+        .record_rect("beginner_auto_match_btn", am_resp.rect);
+    if am_resp.clicked() {
+        app.apply_recommended_preset();
+    }
+
+    ui.add_space(4.0);
+    let mut picked: Option<PresetId> = None;
+    let rec_id = app.recommended_preset.as_ref().map(|r| r.preset);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+        for (pid, label, summary) in BEGINNER_SCENES {
+            let active = app.active_preset == Some(pid);
+            let txt = if rec_id == Some(pid) {
+                format!("{label} ★")
+            } else {
+                label.to_owned()
+            };
+            let resp = ui
+                .selectable_label(active, RichText::new(txt).small())
+                .on_hover_text(summary);
+            app.ui_probe.record_rect(
+                format!("beginner_scene_{}", preset_info(pid).slug),
+                resp.rect,
+            );
+            if resp.clicked() {
+                picked = Some(pid);
+            }
+        }
+    });
+
+    if let Some(pid) = picked {
+        app.apply_preset(pid);
+    }
+}
+
+fn render_beginner_cleanup_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+    let theme = app.theme();
+    ui.label(
+        RichText::new("2. CLEAN SKY & COLOR")
+            .small()
+            .strong()
+            .color(theme.info_amber),
+    );
+    ui.add_space(3.0);
+
+    let mut toggle_step = None;
+    let mut auto_step = None;
+    let mut dirty_map = false;
+
+    for (step, label, hint) in [
+        (
+            PipelineStep::LinearCrop,
+            "Trim Dark Borders",
+            "Crops off dark stacking borders around image edges",
+        ),
+        (
+            PipelineStep::BackgroundExtraction,
+            "Remove Sky Glow & Vignette",
+            "Evens out streetlight haze and darkened corners",
+        ),
+        (
+            PipelineStep::ColourCalibration,
+            "Balance Sky & Star Colors",
+            "Fixes green/orange sky washes and restores true star colors",
+        ),
+        (
+            PipelineStep::ColourNeutralization,
+            "Remove Green / Magenta Cast",
+            "Suppresses residual green or purple background noise",
+        ),
+    ] {
+        let mut on = app.params.is_step_enabled(step);
+        ui.horizontal(|ui| {
+            let chk = ui.checkbox(&mut on, label).on_hover_text(hint);
+            if chk.changed() {
+                toggle_step = Some(step);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Auto").clicked() {
+                    auto_step = Some(step);
+                }
+            });
+        });
+    }
+
+    let map_chk = ui
+        .checkbox(
+            &mut app.params.background.show_pollution_map,
+            "Show Light Pollution Map",
+        )
+        .on_hover_text("Shows green clean sky, red sky glow, and blue protected nebula");
+    if map_chk.changed() {
+        dirty_map = true;
+    }
+
+    if let Some(step) = toggle_step {
+        app.toggle_step_enabled(step);
+    } else if let Some(step) = auto_step {
+        app.select_step(step);
+        app.auto_tune_active_step();
+    } else if dirty_map {
+        app.refresh_active_stage(false);
+    }
+}
+
+fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobile: bool) {
+    let theme = app.theme();
+    ui.label(
+        RichText::new(if is_mobile {
+            "QUICK ENHANCE SLIDERS"
+        } else {
+            "3. SHAPE LIGHT & DETAIL"
+        })
+        .small()
+        .strong()
+        .color(theme.info_amber),
+    );
+    ui.add_space(3.0);
+
+    let mut edited_steps: Vec<PipelineStep> = Vec::new();
+    let mut needs_ghs_init = false;
+
+    // 1. Sky Brightness (GHS Stretch D)
+    let mut sky_d = app.params.ghs.stretch_factor;
+    if ui
+        .add(egui::Slider::new(&mut sky_d, 0.0..=9.0).text("Sky Brightness").fixed_decimals(2))
+        .on_hover_text("Lifts faint nebulae and galaxies out of dark sky shadows")
+        .changed()
+    {
+        if !app.params.ghs.enabled {
+            needs_ghs_init = true;
+        }
+        app.params.ghs.stretch_factor = sky_d;
+        edited_steps.push(PipelineStep::StretchGhs);
+    }
+
+    // 2. Protect Bright Cores (GHS HP)
+    let mut hp = app.params.ghs.highlight_protection;
+    if ui
+        .add(egui::Slider::new(&mut hp, 0.50..=1.0).text("Protect Cores").fixed_decimals(2))
+        .on_hover_text("Prevents bright nebula and galaxy centers from blowing out pure white")
+        .changed()
+    {
+        app.params.ghs.highlight_protection = hp.max(app.params.ghs.symmetry_point);
+        edited_steps.push(PipelineStep::StretchGhs);
+    }
+
+    // 3. Smooth Noise & Blotches (Denoise + Post-Stretch Chroma Cleanup)
+    let mut smooth = app.params.chroma_cleanup.strength.max(app.params.denoise.strength);
+    if ui
+        .add(egui::Slider::new(&mut smooth, 0.0..=1.0).text("Smooth Noise").fixed_decimals(2))
+        .on_hover_text("Calms grainy background sky and purple/green color blotches")
+        .changed()
+    {
+        app.params.denoise.strength = smooth;
+        app.params.chroma_cleanup.strength = (smooth * 0.9).clamp(0.0, 1.0);
+        edited_steps.push(PipelineStep::Denoise);
+        edited_steps.push(PipelineStep::ChromaCleanup);
+    }
+
+    // 4. Dust & Cloud Depth (CLAHE Local Contrast)
+    let mut depth = app.params.local_contrast.amount;
+    if ui
+        .add(egui::Slider::new(&mut depth, 0.0..=0.80).text("Dust Depth").fixed_decimals(2))
+        .on_hover_text("Separates dark dust lanes and bright cloud filaments")
+        .changed()
+    {
+        app.params.local_contrast.amount = depth;
+        edited_steps.push(PipelineStep::LocalContrast);
+    }
+
+    // 5. Star Presence (Star Recomposition opacity)
+    let mut stars = app.params.star_recompose.opacity;
+    if ui
+        .add(egui::Slider::new(&mut stars, 0.0..=1.0).text("Star Presence").fixed_decimals(2))
+        .on_hover_text("Adjusts how bright stars sit in front of faint gas clouds")
+        .changed()
+    {
+        app.params.star_recompose.opacity = stars;
+        edited_steps.push(PipelineStep::StarRecomposition);
+    }
+
+    // 6. Color Vibrance (Adaptive Vibrance)
+    let mut vib = app.params.vibrance.vibrance;
+    if ui
+        .add(egui::Slider::new(&mut vib, -0.15..=0.85).text("Color Vibrance").fixed_decimals(2))
+        .on_hover_text("Brings out blue reflection dust and hydrogen reds without oversaturating empty sky")
+        .changed()
+    {
+        app.params.vibrance.vibrance = vib;
+        edited_steps.push(PipelineStep::Vibrance);
+    }
+
+    if needs_ghs_init {
+        let user_d = app.params.ghs.stretch_factor;
+        let guiding = app
+            .active_preset
+            .filter(|&p| p != PresetId::CleanStart);
+        if let Some(dag) = &mut app.proxy_dag {
+            dag.ensure_up_to(&app.params, PipelineStep::Denoise);
+            let dn = dag.image_for_step_with_params(PipelineStep::Denoise, &app.params);
+            let mask = dag.active_pollution_mask(&app.params);
+            let _ = auto_tune_step_with_preset(
+                PipelineStep::StretchGhs,
+                guiding,
+                dn,
+                None,
+                mask,
+                &mut app.params,
+            );
+            app.params.ghs.stretch_factor = user_d.max(0.2);
+        }
+    }
+
+    if !edited_steps.is_empty() {
+        for s in edited_steps {
+            app.mark_step_edited(s);
+        }
+        app.refresh_active_stage(true);
+    }
+}
+
+fn render_beginner_compare_export(
+    app: &mut AstroStudioApp,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+) {
+    let theme = app.theme();
+    ui.label(
+        RichText::new("4. COMPARE & SAVE")
+            .small()
+            .strong()
+            .color(theme.info_amber),
+    );
+    ui.add_space(3.0);
+
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(app.compare.wipe_enabled, "Split Wipe")
+            .clicked()
+        {
+            app.toggle_wipe();
+        }
+        if ui
+            .selectable_label(app.compare.side_by_side, "Side-by-Side")
+            .clicked()
+        {
+            app.toggle_side_by_side();
+        }
+        if ui
+            .selectable_label(app.compare.blink_before, "Original")
+            .clicked()
+        {
+            app.compare.blink_before = !app.compare.blink_before;
+        }
+        if ui.button("Reset All").clicked() {
+            app.restore_original();
+        }
+    });
+
+    ui.add_space(5.0);
+    render_export_buttons(app, ui, ctx);
+}

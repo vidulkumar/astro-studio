@@ -1,12 +1,15 @@
 use astro_core::PipelineStep;
 use egui::RichText;
 
+use crate::beginner_ui::{render_beginner_mobile_adjust, render_beginner_mobile_presets};
 use crate::export::render_export_menu;
 use crate::file_dialog::trigger_open_file_dialog;
 use crate::inspector::{
     render_diagnostics_section, render_software_equivalents, render_step_controls,
 };
-use crate::state::{AstroStudioApp, CompareReference, MobileTab, PipelineViewMode, WorkspaceMode};
+use crate::state::{
+    AstroStudioApp, CompareReference, EditorExperience, MobileTab, PipelineViewMode, WorkspaceMode,
+};
 use crate::theme::ThemePreset;
 use crate::top_bar::navigate_home;
 use crate::ui_common::{render_sample_picker_combo, render_step_list_rows};
@@ -47,19 +50,18 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 render_sample_picker_combo(app, ui, &ctx, "mobile_sample_picker", 96.0, true);
 
                 let upload_btn = egui::Button::new(
-                    RichText::new("Upload").small().strong().color(theme.text_primary),
+                    RichText::new("Open").small().strong().color(theme.text_primary),
                 )
-                .fill(theme.accent_fill)
-                .stroke(egui::Stroke::new(1.0, theme.border_active));
+                .fill(theme.bg_card)
+                .stroke(egui::Stroke::new(1.0, theme.border_copper));
                 let upload_resp = ui.add(upload_btn);
                 app.ui_probe.record_rect("mobile_upload_btn", upload_resp.rect);
                 if upload_resp.clicked() {
                     trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
                 }
 
-                render_export_menu(app, ui, &ctx);
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    render_export_menu(app, ui, &ctx);
                     if !app.pending_thumbnails.is_empty() {
                         let done = PipelineStep::ACTIVE_CURRENT
                             .len()
@@ -68,7 +70,7 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                             RichText::new(format!("{done}/{}", PipelineStep::ACTIVE_CURRENT.len()))
                                 .small()
                                 .monospace()
-                                .color(theme.accent),
+                                .color(theme.info_amber),
                         );
                     }
                 });
@@ -87,22 +89,28 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 let steps = &PipelineStep::ACTIVE_CURRENT;
                 let idx = steps.iter().position(|&s| s == app.active_step).unwrap_or(0);
 
-                let prev_resp = ui.add(egui::Button::new("◀").min_size(egui::Vec2::new(30.0, 26.0)));
+                let prev_resp = ui.add(egui::Button::new(RichText::new("‹").strong()).min_size(egui::Vec2::new(28.0, 26.0)));
                 app.ui_probe.record_rect("mobile_prev", prev_resp.rect);
                 if prev_resp.clicked() {
                     let prev = steps[(idx + steps.len() - 1) % steps.len()];
                     app.select_step(prev);
                 }
 
-                let stage_text = format!(
-                    "{:02} · {}",
-                    app.active_step.number(),
-                    app.active_step.short_name(),
-                );
+                let stage_text = if app.editor_mode == EditorExperience::Beginner {
+                    app.active_preset
+                        .map(|p| format!("Guided · {}", astro_core::preset_info(p).short_label))
+                        .unwrap_or_else(|| "Guided · Custom".to_owned())
+                } else {
+                    format!(
+                        "{:02} · {}",
+                        app.active_step.number(),
+                        app.active_step.short_name(),
+                    )
+                };
                 let adjust_open = app.mobile_tab == MobileTab::Adjust;
                 let stage_resp = ui.selectable_label(
                     adjust_open,
-                    RichText::new(stage_text).strong().color(theme.accent),
+                    RichText::new(stage_text).strong().color(theme.info_amber),
                 );
                 app.ui_probe.record_rect("mobile_stage_btn", stage_resp.rect);
                 if stage_resp.clicked() {
@@ -113,7 +121,9 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     };
                 }
 
-                if app.params.step_enabled_mut(app.active_step).is_some() {
+                if app.editor_mode == EditorExperience::Advanced
+                    && app.params.step_enabled_mut(app.active_step).is_some()
+                {
                     let on = app.params.is_step_enabled(app.active_step);
                     let toggle_btn = egui::Button::new(
                         RichText::new(if on { "ON" } else { "OFF" })
@@ -136,7 +146,7 @@ fn render_mobile_step_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     }
                 }
 
-                let next_resp = ui.add(egui::Button::new("▶").min_size(egui::Vec2::new(30.0, 26.0)));
+                let next_resp = ui.add(egui::Button::new(RichText::new("›").strong()).min_size(egui::Vec2::new(28.0, 26.0)));
                 app.ui_probe.record_rect("mobile_next", next_resp.rect);
                 if next_resp.clicked() {
                     let next = steps[(idx + 1) % steps.len()];
@@ -220,7 +230,7 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let screen_h = ctx.content_rect().height();
     let drawer_h = match app.mobile_tab {
         MobileTab::Compare => 220.0,
-        _ => (screen_h * 0.41).clamp(230.0, 340.0),
+        _ => (screen_h * 0.42).clamp(230.0, 344.0),
     };
 
     egui::Panel::bottom("mobile_drawer")
@@ -228,14 +238,40 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.add_space(4.0);
             let mut action: Option<u8> = None;
+            let mut next_mode: Option<EditorExperience> = None;
             ui.horizontal(|ui| {
-                let heading = match app.mobile_tab {
-                    MobileTab::Steps => "STEPS & PRESETS",
-                    MobileTab::Adjust => "ADJUST STEP",
-                    MobileTab::Compare => "COMPARE & THEME",
-                    _ => "",
-                };
-                ui.label(RichText::new(heading).small().strong().color(theme.accent));
+                if matches!(app.mobile_tab, MobileTab::Steps | MobileTab::Adjust) {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (mode, label, probe_key) in [
+                        (EditorExperience::Beginner, "Beginner", "mobile_mode_beginner"),
+                        (EditorExperience::Advanced, "Advanced", "mobile_mode_advanced"),
+                    ] {
+                        let active = app.editor_mode == mode;
+                        let (fill, txt, stroke) = if active {
+                            (theme.primary_cta, theme.primary_cta_text, theme.primary_cta)
+                        } else {
+                            (theme.bg_card, theme.text_secondary, theme.border_subtle)
+                        };
+                        let pill = egui::Button::new(
+                            RichText::new(label).small().strong().color(txt),
+                        )
+                        .fill(fill)
+                        .stroke(egui::Stroke::new(1.0, stroke))
+                        .min_size(egui::Vec2::new(66.0, 20.0));
+                        let resp = ui.add(pill);
+                        app.ui_probe.record_rect(probe_key, resp.rect);
+                        if resp.clicked() && !active {
+                            next_mode = Some(mode);
+                        }
+                    }
+                } else {
+                    ui.label(
+                        RichText::new("COMPARE & HISTORY")
+                            .small()
+                            .strong()
+                            .color(theme.info_amber),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let close_resp = ui.small_button("Close ✕");
@@ -243,27 +279,32 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     if close_resp.clicked() {
                         app.mobile_tab = MobileTab::View;
                     }
-                    if app.mobile_tab == MobileTab::Steps {
-                        let off_resp = ui.small_button("Off");
-                        app.ui_probe.record_rect("mobile_all_off", off_resp.rect);
-                        if off_resp.clicked() {
-                            action = Some(2);
+                    if app.editor_mode == EditorExperience::Advanced {
+                        if app.mobile_tab == MobileTab::Steps {
+                            let off_resp = ui.small_button("Off");
+                            app.ui_probe.record_rect("mobile_all_off", off_resp.rect);
+                            if off_resp.clicked() {
+                                action = Some(2);
+                            }
                         }
-                    }
-                    if matches!(app.mobile_tab, MobileTab::Steps | MobileTab::Adjust) {
-                        let all_resp = ui.small_button("All");
-                        app.ui_probe.record_rect("mobile_all_on", all_resp.rect);
-                        if all_resp.clicked() {
-                            action = Some(1);
-                        }
-                        let solo_resp = ui.small_button("Solo");
-                        app.ui_probe.record_rect("mobile_solo", solo_resp.rect);
-                        if solo_resp.clicked() {
-                            action = Some(0);
+                        if matches!(app.mobile_tab, MobileTab::Steps | MobileTab::Adjust) {
+                            let all_resp = ui.small_button("All");
+                            app.ui_probe.record_rect("mobile_all_on", all_resp.rect);
+                            if all_resp.clicked() {
+                                action = Some(1);
+                            }
+                            let solo_resp = ui.small_button("Solo");
+                            app.ui_probe.record_rect("mobile_solo", solo_resp.rect);
+                            if solo_resp.clicked() {
+                                action = Some(0);
+                            }
                         }
                     }
                 });
             });
+            if let Some(m) = next_mode {
+                app.set_editor_mode(m, true);
+            }
             match action {
                 Some(0) => app.solo_active_step(),
                 Some(1) => app.enable_all_steps(),
@@ -273,48 +314,62 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             ui.separator();
 
             egui::ScrollArea::vertical()
+                .id_salt((
+                    "mobile_drawer_scroll",
+                    app.mobile_tab as u8,
+                    app.editor_mode.slug(),
+                    app.active_step.number(),
+                ))
                 .auto_shrink([false, false])
                 .show(ui, |ui| match app.mobile_tab {
                     MobileTab::Steps => {
-                        render_mobile_presets_strip(app, ui);
-                        ui.add_space(4.0);
-                        render_step_list_rows(app, ui, true);
+                        if app.editor_mode == EditorExperience::Beginner {
+                            render_beginner_mobile_presets(app, ui);
+                        } else {
+                            render_mobile_presets_strip(app, ui);
+                            ui.add_space(4.0);
+                            render_step_list_rows(app, ui, true);
+                        }
                     }
                     MobileTab::Adjust => {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Step {}: {}",
-                                    app.active_step.number(),
-                                    app.active_step.name(),
-                                ))
-                                .small()
-                                .strong()
-                                .color(theme.text_primary),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add_space(12.0);
-                                let lbl = match app.view_mode {
-                                    PipelineViewMode::UpToSelected => "Through Step",
-                                    PipelineViewMode::FinalOutput => "Final Output",
-                                };
-                                if ui
-                                    .selectable_label(app.view_mode == PipelineViewMode::FinalOutput, lbl)
-                                    .clicked()
-                                {
-                                    app.view_mode = match app.view_mode {
-                                        PipelineViewMode::UpToSelected => PipelineViewMode::FinalOutput,
-                                        PipelineViewMode::FinalOutput => PipelineViewMode::UpToSelected,
+                        if app.editor_mode == EditorExperience::Beginner {
+                            render_beginner_mobile_adjust(app, ui);
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Step {}: {}",
+                                        app.active_step.number(),
+                                        app.active_step.name(),
+                                    ))
+                                    .small()
+                                    .strong()
+                                    .color(theme.text_primary),
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.add_space(12.0);
+                                    let lbl = match app.view_mode {
+                                        PipelineViewMode::UpToSelected => "Through Step",
+                                        PipelineViewMode::FinalOutput => "Final Output",
                                     };
-                                    app.refresh_active_stage(false);
-                                }
+                                    if ui
+                                        .selectable_label(app.view_mode == PipelineViewMode::FinalOutput, lbl)
+                                        .clicked()
+                                    {
+                                        app.view_mode = match app.view_mode {
+                                            PipelineViewMode::UpToSelected => PipelineViewMode::FinalOutput,
+                                            PipelineViewMode::FinalOutput => PipelineViewMode::UpToSelected,
+                                        };
+                                        app.refresh_active_stage(false);
+                                    }
+                                });
                             });
-                        });
-                        render_step_controls(app, ui, &ctx);
-                        ui.add_space(6.0);
-                        render_software_equivalents(app, ui);
-                        ui.add_space(4.0);
-                        render_diagnostics_section(app, ui);
+                            render_step_controls(app, ui, &ctx);
+                            ui.add_space(6.0);
+                            render_software_equivalents(app, ui);
+                            ui.add_space(4.0);
+                            render_diagnostics_section(app, ui);
+                        }
                     }
                     MobileTab::Compare => render_mobile_compare_drawer(app, ui, &ctx),
                     _ => {}
@@ -393,26 +448,43 @@ fn render_mobile_compare_drawer(
 
     ui.horizontal_wrapped(|ui| {
         if ui
-            .selectable_label(app.params.stf.enabled, "Auto STF (A)")
+            .add_enabled(app.history.can_undo(), egui::Button::new("↺ Undo"))
+            .clicked()
+        {
+            app.undo();
+        }
+        if ui
+            .add_enabled(app.history.can_redo(), egui::Button::new("↻ Redo"))
+            .clicked()
+        {
+            app.redo();
+        }
+        if ui
+            .selectable_label(app.compare.wipe_enabled, "Split Wipe")
+            .clicked()
+        {
+            app.toggle_wipe();
+        }
+        let sbs_resp = ui.selectable_label(app.compare.side_by_side, "Side-by-Side");
+        app.ui_probe.record_rect("mobile_sbs_btn", sbs_resp.rect);
+        if sbs_resp.clicked() {
+            app.toggle_side_by_side();
+        }
+        if ui
+            .selectable_label(app.params.stf.enabled, "Auto STF")
             .clicked()
         {
             app.toggle_step_enabled(PipelineStep::AutoStretch);
         }
         if ui
-            .selectable_label(app.params.stf.linked, "Linked RGB (L)")
+            .selectable_label(app.params.stf.linked, "Linked RGB")
             .clicked()
         {
             app.params.stf.linked = !app.params.stf.linked;
             refresh = true;
         }
         if ui
-            .selectable_label(app.compare.wipe_enabled, "Split Wipe (W)")
-            .clicked()
-        {
-            app.compare.wipe_enabled = !app.compare.wipe_enabled;
-        }
-        if ui
-            .selectable_label(app.compare.blink_before, "Blink Before")
+            .selectable_label(app.compare.blink_before, "Original")
             .clicked()
         {
             app.compare.blink_before = !app.compare.blink_before;

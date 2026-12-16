@@ -399,6 +399,7 @@
     const otherEl = document.getElementById("map_other");
     const watchEl = document.getElementById("step_watchout");
     const learnLink = document.getElementById("step_learn_link");
+    const tryLink = document.getElementById("step_try_link");
     const prevBtn = document.getElementById("step_prev_btn");
     const nextBtn = document.getElementById("step_next_btn");
 
@@ -427,6 +428,12 @@
       if (learnLink) {
         learnLink.href = meta.learnUrl;
         learnLink.textContent = meta.learnLabel;
+      }
+      if (tryLink) {
+        const stepParam = activeIdx >= 3 ? `&step=${activeIdx}&enable=1` : activeIdx === 1 ? "&step=1" : "";
+        tryLink.href = `/studio?target=rho${stepParam}`;
+        tryLink.textContent =
+          activeIdx >= 3 ? `Try Step ${meta.num} in Studio \u2192` : "Open Step in Studio \u2192";
       }
     };
 
@@ -667,11 +674,23 @@
       const whyEl = document.getElementById("adv_why");
       const avoidEl = document.getElementById("adv_avoid");
       const stepsEl = document.getElementById("adv_steps");
+      const studioEl = document.getElementById("adv_studio_link");
       if (primaryEl) primaryEl.textContent = rec.primary;
       if (runnerEl) runnerEl.textContent = `Runner-up: ${rec.runner}`;
       if (whyEl) whyEl.textContent = rec.why;
       if (avoidEl) avoidEl.textContent = rec.avoid;
       if (stepsEl) stepsEl.textContent = rec.steps;
+      if (studioEl) {
+        const targetSlug =
+          state.target === "galaxy" ? "m31" : state.target === "emission" ? "m42" : "rho";
+        const presetSlug =
+          state.sky === "city"
+            ? "city_lp"
+            : state.target === "galaxy"
+              ? "hdr_core"
+              : "balanced";
+        studioEl.href = `/studio?target=${targetSlug}&preset=${presetSlug}&mode=beginner`;
+      }
     };
 
     shell.querySelectorAll(".adv-pill").forEach((btn) => {

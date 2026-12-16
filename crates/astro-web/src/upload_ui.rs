@@ -5,8 +5,8 @@ use astro_core::SampleTarget;
 use egui::{Align2, Color32, Pos2, ProgressBar, Rect, RichText, Stroke, Vec2};
 
 use crate::file_dialog::trigger_open_file_dialog;
-use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
-use crate::upload_job::{UploadError, UploadProgressSnapshot, now_sec};
+use crate::state::{AstroStudioApp, EditorExperience, MobileTab, WorkspaceMode};
+use crate::upload_job::{UploadError, UploadProgressSnapshot};
 
 pub fn format_eta_secs(secs: f64) -> String {
     if !secs.is_finite() || secs < 0.0 {
@@ -69,24 +69,24 @@ fn render_upload_first_empty_card(
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(theme.bg_panel.linear_multiply(0.98))
-                .stroke(Stroke::new(1.2, theme.border_subtle))
+                .stroke(Stroke::new(1.2, theme.border_copper))
                 .corner_radius(egui::CornerRadius::same(10))
                 .inner_margin(egui::Margin::same(margin))
                 .show(ui, |ui| {
                     ui.set_width(card_w);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("NO IMAGE LOADED")
+                            RichText::new("DIGITAL ASTROPHOTOGRAPHY DARKROOM")
                                 .small()
                                 .strong()
-                                .color(theme.accent),
+                                .color(theme.info_amber),
                         );
                         ui.add_space(6.0);
-                        ui.heading("Upload your night-sky photo to start");
+                        ui.heading("Open a night-sky photo to start");
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "Everything runs locally on your device — nothing is uploaded to a server.",
+                                "Everything runs locally on your device — photos are never uploaded to a server.",
                             )
                             .small()
                             .color(theme.text_secondary),
@@ -97,10 +97,10 @@ fn render_upload_first_empty_card(
                             RichText::new("Upload Image from Device")
                                 .strong()
                                 .size(14.5)
-                                .color(theme.text_primary),
+                                .color(theme.primary_cta_text),
                         )
-                        .fill(theme.accent_fill)
-                        .stroke(Stroke::new(1.2, theme.border_active))
+                        .fill(theme.primary_cta)
+                        .stroke(Stroke::new(1.2, theme.primary_cta))
                         .min_size(Vec2::new((card_w - 20.0).min(300.0), 40.0));
                         let resp = ui.add(upload_btn);
                         app.ui_probe.record_rect("empty_upload_btn", resp.rect);
@@ -111,7 +111,7 @@ fn render_upload_first_empty_card(
                         ui.add_space(10.0);
                         ui.label(
                             RichText::new(
-                                "Accepts DNG, FITS, FITS.GZ, XISF, CR2/NEF/ARW, 16-bit TIFF, PNG, JPEG, or WebP. You can also drag & drop a file onto this window.",
+                                "Accepts DNG, FITS, FITS.GZ, XISF, CR2/NEF/ARW, 16-bit TIFF, PNG, JPEG, or WebP. You can also drag & drop anywhere onto the canvas.",
                             )
                             .small()
                             .color(theme.text_muted),
@@ -121,7 +121,7 @@ fn render_upload_first_empty_card(
                         ui.separator();
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("Don't have a file handy? Try a built-in practice target:")
+                            RichText::new("Don't have a file handy? Practice with a built-in target:")
                                 .small()
                                 .color(theme.text_secondary),
                         );
@@ -139,6 +139,18 @@ fn render_upload_first_empty_card(
                                 }
                             }
                         });
+                        ui.add_space(6.0);
+                        let mode_hint = match app.editor_mode {
+                            EditorExperience::Beginner => "Mode: Beginner Guided (Switch to Advanced)",
+                            EditorExperience::Advanced => "New to astrophotography? Switch to Beginner Mode",
+                        };
+                        if ui.small_button(mode_hint).clicked() {
+                            let next = match app.editor_mode {
+                                EditorExperience::Beginner => EditorExperience::Advanced,
+                                EditorExperience::Advanced => EditorExperience::Beginner,
+                            };
+                            app.set_editor_mode(next, true);
+                        }
                     });
                 });
         });
@@ -393,39 +405,23 @@ fn render_background_task_pill(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Re
     let ctx = ui.ctx();
     let theme = app.theme();
 
-    let info: Option<(f32, String, f64, f64)> = if let Some(export) = &mut app.export_job {
-        Some(export.progress_info())
-    } else if !app.pending_thumbnails.is_empty() && app.warmup_total_steps > 0 {
-        let total = app.warmup_total_steps.max(1);
-        let done = total.saturating_sub(app.pending_thumbnails.len());
-        let frac = (done as f32 / total as f32).clamp(0.05, 0.99);
-        let started = app.warmup_started_sec.unwrap_or_else(now_sec);
-        let elapsed = (now_sec() - started).max(0.0);
-        let expected = if frac >= 0.08 {
-            (elapsed / f64::from(frac)).max(elapsed + 0.05)
-        } else {
-            total as f64 * 0.12
-        };
-        let remaining = (expected - elapsed).max(0.0);
-        Some((
-            frac,
-            format!("Step previews {done}/{total}"),
-            expected,
-            remaining,
-        ))
-    } else {
-        None
-    };
-
-    let Some((frac, label, expected, remaining)) = info else {
+    let Some((frac, label, expected, remaining)) = app.export_job.as_mut().map(|export| export.progress_info()) else {
         return;
     };
 
-    let bar_w = (rect.width() - 28.0).clamp(210.0, 320.0);
+    let bar_w = (rect.width() - 28.0).clamp(220.0, 320.0);
     let pct = (frac * 100.0).clamp(0.0, 100.0);
+    let y_offset = if rect.width() >= 780.0 && rect.height() > 260.0 {
+        92.0
+    } else {
+        56.0
+    };
     egui::Area::new(ui.scope_id().with("bg_task_progress_pill"))
         .order(egui::Order::Foreground)
-        .fixed_pos(Pos2::new(rect.left() + 12.0, (rect.bottom() - 56.0).max(rect.top() + 8.0)))
+        .fixed_pos(Pos2::new(
+            rect.left() + 12.0,
+            (rect.bottom() - y_offset).max(rect.top() + 8.0),
+        ))
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(theme.bg_panel.linear_multiply(0.94))
