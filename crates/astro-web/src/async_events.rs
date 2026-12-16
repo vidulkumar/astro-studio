@@ -5,7 +5,7 @@ use std::sync::Arc;
 use astro_core::{
     AstroImage, ColorSpace, CurveChannel, DagPipelineCache, ImageMetadata, PipelineParams,
     PipelineStep, PresetId, SampleTarget, compute_auto_stf, compute_stats, diagnose_image,
-    preset_from_slug,
+    preset_from_slug, recommend_preset,
 };
 use astro_io::encode_fits_u16;
 
@@ -81,6 +81,7 @@ impl AstroStudioApp {
         self.raw_mono_bayer = prepared.raw_mono;
         self.proxy_source_gen = self.proxy_source_gen.saturating_add(1);
         self.diagnostics = prepared.diagnostics;
+        self.recommended_preset = Some(recommend_preset(&proxy, &before_stats));
 
         let avg_med = (before_stats.channels[0].median
             + before_stats.channels[1].median
@@ -96,6 +97,10 @@ impl AstroStudioApp {
             self.tour_playing = false;
             self.params = PipelineParams::clean_start(is_linear_dark);
             self.active_preset = Some(PresetId::CleanStart);
+            self.preset_customized = false;
+            self.auto_synced_steps = [false; 18];
+            self.step_auto_notes.clear();
+            self.pending_downstream_resync_after = None;
             self.view_mode = PipelineViewMode::UpToSelected;
             self.compare_ref = CompareReference::Original;
             self.active_curve_channel = CurveChannel::Master;

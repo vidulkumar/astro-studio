@@ -234,11 +234,11 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
       undefined,
       { timeout: 8000 },
     );
-    // Select Step 5 & toggle View: Final Output so we see full preset result even from earlier step!
-    await clickRect(page, "sidebar_step_5");
+    // Switch to Step 16 (no Step 5 green sample overlay) while keeping View: Final Output active.
+    await clickRect(page, "sidebar_step_16");
     await clickRect(page, "view_mode_toggle");
     await page.waitForFunction(
-      () => window.__astroUi?.viewMode === "final",
+      () => window.__astroUi?.viewMode === "final" && window.__astroUi?.activeStep === 16,
       undefined,
       { timeout: 5000 },
     );
@@ -274,6 +274,7 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
       undefined,
       { timeout: 8000 },
     );
+    await clickRect(page, "sidebar_step_16");
     await page.waitForTimeout(550);
     const shotNoisyPreset = await page.screenshot();
     saveShot(OUT_DIR, "preset_03_noisy_applied.png", shotNoisyPreset);
@@ -602,23 +603,167 @@ async function verifyPollutionMapAndControlTipsDesktopAndMobile() {
   }
 }
 
+async function verifySyncedPresetsAndAutoMode() {
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+    viewport: { width: 1440, height: 900 },
+  });
+
+  try {
+    await page.waitForFunction(
+      () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === false,
+      undefined,
+      { timeout: 30000 },
+    );
+
+    // 1. Auto Match recommends and applies Heavy Side Light Pollution preset with Auto-synced steps
+    await dropFits(page, "sync_side_lp.fits", buildHeavySideLpNoisyFits());
+    const initRec = await page.evaluate(() => window.__astroUi?.recommendedPreset);
+    assert(initRec === "city_lp", `expected recommendedPreset==='city_lp', got ${initRec}`);
+    await clickRect(page, "auto_match_preset_btn");
+    await page.waitForFunction(
+      () =>
+        window.__astroUi?.activePreset === "city_lp" &&
+        window.__astroUi?.presetCustomized === false &&
+        (window.__astroUi?.autoSyncedCount ?? 0) >= 9,
+      undefined,
+      { timeout: 10000 },
+    );
+
+    // 2. Bordered magenta cast: city_lp auto-trims borders; turning Steps 5 & 7 OFF resyncs Step 15 to Magenta
+    await dropFits(page, "sync_bordered_magenta.fits", buildBorderedMagentaFits());
+    await clickRect(page, "preset_picker");
+    await page.waitForFunction(
+      () => Array.isArray(window.__astroUi?.rects?.preset_opt_city_lp),
+      undefined,
+      { timeout: 5000 },
+    );
+    await clickRect(page, "preset_opt_city_lp");
+    await page.waitForFunction(
+      () =>
+        window.__astroUi?.activePreset === "city_lp" &&
+        window.__astroUi?.enabled?.["4"] === true &&
+        (window.__astroUi?.linearCropLeft ?? 0) > 0.02,
+      undefined,
+      { timeout: 10000 },
+    );
+
+    await clickRect(page, "sidebar_chk_5");
+    await page.waitForFunction(() => window.__astroUi?.enabled?.["5"] === false, undefined, { timeout: 6000 });
+    await clickRect(page, "sidebar_chk_7");
+    await page.waitForFunction(
+      () =>
+        window.__astroUi?.enabled?.["7"] === false &&
+        window.__astroUi?.activePreset === "city_lp" &&
+        window.__astroUi?.autoSynced?.["15"] === true &&
+        window.__astroUi?.scnrChannel === "Magenta",
+      undefined,
+      { timeout: 10000 },
+    );
+
+    // 3. Re-load heavy_side_lp, apply Auto Match, click Step 11 Auto -> keeps activePreset & high edge rolloff
+    await dropFits(page, "sync_side_lp_2.fits", buildHeavySideLpNoisyFits());
+    await clickRect(page, "auto_match_preset_btn");
+    await page.waitForFunction(
+      () => window.__astroUi?.activePreset === "city_lp" && window.__astroUi?.presetCustomized === false,
+      undefined,
+      { timeout: 10000 },
+    );
+    await clickRect(page, "sidebar_step_11");
+    await clickRect(page, "step_auto_btn");
+    await page.waitForFunction(
+      () =>
+        window.__astroUi?.activePreset === "city_lp" &&
+        window.__astroUi?.autoSynced?.["11"] === true &&
+        (window.__astroUi?.ghsPollutionRolloff ?? 0) >= 0.30,
+      undefined,
+      { timeout: 8000 },
+    );
+
+    // 4. Manual canvas edit on Step 5 marks Step 5 manual (presetCustomized=true), preserves activePreset & Step 11 Auto
+    await clickRect(page, "sidebar_step_5");
+    const vp = await page.evaluate(() => window.__astroUi.rects.viewport);
+    await page.mouse.click(vp[0] + vp[2] * 0.28, vp[1] + vp[3] * 0.28);
+    await page.waitForFunction(
+      () =>
+        window.__astroUi?.presetCustomized === true &&
+        window.__astroUi?.autoSynced?.["5"] === false &&
+        window.__astroUi?.activePreset === "city_lp" &&
+        window.__astroUi?.autoSynced?.["11"] === true,
+      undefined,
+      { timeout: 8000 },
+    );
+    await clickRect(page, "step_auto_btn");
+    await page.waitForFunction(
+      () =>
+        window.__astroUi?.autoSynced?.["5"] === true &&
+        window.__astroUi?.activePreset === "city_lp",
+      undefined,
+      { timeout: 8000 },
+    );
+
+    assert(pageErrors.length === 0, `desktop sync pageErrors: ${pageErrors.join("; ")}`);
+  } finally {
+    await browser.close();
+  }
+
+  // 5. Mobile Auto Match
+  const { browser: mb, page: mp, pageErrors: mErr } = await launchAstroPage(studioUrl(E2E_URL), {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    await mp.waitForFunction(
+      () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === false,
+      undefined,
+      { timeout: 30000 },
+    );
+    await dropFits(mp, "sync_mobile_lp.fits", buildHeavySideLpNoisyFits());
+    await tapRect(mp, "mobile_tab_steps");
+    await mp.waitForFunction(
+      () => Array.isArray(window.__astroUi?.rects?.mobile_preset_auto_match),
+      undefined,
+      { timeout: 6000 },
+    );
+    await tapRect(mp, "mobile_preset_auto_match");
+    await mp.waitForFunction(
+      () =>
+        window.__astroUi?.activePreset === "city_lp" &&
+        (window.__astroUi?.autoSyncedCount ?? 0) >= 9,
+      undefined,
+      { timeout: 10000 },
+    );
+    const overflow = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert(overflow <= 2, `Mobile horizontal overflow with Auto Match: ${overflow}`);
+    await tapRect(mp, "mobile_tab_view");
+    await mp.waitForTimeout(450);
+    saveShot(OUT_DIR, "preset_09_mobile_auto_match.png", await mp.screenshot());
+    assert(mErr.length === 0, `mobile sync pageErrors: ${mErr.join("; ")}`);
+  } finally {
+    await mb.close();
+  }
+}
+
 async function main() {
-  console.log("--- 1/5 Verifying Desktop Clean Start, Cumulative Steps & Side-LP/Noisy Presets ---");
+  console.log("--- 1/6 Verifying Desktop Clean Start, Cumulative Steps & Side-LP/Noisy Presets ---");
   await verifyDesktopPresetsAndCumulativePipeline();
 
-  console.log("--- 2/5 Verifying Mobile Clean Start, Step Bar ON/OFF Toggle & Presets ---");
+  console.log("--- 2/6 Verifying Mobile Clean Start, Step Bar ON/OFF Toggle & Presets ---");
   await verifyMobilePresetsAndStepToggle();
 
-  console.log("--- 3/5 Verifying Starless Downstream Propagation Regression ---");
+  console.log("--- 3/6 Verifying Starless Downstream Propagation Regression ---");
   await verifyStarlessDownstreamPersistence();
 
-  console.log("--- 4/5 Verifying Per-Step Auto Button (Trim, BG, Chroma NR, Magenta SCNR) ---");
+  console.log("--- 4/6 Verifying Per-Step Auto Button (Trim, BG, Chroma NR, Magenta SCNR) ---");
   await verifyAutoTuneSteps();
 
-  console.log("--- 5/5 Verifying Pollution Map Overlay & Control Tips Toggle (Desktop + Mobile) ---");
+  console.log("--- 5/6 Verifying Pollution Map Overlay & Control Tips Toggle (Desktop + Mobile) ---");
   await verifyPollutionMapAndControlTipsDesktopAndMobile();
 
-  console.log(`ALL PRESETS, STARLESS, AUTO-TUNE & LP MAP E2E CHECKS PASSED! Screenshots in ${OUT_DIR}`);
+  console.log("--- 6/6 Verifying Synced Presets, Auto Match & Downstream Auto-Resync (Desktop + Mobile) ---");
+  await verifySyncedPresetsAndAutoMode();
+
+  console.log(`ALL PRESETS, STARLESS, AUTO-TUNE & SYNC E2E CHECKS PASSED! Screenshots in ${OUT_DIR}`);
 }
 
 main().catch((err) => {

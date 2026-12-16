@@ -218,9 +218,14 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
         return;
     };
 
+    let rec_action = (app.active_preset == Some(astro_core::PresetId::CleanStart))
+        .then(|| app.recommended_preset.clone())
+        .flatten();
     let max_w = (rect.width() - 28.0).clamp(180.0, 660.0);
-    let label_max_w = (max_w - 42.0).max(120.0);
+    let reserve_btn = if rec_action.is_some() { 155.0 } else { 42.0 };
+    let label_max_w = (max_w - reserve_btn).max(110.0);
     let mut dismiss = false;
+    let mut apply_recommended = false;
     egui::Area::new(ui.scope_id().with("viewport_upload_banner"))
         .order(egui::Order::Foreground)
         .fixed_pos(Pos2::new(rect.left() + 12.0, rect.top() + 8.0))
@@ -244,6 +249,26 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                                 .wrap(),
                             );
                         });
+                        if let Some(rec) = &rec_action {
+                            let btn_lbl = format!(
+                                "Try ★ {}",
+                                astro_core::preset_info(rec.preset).short_label
+                            );
+                            let r_btn = egui::Button::new(
+                                RichText::new(btn_lbl)
+                                    .small()
+                                    .strong()
+                                    .color(theme.accent),
+                            )
+                            .fill(theme.bg_card)
+                            .stroke(Stroke::new(1.0, theme.border_active));
+                            let b_resp = ui.add(r_btn).on_hover_text(&rec.reason);
+                            app.ui_probe
+                                .record_rect("banner_apply_recommended", b_resp.rect);
+                            if b_resp.clicked() {
+                                apply_recommended = true;
+                            }
+                        }
                         if ui.small_button("✕").clicked() {
                             dismiss = true;
                         }
@@ -251,7 +276,10 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                 });
         });
 
-    if dismiss {
+    if apply_recommended {
+        app.apply_recommended_preset();
+        app.upload_banner = None;
+    } else if dismiss {
         app.upload_banner = None;
     }
 }

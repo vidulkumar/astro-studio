@@ -52,22 +52,13 @@ pub struct StarCorrectionResult {
     pub stars: Vec<DetectedStar>,
 }
 
-/// Estimates unsaturated star PSFs and applies local masked deconvolution + star tightening.
-pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrectionResult {
+fn extract_luma_and_stars(
+    img: &AstroImage,
+    threshold_sigma: f32,
+    max_stars: usize,
+) -> (Vec<f32>, Vec<DetectedStar>, f32, f32) {
     let w = img.width as usize;
     let h = img.height as usize;
-    if !cfg.enabled || (cfg.strength <= 1e-4 && cfg.star_reduction <= 1e-4) || w < 8 || h < 8 {
-        return StarCorrectionResult {
-            image: img.clone(),
-            stars_detected: 0,
-            fwhm_before: 0.0,
-            fwhm_after: 0.0,
-            elongation_before: 1.0,
-            elongation_after: 1.0,
-            stars: Vec::new(),
-        };
-    }
-
     let lum: Vec<f32> = (0..img.pixel_count())
         .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
         .collect();
@@ -85,9 +76,41 @@ pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrec
     ])
     .max(1e-5);
 
-    let thresh = sky_med + cfg.threshold_sigma.max(2.0) * sky_mad;
-    let stars_before = detect_stars(&lum, w, h, thresh, 80);
-    let (fwhm_before, elongation_before) = mean_psf_metrics(&stars_before);
+    let thresh = sky_med + threshold_sigma.max(2.0) * sky_mad;
+    let stars = detect_stars(&lum, w, h, thresh, max_stars);
+    let (mean_fwhm, mean_elong) = mean_psf_metrics(&stars);
+    (lum, stars, mean_fwhm, mean_elong)
+}
+
+/// Fast PSF probe returning `(stars_detected, mean_fwhm, mean_elongation)` without modifying pixels.
+pub fn measure_star_psf(img: &AstroImage, threshold_sigma: f32) -> (usize, f32, f32) {
+    let w = img.width as usize;
+    let h = img.height as usize;
+    if w < 15 || h < 15 {
+        return (0, 0.0, 1.0);
+    }
+    let (_, stars, fwhm, elong) = extract_luma_and_stars(img, threshold_sigma, 80);
+    (stars.len(), fwhm, elong)
+}
+
+/// Estimates unsaturated star PSFs and applies local masked deconvolution + star tightening.
+pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrectionResult {
+    let w = img.width as usize;
+    let h = img.height as usize;
+    if !cfg.enabled || (cfg.strength <= 1e-4 && cfg.star_reduction <= 1e-4) || w < 8 || h < 8 {
+        return StarCorrectionResult {
+            image: img.clone(),
+            stars_detected: 0,
+            fwhm_before: 0.0,
+            fwhm_after: 0.0,
+            elongation_before: 1.0,
+            elongation_after: 1.0,
+            stars: Vec::new(),
+        };
+    }
+
+    let (lum, stars_before, fwhm_before, elongation_before) =
+        extract_luma_and_stars(img, cfg.threshold_sigma, 80);
 
     if stars_before.is_empty() {
         return StarCorrectionResult {

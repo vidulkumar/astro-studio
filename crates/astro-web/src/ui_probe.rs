@@ -34,7 +34,7 @@ impl UiProbe {
     pub fn build_snapshot_json(&self, app: &AstroStudioApp, is_compact: bool) -> String {
         use std::fmt::Write;
 
-        let mut out = String::with_capacity(2240);
+        let mut out = String::with_capacity(2600);
         let ws = match app.workspace_mode {
             WorkspaceMode::Studio => "studio",
             WorkspaceMode::JourneyGrid => "journey",
@@ -58,7 +58,16 @@ impl UiProbe {
             .active_preset
             .map(|id| preset_info(id).slug)
             .unwrap_or("");
+        let recommended_preset = app
+            .recommended_preset
+            .as_ref()
+            .map(|r| preset_info(r.preset).slug)
+            .unwrap_or("");
         let enabled_count = app.params.enabled_processing_steps().len();
+        let auto_synced_count = PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .filter(|&&s| s.number() >= 3 && app.is_step_auto_synced(s))
+            .count();
 
         let upload_state = if app.upload_job.is_some() {
             "loading"
@@ -95,14 +104,17 @@ impl UiProbe {
 
         let _ = write!(
             out,
-            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"viewMode\":\"{}\",\"compareRef\":\"{}\",\"activePreset\":\"{}\",\"enabledCount\":{},\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepSlug\":\"{}\",\"activeStepName\":\"{}\",\"totalSteps\":{},\"showControlTips\":{},\"pollutionMapOn\":{},\"scnrChannel\":\"{}\",\"linearCropLeft\":{:.4},\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
+            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"viewMode\":\"{}\",\"compareRef\":\"{}\",\"activePreset\":\"{}\",\"recommendedPreset\":\"{}\",\"presetCustomized\":{},\"enabledCount\":{},\"autoSyncedCount\":{},\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepSlug\":\"{}\",\"activeStepName\":\"{}\",\"totalSteps\":{},\"showControlTips\":{},\"pollutionMapOn\":{},\"bgMode\":\"{}\",\"scnrChannel\":\"{}\",\"linearCropLeft\":{:.4},\"ghsStretchFactor\":{:.4},\"ghsPollutionRolloff\":{:.4},\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
             is_compact,
             ws,
             tab,
             view_mode,
             compare_ref,
             json_escape(active_preset),
+            json_escape(recommended_preset),
+            app.preset_customized,
             enabled_count,
+            auto_synced_count,
             app.full_image.is_some(),
             json_escape(loaded_name),
             upload_state,
@@ -117,8 +129,11 @@ impl UiProbe {
             PipelineStep::ALL.len(),
             app.show_control_tips,
             app.params.background.show_pollution_map,
+            json_escape(app.params.background.mode.label()),
             json_escape(app.params.scnr.channel.label()),
             app.params.linear_crop.left,
+            app.params.ghs.stretch_factor,
+            app.params.ghs.pollution_rolloff,
             app.params.stf.enabled,
             app.params.stf.linked,
             app.should_apply_stf_on_gpu(),
@@ -138,6 +153,23 @@ impl UiProbe {
                     "\"{}\":{}",
                     step.number(),
                     app.params.is_step_enabled(step)
+                );
+            }
+        }
+
+        out.push_str("},\"autoSynced\":{");
+        let mut first_auto = true;
+        for step in PipelineStep::ACTIVE_CURRENT {
+            if step.number() >= 3 {
+                if !first_auto {
+                    out.push(',');
+                }
+                first_auto = false;
+                let _ = write!(
+                    out,
+                    "\"{}\":{}",
+                    step.number(),
+                    app.is_step_auto_synced(step)
                 );
             }
         }

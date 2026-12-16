@@ -133,6 +133,7 @@ impl eframe::App for AstroStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_async_events(&ctx);
+        self.flush_pending_downstream_resync(&ctx);
 
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for handle in dropped {
@@ -176,5 +177,8 @@ impl eframe::App for AstroStudioApp {
             }
         }
         crate::ui_probe::UiProbe::publish_app(self, is_compact);
+        if self.pending_downstream_resync_after.is_some() {
+            ctx.request_repaint();
+        }
     }
 }

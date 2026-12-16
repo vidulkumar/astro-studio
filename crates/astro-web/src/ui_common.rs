@@ -59,20 +59,59 @@ pub fn render_preset_combo(
     width: f32,
     probe_key: &str,
 ) {
-    let label = app
-        .active_preset
-        .map(|id| preset_info(id).short_label)
-        .unwrap_or("Custom Mix");
+    let theme = app.theme();
+    let label = match app.active_preset {
+        Some(id) if app.preset_customized => format!("{} · Custom", preset_info(id).short_label),
+        Some(id) => preset_info(id).short_label.to_owned(),
+        None => "Custom Mix".to_owned(),
+    };
+    let rec_info = app.recommended_preset.clone();
+    let has_active_edits = !app.params.enabled_processing_steps().is_empty();
     let mut picked: Option<PresetId> = None;
+    let mut pick_auto_match = false;
+    let mut resync_all = false;
 
     let combo_resp = egui::ComboBox::from_id_salt(id_salt)
         .selected_text(label)
         .width(width)
         .show_ui(ui, |ui| {
-            ui.set_min_width(250.0);
+            ui.set_min_width(265.0);
+            let match_lbl = rec_info
+                .as_ref()
+                .map(|r| format!("★ Auto Match ({})", preset_info(r.preset).short_label))
+                .unwrap_or_else(|| "★ Auto Match Best Preset".to_owned());
+            let match_tip = rec_info
+                .as_ref()
+                .map(|r| r.reason.as_str())
+                .unwrap_or("Inspect this frame and apply the best matching preset with Auto-tuning");
+            let m_resp = ui
+                .selectable_label(false, RichText::new(match_lbl).strong().color(theme.accent))
+                .on_hover_text(match_tip);
+            app.ui_probe.record_rect("preset_opt_auto_match", m_resp.rect);
+            if m_resp.clicked() {
+                pick_auto_match = true;
+            }
+
+            if has_active_edits {
+                let r_resp = ui
+                    .selectable_label(false, "↻ Auto-Tune All Active Steps")
+                    .on_hover_text("Re-run Auto sequentially across all currently enabled editing steps");
+                app.ui_probe.record_rect("preset_opt_resync_all", r_resp.rect);
+                if r_resp.clicked() {
+                    resync_all = true;
+                }
+            }
+            ui.separator();
+
             for preset in PRESETS {
                 let selected = app.active_preset == Some(preset.id);
-                let resp = ui.selectable_label(selected, preset.name);
+                let is_rec = rec_info.as_ref().is_some_and(|r| r.preset == preset.id);
+                let opt_text = if is_rec {
+                    format!("{} ★", preset.name)
+                } else {
+                    preset.name.to_owned()
+                };
+                let resp = ui.selectable_label(selected, opt_text);
                 app.ui_probe
                     .record_rect(format!("preset_opt_{}", preset.slug), resp.rect);
                 if resp.hovered() {
@@ -85,7 +124,11 @@ pub fn render_preset_combo(
         });
     app.ui_probe.record_rect(probe_key, combo_resp.response.rect);
 
-    if let Some(id) = picked {
+    if pick_auto_match {
+        app.apply_recommended_preset();
+    } else if resync_all {
+        app.auto_tune_all_enabled_steps();
+    } else if let Some(id) = picked {
         app.apply_preset(id);
     }
 }
@@ -252,6 +295,7 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
     let theme = app.theme();
     let enabled_steps = app.params.enabled_processing_steps();
     let mut jump_to: Option<PipelineStep> = None;
+    let mut apply_auto_match = false;
     let mut refresh = false;
 
     egui::Frame::NONE
@@ -268,13 +312,39 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
                             .strong()
                             .color(theme.text_secondary),
                     );
-                    render_preset_combo(app, ui, "chain_preset_combo", 128.0, "preset_picker");
+                    render_preset_combo(app, ui, "chain_preset_combo", 136.0, "preset_picker");
+                    let match_tip = app
+                        .recommended_preset
+                        .as_ref()
+                        .map(|r| {
+                            format!(
+                                "Recommended: {} — {}",
+                                preset_info(r.preset).name,
+                                r.reason
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            "Auto-pick the best preset and auto-tune all its active steps".to_owned()
+                        });
+                    let am_btn = egui::Button::new(
+                        RichText::new("★ Auto Match")
+                            .small()
+                            .strong()
+                            .color(theme.accent),
+                    )
+                    .fill(theme.bg_card)
+                    .stroke(Stroke::new(1.0, theme.border_active));
+                    let am_resp = ui.add(am_btn).on_hover_text(match_tip);
+                    app.ui_probe.record_rect("auto_match_preset_btn", am_resp.rect);
+                    if am_resp.clicked() {
+                        apply_auto_match = true;
+                    }
                     ui.separator();
                 }
 
                 let active_label = if enabled_steps.is_empty() {
                     if app.params.stf.enabled {
-                        "Preview only (Steps 04–15 OFF)".to_owned()
+                        "Preview only (Steps 04–17 OFF)".to_owned()
                     } else {
                         "No edits active".to_owned()
                     }
@@ -296,7 +366,13 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
                             .color(theme.text_secondary),
                     );
                     let eval_num = app.effective_eval_step().number();
-                    let show_max = if is_compact { 4 } else { 8 };
+                    let show_max = if is_compact {
+                        3
+                    } else {
+                        ((ui.available_width() - 560.0) / 105.0)
+                            .floor()
+                            .clamp(2.0, 5.0) as usize
+                    };
                     for (idx, &step) in enabled_steps.iter().take(show_max).enumerate() {
                         if idx > 0 {
                             ui.label(RichText::new("›").small().color(theme.text_muted));
@@ -372,7 +448,9 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
             });
         });
 
-    if let Some(step) = jump_to {
+    if apply_auto_match {
+        app.apply_recommended_preset();
+    } else if let Some(step) = jump_to {
         app.select_step(step);
     } else if refresh {
         app.refresh_active_stage(false);

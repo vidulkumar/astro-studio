@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use astro_core::{
-    BayerPattern, DagPipelineCache, PipelineStep, apply_preset_ghs_profile, apply_stf_cpu,
+    BayerPattern, DagPipelineCache, PipelineStep, apply_stf_cpu, auto_tune_step_with_preset,
     compute_auto_stf, compute_stats, debayer_bilinear,
 };
 use astro_gpu::LiveFinishingConfig;
@@ -25,12 +25,22 @@ impl AstroStudioApp {
             dag.ensure_up_to(&self.params, PipelineStep::Denoise);
             let dn_img = dag.image_for_step_with_params(PipelineStep::Denoise, &self.params);
             let mask = dag.active_pollution_mask(&self.params);
-            let (ghs, _) = astro_core::auto_tune::auto_ghs(dn_img, mask);
-            self.params.ghs = ghs;
-            if let Some(preset_id) = self.active_preset {
-                apply_preset_ghs_profile(preset_id, &mut self.params.ghs);
-            }
+            let guiding_preset = self
+                .active_preset
+                .filter(|&p| p != astro_core::PresetId::CleanStart);
+            let summary = auto_tune_step_with_preset(
+                PipelineStep::StretchGhs,
+                guiding_preset,
+                dn_img,
+                None,
+                mask,
+                &mut self.params,
+            );
             self.params.ghs.enabled = prev_enabled;
+            if prev_enabled {
+                self.auto_synced_steps[PipelineStep::StretchGhs.number() as usize] = true;
+                self.step_auto_notes.insert(PipelineStep::StretchGhs, summary);
+            }
         }
         self.pending_auto_ghs = false;
     }

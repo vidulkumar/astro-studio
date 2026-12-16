@@ -1,13 +1,19 @@
-//! Curated, table-driven pipeline presets for different sky conditions and sensor characteristics.
+//! Curated pipeline presets, unified `PresetProfile` intents for synced Auto-tuning,
+//! and deterministic scene analysis for preset recommendation.
 
 use serde::{Deserialize, Serialize};
 
+use crate::auto_tune::measure_patch_noise;
+use crate::background::pollution::build_pollution_mask;
 use crate::background::{BackgroundMode, SurfaceModel};
-use crate::ghs::{GhsConfig, suggest_auto_ghs};
+use crate::color_space::rec709_luma;
+use crate::final_adjust::SplineCurve;
+use crate::ghs::{GhsConfig, bisect_ghs_stretch_to_target, suggest_auto_ghs_with_target};
+use crate::image::{AstroImage, ColorSpace};
 use crate::params::PipelineParams;
 use crate::pipeline::PipelineStep;
 use crate::scnr::{ScnrChannel, ScnrMethod};
-use crate::stats::ImageStats;
+use crate::stats::{ImageStats, median_in_place};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PresetId {
@@ -30,7 +36,280 @@ pub struct ProcessingPreset {
     pub enabled_steps: &'static [PipelineStep],
 }
 
-// Balanced Deep-Sky leaves Linear Border Trim (Step 4) off unless borders are present/trimmed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoCurveStyle {
+    Subtle,
+    GentleS,
+    HdrProtect,
+    PreStretchedPolish,
+}
+
+impl AutoCurveStyle {
+    pub fn to_spline(self) -> SplineCurve {
+        match self {
+            Self::Subtle => SplineCurve {
+                points: vec![
+                    [0.0, 0.0],
+                    [0.25, 0.24],
+                    [0.50, 0.51],
+                    [0.75, 0.77],
+                    [1.0, 1.0],
+                ],
+            },
+            Self::GentleS => SplineCurve::gentle_s_curve(),
+            Self::HdrProtect => SplineCurve {
+                points: vec![
+                    [0.0, 0.0],
+                    [0.22, 0.24],
+                    [0.52, 0.54],
+                    [0.80, 0.80],
+                    [1.0, 1.0],
+                ],
+            },
+            Self::PreStretchedPolish => SplineCurve {
+                points: vec![
+                    [0.0, 0.0],
+                    [0.25, 0.23],
+                    [0.55, 0.56],
+                    [0.82, 0.83],
+                    [1.0, 1.0],
+                ],
+            },
+        }
+    }
+}
+
+/// Unified intent profile shared between Preset initialization and per-step Auto tuners.
+#[derive(Debug, Clone, Copy)]
+pub struct PresetProfile {
+    pub bg_prefer_vignette: bool,
+    pub bg_force_subtraction: bool,
+    pub bg_center_protect: f32,
+    pub bg_smoothing: f32,
+    pub bg_tolerance_sigma: f32,
+    pub bg_shadow_headroom: f32,
+    pub bg_dense_grid: bool,
+
+    pub star_corr_strength: f32,
+    pub star_corr_reduction: f32,
+    pub star_rem_radius_delta: i32,
+    pub star_rem_sensitivity_bias: f32,
+    pub star_rem_halo_bias: f32,
+    pub deconv_scale: f32,
+
+    pub denoise_luma_scale: f32,
+    pub denoise_chroma_scale: f32,
+    pub denoise_min_scales: u8,
+    pub denoise_shadow_bias: f32,
+    pub denoise_pollution_bias: f32,
+    pub denoise_detail_preserve: f32,
+
+    pub ghs_target_bg: f32,
+    pub ghs_local_intensity_bias: f32,
+    pub ghs_min_hp: f32,
+    pub ghs_bp_scale: f32,
+    pub ghs_min_pollution_rolloff: f32,
+    pub ghs_color_blend: f32,
+
+    pub chroma_strength_scale: f32,
+    pub chroma_min_scales: u8,
+    pub chroma_shadow_bias: f32,
+    pub chroma_pollution_bias: f32,
+
+    pub lc_amount_scale: f32,
+    pub lc_limit_bias: f32,
+
+    pub recompose_stretch_scale: f32,
+    pub recompose_size_reduction: f32,
+    pub recompose_opacity: f32,
+
+    pub scnr_amount_scale: f32,
+    pub scnr_shadow_bias: f32,
+    pub vibrance_bias: f32,
+    pub cool_boost: f32,
+    pub warm_boost: f32,
+    pub pollution_guard_min: f32,
+
+    pub final_curve: AutoCurveStyle,
+    pub final_black_clip_scale: f32,
+}
+
+impl PresetProfile {
+    pub const NEUTRAL: Self = Self {
+        bg_prefer_vignette: false,
+        bg_force_subtraction: false,
+        bg_center_protect: 0.16,
+        bg_smoothing: 0.25,
+        bg_tolerance_sigma: 1.5,
+        bg_shadow_headroom: 0.020,
+        bg_dense_grid: false,
+
+        star_corr_strength: 0.45,
+        star_corr_reduction: 0.12,
+        star_rem_radius_delta: 0,
+        star_rem_sensitivity_bias: 0.0,
+        star_rem_halo_bias: 0.0,
+        deconv_scale: 1.0,
+
+        denoise_luma_scale: 1.0,
+        denoise_chroma_scale: 1.0,
+        denoise_min_scales: 5,
+        denoise_shadow_bias: 0.0,
+        denoise_pollution_bias: 0.0,
+        denoise_detail_preserve: 0.55,
+
+        ghs_target_bg: 0.225,
+        ghs_local_intensity_bias: 0.0,
+        ghs_min_hp: 0.90,
+        ghs_bp_scale: 1.0,
+        ghs_min_pollution_rolloff: 0.0,
+        ghs_color_blend: 0.75,
+
+        chroma_strength_scale: 1.0,
+        chroma_min_scales: 5,
+        chroma_shadow_bias: 0.0,
+        chroma_pollution_bias: 0.0,
+
+        lc_amount_scale: 1.0,
+        lc_limit_bias: 0.0,
+
+        recompose_stretch_scale: 1.0,
+        recompose_size_reduction: 0.16,
+        recompose_opacity: 0.90,
+
+        scnr_amount_scale: 1.0,
+        scnr_shadow_bias: 0.0,
+        vibrance_bias: 0.0,
+        cool_boost: 0.06,
+        warm_boost: 0.05,
+        pollution_guard_min: 0.55,
+
+        final_curve: AutoCurveStyle::GentleS,
+        final_black_clip_scale: 1.0,
+    };
+
+    pub const fn for_optional(preset: Option<PresetId>) -> Self {
+        match preset {
+            Some(id) => preset_profile(id),
+            None => Self::NEUTRAL,
+        }
+    }
+}
+
+pub const fn preset_profile(id: PresetId) -> PresetProfile {
+    match id {
+        PresetId::CleanStart => PresetProfile::NEUTRAL,
+        PresetId::BalancedDeepSky => PresetProfile {
+            vibrance_bias: 0.04,
+            cool_boost: 0.08,
+            warm_boost: 0.06,
+            ..PresetProfile::NEUTRAL
+        },
+        PresetId::HeavyLightPollution => PresetProfile {
+            bg_prefer_vignette: true,
+            bg_center_protect: 0.24,
+            bg_smoothing: 0.22,
+            bg_tolerance_sigma: 1.6,
+            bg_shadow_headroom: 0.022,
+            bg_dense_grid: true,
+            denoise_luma_scale: 1.05,
+            denoise_chroma_scale: 1.30,
+            denoise_min_scales: 6,
+            denoise_shadow_bias: 0.20,
+            denoise_pollution_bias: 0.28,
+            ghs_target_bg: 0.18,
+            ghs_min_hp: 0.90,
+            ghs_bp_scale: 0.55,
+            ghs_min_pollution_rolloff: 0.45,
+            chroma_strength_scale: 1.18,
+            chroma_min_scales: 6,
+            chroma_shadow_bias: 0.12,
+            chroma_pollution_bias: 0.22,
+            scnr_amount_scale: 1.15,
+            scnr_shadow_bias: 0.15,
+            pollution_guard_min: 0.75,
+            final_curve: AutoCurveStyle::Subtle,
+            final_black_clip_scale: 0.7,
+            ..PresetProfile::NEUTRAL
+        },
+        PresetId::NoisyShortExposure => PresetProfile {
+            bg_smoothing: 0.35,
+            bg_shadow_headroom: 0.025,
+            denoise_luma_scale: 1.30,
+            denoise_chroma_scale: 1.40,
+            denoise_min_scales: 6,
+            denoise_shadow_bias: 0.30,
+            denoise_pollution_bias: 0.18,
+            denoise_detail_preserve: 0.48,
+            ghs_target_bg: 0.17,
+            ghs_local_intensity_bias: -0.25,
+            ghs_bp_scale: 0.45,
+            ghs_min_pollution_rolloff: 0.28,
+            chroma_strength_scale: 1.25,
+            chroma_min_scales: 6,
+            chroma_shadow_bias: 0.22,
+            scnr_amount_scale: 1.10,
+            scnr_shadow_bias: 0.10,
+            vibrance_bias: -0.04,
+            pollution_guard_min: 0.65,
+            final_curve: AutoCurveStyle::Subtle,
+            final_black_clip_scale: 0.5,
+            ..PresetProfile::NEUTRAL
+        },
+        PresetId::BrightCoreHdr => PresetProfile {
+            bg_center_protect: 0.26,
+            star_rem_sensitivity_bias: 0.35,
+            deconv_scale: 0.85,
+            ghs_target_bg: 0.20,
+            ghs_local_intensity_bias: 0.65,
+            ghs_min_hp: 0.95,
+            lc_amount_scale: 1.28,
+            lc_limit_bias: 0.35,
+            final_curve: AutoCurveStyle::HdrProtect,
+            ..PresetProfile::NEUTRAL
+        },
+        PresetId::WidefieldMilkyWay => PresetProfile {
+            bg_prefer_vignette: true,
+            bg_center_protect: 0.0,
+            bg_tolerance_sigma: 1.8,
+            star_rem_radius_delta: -1,
+            star_rem_halo_bias: -0.08,
+            denoise_chroma_scale: 1.22,
+            denoise_min_scales: 6,
+            denoise_pollution_bias: 0.20,
+            ghs_target_bg: 0.19,
+            ghs_min_pollution_rolloff: 0.38,
+            chroma_strength_scale: 1.15,
+            chroma_min_scales: 6,
+            chroma_pollution_bias: 0.20,
+            recompose_stretch_scale: 0.72,
+            recompose_size_reduction: 0.34,
+            recompose_opacity: 0.85,
+            scnr_shadow_bias: 0.22,
+            cool_boost: 0.18,
+            warm_boost: 0.24,
+            pollution_guard_min: 0.72,
+            ..PresetProfile::NEUTRAL
+        },
+        PresetId::PreStretchedPhoto => PresetProfile {
+            bg_force_subtraction: true,
+            bg_smoothing: 0.45,
+            bg_shadow_headroom: 0.04,
+            chroma_strength_scale: 1.05,
+            chroma_min_scales: 5,
+            chroma_shadow_bias: 0.10,
+            scnr_shadow_bias: 0.18,
+            vibrance_bias: 0.02,
+            cool_boost: 0.08,
+            warm_boost: 0.08,
+            pollution_guard_min: 0.60,
+            final_curve: AutoCurveStyle::PreStretchedPolish,
+            final_black_clip_scale: 0.6,
+            ..PresetProfile::NEUTRAL
+        },
+    }
+}
+
 const BALANCED_STEPS: &[PipelineStep] = &[
     PipelineStep::BackgroundExtraction,
     PipelineStep::StarCorrection,
@@ -180,165 +459,299 @@ pub fn preset_from_slug(slug: &str) -> Option<PresetId> {
         .map(|p| p.id)
 }
 
-/// Applies preset-specific tuning on top of `suggest_auto_ghs` so recomputing auto-GHS
-/// preserves the intended highlight/shadow/pollution balance of the active preset.
-pub fn apply_preset_ghs_profile(id: PresetId, ghs: &mut GhsConfig) {
-    match id {
-        PresetId::HeavyLightPollution => {
-            ghs.stretch_factor = (ghs.stretch_factor * 0.92).clamp(1.8, 5.5);
-            ghs.highlight_protection = ghs.highlight_protection.max(0.88);
-            ghs.black_point = (ghs.black_point * 0.5).min(0.008);
-            ghs.pollution_rolloff = 0.50;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetRecommendation {
+    pub preset: PresetId,
+    pub reason: String,
+}
+
+/// Inspects spatial gradients, native-pitch noise, highlight clipping, and linearity
+/// to suggest the best starting preset for the uploaded or sample image.
+pub fn recommend_preset(img: &AstroImage, stats: &ImageStats) -> PresetRecommendation {
+    let avg_med =
+        (stats.channels[0].median + stats.channels[1].median + stats.channels[2].median) / 3.0;
+    let avg_mad = (stats.channels[0].mad + stats.channels[1].mad + stats.channels[2].mad) / 3.0;
+
+    if img.color_space == ColorSpace::NonLinear || avg_med > 0.14 {
+        return PresetRecommendation {
+            preset: PresetId::PreStretchedPhoto,
+            reason: "Already bright / non-linear photo — keeps raw stretch off and polishes color + chroma."
+                .to_owned(),
+        };
+    }
+
+    let mask = build_pollution_mask(img, 0.18);
+    let prot_frac = mask
+        .protected
+        .iter()
+        .filter(|&&p| p > 0.45)
+        .count() as f32
+        / mask.protected.len().max(1) as f32;
+    let (side_delta, radial_vig, corner_spread) = measure_sky_asymmetry(img);
+    let edge_poll = measure_border_pollution(&mask);
+    let (l_sig, c_sig) = measure_patch_noise(img);
+
+    let stride = (img.pixel_count() / 64_000).max(1);
+    let mut bright_72 = 0_usize;
+    let mut blown_96 = 0_usize;
+    let mut sampled = 0_usize;
+    for i in (0..img.pixel_count()).step_by(stride) {
+        let peak = img.r[i].max(img.g[i]).max(img.b[i]);
+        if peak > 0.72 {
+            bright_72 += 1;
         }
-        PresetId::NoisyShortExposure => {
-            ghs.stretch_factor = (ghs.stretch_factor * 0.85).clamp(1.6, 5.0);
-            ghs.black_point = (ghs.black_point * 0.4).min(0.006);
-            ghs.pollution_rolloff = 0.30;
+        if peak >= 0.96 {
+            blown_96 += 1;
         }
-        PresetId::WidefieldMilkyWay => {
-            ghs.pollution_rolloff = 0.42;
+        sampled += 1;
+    }
+    let bright_frac = bright_72 as f32 / sampled.max(1) as f32;
+    let blown_frac = blown_96 as f32 / sampled.max(1) as f32;
+
+    let has_strong_lp = side_delta > (avg_med * 0.30).max(0.022)
+        || (corner_spread > (avg_med * 0.30).max(0.018) && edge_poll > 0.38)
+        || radial_vig > (avg_med * 0.25).max(0.020);
+
+    if has_strong_lp {
+        if prot_frac > 0.44 {
+            return PresetRecommendation {
+                preset: PresetId::WidefieldMilkyWay,
+                reason: "Wide starfield structure with horizon glow — protects dust lanes while flattening the sky."
+                    .to_owned(),
+            };
         }
-        PresetId::BrightCoreHdr => {
-            ghs.stretch_factor = (ghs.stretch_factor * 0.90).clamp(1.8, 5.2);
-            ghs.highlight_protection = 0.94;
-            ghs.local_intensity = (ghs.local_intensity + 0.6).min(6.0);
-        }
-        _ => {}
+        return PresetRecommendation {
+            preset: PresetId::HeavyLightPollution,
+            reason: "Noticeable side glow or corner vignetting — uses Vignette+RBF, 6-scale chroma NR & edge roll-off."
+                .to_owned(),
+        };
+    }
+
+    if l_sig > 0.011 || c_sig > 0.009 || avg_mad > 0.018 {
+        return PresetRecommendation {
+            preset: PresetId::NoisyShortExposure,
+            reason: "Elevated background grain or color speckle — boosts 6-scale denoising and skips sharpening."
+                .to_owned(),
+        };
+    }
+
+    if bright_frac > 0.012 || blown_frac > 0.002 {
+        return PresetRecommendation {
+            preset: PresetId::BrightCoreHdr,
+            reason: "Bright core near highlight saturation — raises Highlight Protection (HP) and local HDR contrast."
+                .to_owned(),
+        };
+    }
+
+    PresetRecommendation {
+        preset: PresetId::BalancedDeepSky,
+        reason: "Even linear sky frame — uses full calibration, starless sharpening, GHS, and vibrance."
+            .to_owned(),
     }
 }
 
-/// Constructs a `PipelineParams` tailored for `id`, enabling only that preset's curated steps.
+fn measure_border_pollution(mask: &crate::background::PollutionMask) -> f32 {
+    let w = mask.width as usize;
+    let h = mask.height as usize;
+    if w < 8 || h < 8 || mask.scores.len() != w * h {
+        return 0.0;
+    }
+    let rim_x = (w / 7).max(1);
+    let rim_y = (h / 7).max(1);
+    let mut sum = 0.0_f32;
+    let mut cnt = 0_usize;
+    for y in 0..h {
+        for x in 0..w {
+            if x < rim_x || x >= w - rim_x || y < rim_y || y >= h - rim_y {
+                sum += mask.scores[y * w + x];
+                cnt += 1;
+            }
+        }
+    }
+    let avg_rim = sum / cnt.max(1) as f32;
+    // Also check brightest edge side mean so a single-sided streetlight dome registers clearly.
+    let top_m: f32 = (0..w).map(|x| mask.scores[2 * w + x]).sum::<f32>() / w as f32;
+    let bot_m: f32 = (0..w).map(|x| mask.scores[(h - 3) * w + x]).sum::<f32>() / w as f32;
+    let left_m: f32 = (0..h).map(|y| mask.scores[y * w + 2]).sum::<f32>() / h as f32;
+    let right_m: f32 = (0..h).map(|y| mask.scores[y * w + (w - 3)]).sum::<f32>() / h as f32;
+    avg_rim.max(top_m).max(bot_m).max(left_m).max(right_m)
+}
+
+fn measure_sky_asymmetry(img: &AstroImage) -> (f32, f32, f32) {
+    let w = img.width as usize;
+    let h = img.height as usize;
+    if w < 20 || h < 20 {
+        return (0.0, 0.0, 0.0);
+    }
+    let grid = 5_usize;
+    let cw = (w / grid).max(1);
+    let ch = (h / grid).max(1);
+    let mut patch = [[0.0_f32; 5]; 5];
+    for (gy, row_cells) in patch.iter_mut().enumerate() {
+        let y0 = gy * ch;
+        let y1 = if gy + 1 == grid { h } else { (gy + 1) * ch };
+        for (gx, slot) in row_cells.iter_mut().enumerate() {
+            let x0 = gx * cw;
+            let x1 = if gx + 1 == grid { w } else { (gx + 1) * cw };
+            let sy = ((y1 - y0) / 10).max(1);
+            let sx = ((x1 - x0) / 10).max(1);
+            let mut lums = Vec::with_capacity(100);
+            for y in (y0..y1).step_by(sy) {
+                for x in (x0..x1).step_by(sx) {
+                    let i = y * w + x;
+                    lums.push(rec709_luma([img.r[i], img.g[i], img.b[i]]));
+                }
+            }
+            if !lums.is_empty() {
+                let q = lums.len() / 4;
+                let (_, v, _) = lums.select_nth_unstable_by(q, f32::total_cmp);
+                *slot = *v;
+            }
+        }
+    }
+    let mut l_edge = [patch[0][0], patch[1][0], patch[2][0], patch[3][0], patch[4][0]];
+    let mut r_edge = [patch[0][4], patch[1][4], patch[2][4], patch[3][4], patch[4][4]];
+    let mut t_edge = [patch[0][0], patch[0][1], patch[0][2], patch[0][3], patch[0][4]];
+    let mut b_edge = [patch[4][0], patch[4][1], patch[4][2], patch[4][3], patch[4][4]];
+    let lr = (median_in_place(&mut l_edge) - median_in_place(&mut r_edge)).abs();
+    let tb = (median_in_place(&mut t_edge) - median_in_place(&mut b_edge)).abs();
+    let corners = [patch[0][0], patch[0][4], patch[4][0], patch[4][4]];
+    let corner_avg = corners.iter().sum::<f32>() / 4.0;
+    let corner_max = corners.iter().copied().fold(0.0_f32, f32::max);
+    let corner_min = corners.iter().copied().fold(f32::INFINITY, f32::min);
+    let corner_spread = corner_max - corner_min;
+    let inner_pts = [patch[1][1], patch[1][3], patch[3][1], patch[3][3]];
+    let inner_avg = inner_pts.iter().sum::<f32>() / 4.0;
+    let inner_min = inner_pts.iter().copied().fold(f32::INFINITY, f32::min);
+    let inner_max = inner_pts.iter().copied().fold(0.0_f32, f32::max);
+    let inner_spread = inner_max - inner_min;
+    let radial_diff = (inner_avg - corner_avg).abs();
+    let symmetric_vig = if (inner_min > corner_max || corner_min > inner_avg)
+        && corner_spread < radial_diff * 1.15
+        && inner_spread < radial_diff * 1.15
+    {
+        radial_diff
+    } else {
+        0.0
+    };
+    (lr.max(tb), symmetric_vig, corner_spread)
+}
+
+/// Applies `PresetProfile` stretch policy onto `ghs`, optionally bisecting against `linear_anchor`.
+pub fn apply_preset_ghs_profile(id: PresetId, ghs: &mut GhsConfig) {
+    apply_profile_to_ghs(preset_profile(id), ghs, None);
+}
+
+pub(crate) fn apply_profile_to_ghs(
+    profile: PresetProfile,
+    ghs: &mut GhsConfig,
+    linear_anchor: Option<f32>,
+) {
+    ghs.highlight_protection = ghs
+        .highlight_protection
+        .max(profile.ghs_min_hp)
+        .max(ghs.symmetry_point + 0.02)
+        .min(1.0);
+    ghs.local_intensity = (ghs.local_intensity + profile.ghs_local_intensity_bias).clamp(-4.0, 8.0);
+    ghs.black_point = (ghs.black_point * profile.ghs_bp_scale).clamp(0.0, 0.05);
+    ghs.color_blend = profile.ghs_color_blend;
+    ghs.pollution_rolloff = ghs.pollution_rolloff.max(profile.ghs_min_pollution_rolloff);
+
+    if let Some(anchor) = linear_anchor {
+        bisect_ghs_stretch_to_target(ghs, anchor, profile.ghs_target_bg);
+    }
+}
+
+/// Constructs static/seed `PipelineParams` tailored for `id` (use `apply_preset_adaptive` when a DAG image exists).
 pub fn build_preset_params(
     id: PresetId,
     source_stats: Option<&ImageStats>,
     is_linear_dark: bool,
 ) -> PipelineParams {
     let info = preset_info(id);
+    let profile = preset_profile(id);
     let mut p = PipelineParams::clean_start(is_linear_dark);
     for &step in info.enabled_steps {
         p.set_step_enabled(step, true);
     }
 
+    if id == PresetId::CleanStart {
+        return p;
+    }
+    if id == PresetId::PreStretchedPhoto {
+        p.stf.enabled = false;
+    }
+
+    p.background.mode = if profile.bg_prefer_vignette {
+        BackgroundMode::VignetteAndGlow
+    } else {
+        BackgroundMode::Subtraction
+    };
+    p.background.model_kind = SurfaceModel::RbfThinPlate;
+    p.background.edge_boost = true;
+    p.background.center_protect = profile.bg_center_protect;
+    p.background.tolerance_sigma = profile.bg_tolerance_sigma;
+    p.background.smoothing = profile.bg_smoothing;
+    p.background.shadow_headroom = profile.bg_shadow_headroom;
+    if profile.bg_dense_grid {
+        p.background.grid_cols = 10;
+        p.background.grid_rows = 8;
+    }
+
+    p.star_correction.strength = profile.star_corr_strength;
+    p.star_correction.star_reduction = profile.star_corr_reduction;
+
+    p.denoise.luma_strength = (p.denoise.luma_strength * profile.denoise_luma_scale).clamp(0.0, 1.5);
+    p.denoise.chroma_strength =
+        (p.denoise.chroma_strength * profile.denoise_chroma_scale).clamp(0.0, 1.5);
+    p.denoise.chroma_scales = profile.denoise_min_scales.clamp(4, 6);
+    p.denoise.shadow_boost = (p.denoise.shadow_boost + profile.denoise_shadow_bias).clamp(0.0, 1.0);
+    p.denoise.pollution_boost =
+        (p.denoise.pollution_boost + profile.denoise_pollution_bias).clamp(0.0, 1.0);
+    p.denoise.detail_preserve = profile.denoise_detail_preserve;
+
+    p.chroma_cleanup.strength =
+        (p.chroma_cleanup.strength * profile.chroma_strength_scale).clamp(0.0, 1.0);
+    p.chroma_cleanup.scales = profile.chroma_min_scales.clamp(4, 6);
+    p.chroma_cleanup.shadow_focus =
+        (p.chroma_cleanup.shadow_focus + profile.chroma_shadow_bias).clamp(0.0, 1.0);
+    p.chroma_cleanup.pollution_boost =
+        (p.chroma_cleanup.pollution_boost + profile.chroma_pollution_bias).clamp(0.0, 1.0);
+
+    p.local_contrast.multi_scale = true;
+    p.local_contrast.amount = (p.local_contrast.amount * profile.lc_amount_scale).clamp(0.0, 1.0);
+    p.local_contrast.contrast_limit =
+        (p.local_contrast.contrast_limit + profile.lc_limit_bias).clamp(1.1, 4.5);
+
+    p.star_recompose.star_stretch =
+        (p.star_recompose.star_stretch * profile.recompose_stretch_scale).clamp(0.5, 10.0);
+    p.star_recompose.star_size_reduction = profile.recompose_size_reduction;
+    p.star_recompose.opacity = profile.recompose_opacity;
+
+    p.scnr.channel = ScnrChannel::Green;
+    p.scnr.method = ScnrMethod::AverageNeutral;
+    p.scnr.amount = (p.scnr.amount * profile.scnr_amount_scale).clamp(0.25, 0.92);
+    p.scnr.shadow_only = (p.scnr.shadow_only + profile.scnr_shadow_bias).clamp(0.15, 0.85);
+
+    p.vibrance.protect_shadows = true;
+    p.vibrance.vibrance = (p.vibrance.vibrance + profile.vibrance_bias).clamp(-0.2, 0.6);
+    p.vibrance.cool_boost = profile.cool_boost;
+    p.vibrance.warm_boost = profile.warm_boost;
+    p.vibrance.pollution_guard = profile.pollution_guard_min;
+
+    p.final_adjust.master_curve = profile.final_curve.to_spline();
+
     if p.ghs.enabled
         && let Some(st) = source_stats
     {
-        p.ghs = suggest_auto_ghs(st);
+        let anchor = (st.channels[0].median + st.channels[1].median + st.channels[2].median) / 3.0;
+        p.ghs = suggest_auto_ghs_with_target(st, profile.ghs_target_bg);
         p.ghs.enabled = true;
-    }
-
-    match id {
-        PresetId::CleanStart => {}
-        PresetId::BalancedDeepSky => {
-            p.background.model_kind = SurfaceModel::RbfThinPlate;
-            p.background.edge_boost = true;
-        }
-        PresetId::HeavyLightPollution => {
-            p.background.mode = BackgroundMode::VignetteAndGlow;
-            p.background.model_kind = SurfaceModel::RbfThinPlate;
-            p.background.grid_cols = 10;
-            p.background.grid_rows = 8;
-            p.background.edge_boost = true;
-            p.background.center_protect = 0.24;
-            p.background.tolerance_sigma = 1.6;
-            p.background.smoothing = 0.22;
-            p.background.shadow_headroom = 0.022;
-
-            p.denoise.strength = 0.68;
-            p.denoise.luma_strength = 0.62;
-            p.denoise.chroma_strength = 1.25;
-            p.denoise.chroma_scales = 6;
-            p.denoise.shadow_boost = 0.60;
-            p.denoise.pollution_boost = 0.72;
-
-            p.chroma_cleanup.strength = 0.78;
-            p.chroma_cleanup.scales = 6;
-            p.chroma_cleanup.pollution_boost = 0.80;
-
-            p.scnr.channel = ScnrChannel::Green;
-            p.scnr.method = ScnrMethod::AverageNeutral;
-            p.scnr.amount = 0.82;
-            p.scnr.shadow_only = 0.45;
-
-            p.vibrance.protect_shadows = true;
-            p.vibrance.pollution_guard = 0.78;
-        }
-        PresetId::NoisyShortExposure => {
-            p.background.model_kind = SurfaceModel::RbfThinPlate;
-            p.background.edge_boost = true;
-            p.background.smoothing = 0.35;
-            p.background.shadow_headroom = 0.025;
-
-            p.denoise.strength = 0.82;
-            p.denoise.luma_strength = 0.88;
-            p.denoise.chroma_strength = 1.38;
-            p.denoise.chroma_scales = 6;
-            p.denoise.shadow_boost = 0.75;
-            p.denoise.pollution_boost = 0.65;
-            p.denoise.detail_preserve = 0.50;
-
-            p.chroma_cleanup.strength = 0.85;
-            p.chroma_cleanup.scales = 6;
-            p.chroma_cleanup.shadow_focus = 0.80;
-            p.chroma_cleanup.pollution_boost = 0.70;
-
-            p.scnr.amount = 0.80;
-            p.scnr.shadow_only = 0.35;
-            p.vibrance.protect_shadows = true;
-            p.vibrance.vibrance = 0.22;
-            p.vibrance.pollution_guard = 0.65;
-        }
-        PresetId::BrightCoreHdr => {
-            p.background.model_kind = SurfaceModel::RbfThinPlate;
-            p.background.edge_boost = true;
-            p.background.center_protect = 0.26;
-
-            p.local_contrast.multi_scale = true;
-            p.local_contrast.amount = 0.50;
-            p.local_contrast.contrast_limit = 2.6;
-        }
-        PresetId::WidefieldMilkyWay => {
-            p.background.mode = BackgroundMode::VignetteAndGlow;
-            p.background.model_kind = SurfaceModel::RbfThinPlate;
-            p.background.edge_boost = true;
-            p.background.center_protect = 0.0;
-            p.background.tolerance_sigma = 1.8;
-
-            p.denoise.chroma_scales = 6;
-            p.denoise.pollution_boost = 0.65;
-            p.chroma_cleanup.strength = 0.75;
-            p.chroma_cleanup.scales = 6;
-            p.chroma_cleanup.pollution_boost = 0.75;
-
-            p.star_recompose.star_size_reduction = 0.32;
-            p.star_recompose.star_stretch = 2.2;
-            p.star_recompose.opacity = 0.85;
-            p.scnr.shadow_only = 0.55;
-            p.vibrance.warm_boost = 0.25;
-            p.vibrance.cool_boost = 0.20;
-            p.vibrance.pollution_guard = 0.72;
-        }
-        PresetId::PreStretchedPhoto => {
-            p.stf.enabled = false;
-            p.background.mode = BackgroundMode::Subtraction;
-            p.background.model_kind = SurfaceModel::RbfThinPlate;
-            p.background.edge_boost = true;
-            p.background.smoothing = 0.45;
-            p.background.shadow_headroom = 0.04;
-
-            p.chroma_cleanup.strength = 0.70;
-            p.chroma_cleanup.scales = 5;
-            p.chroma_cleanup.shadow_focus = 0.70;
-
-            p.scnr.amount = 0.70;
-            p.scnr.shadow_only = 0.50;
-            p.vibrance.vibrance = 0.26;
-            p.vibrance.pollution_guard = 0.60;
-        }
-    }
-
-    if p.ghs.enabled {
+        apply_profile_to_ghs(profile, &mut p.ghs, Some(anchor));
+    } else if p.ghs.enabled {
         apply_preset_ghs_profile(id, &mut p.ghs);
     }
+
     p
 }
 
@@ -348,7 +761,7 @@ mod tests {
     use crate::background::extract_background;
     use crate::dag::{DagPipelineCache, process_pipeline};
     use crate::denoise::denoise_wavelets;
-    use crate::image::{AstroImage, ColorSpace, ImageMetadata};
+    use crate::image::ImageMetadata;
     use crate::sample::{SampleTarget, generate_sample_target};
     use crate::stats::compute_stats;
 
@@ -366,6 +779,103 @@ mod tests {
                 assert_eq!(out.b, rho.b, "step {} altered blue when OFF", step.number());
             }
         }
+    }
+
+    #[test]
+    fn recommend_preset_classifies_lp_noisy_hdr_stretched_and_clean_frames() {
+        // 1. Clean Rho Ophiuchi -> BalancedDeepSky
+        let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 128, 96);
+        let rec_rho = recommend_preset(&rho, &compute_stats(&rho));
+        assert_eq!(rec_rho.preset, PresetId::BalancedDeepSky, "rho rec: {:?}", rec_rho);
+
+        // 2. Heavy side LP -> HeavyLightPollution
+        let (w, h) = (160_u32, 112_u32);
+        let n = (w * h) as usize;
+        let mut r = vec![0.02_f32; n];
+        let mut g = vec![0.02_f32; n];
+        let mut b = vec![0.02_f32; n];
+        for y in 0..h as usize {
+            let yn = y as f32 / (h - 1) as f32;
+            for x in 0..w as usize {
+                let xn = x as f32 / (w - 1) as f32;
+                let glow = (1.0 - xn).powi(2) * 0.28 + yn.powi(2) * 0.14;
+                let dx = xn - 0.5;
+                let dy = yn - 0.5;
+                let neb = 0.16 * (-(dx * dx + dy * dy) / 0.025).exp();
+                let i = y * w as usize + x;
+                r[i] = (0.02 + glow + neb).clamp(0.0, 1.0);
+                g[i] = (0.02 + glow * 0.70 + neb * 0.7).clamp(0.0, 1.0);
+                b[i] = (0.02 + glow * 0.35 + neb * 0.9).clamp(0.0, 1.0);
+            }
+        }
+        let lp_img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
+            .unwrap();
+        let rec_lp = recommend_preset(&lp_img, &compute_stats(&lp_img));
+        assert_eq!(rec_lp.preset, PresetId::HeavyLightPollution, "lp rec: {:?}", rec_lp);
+
+        // 3. Noisy flat frame -> NoisyShortExposure
+        let mut noisy = AstroImage::from_planes(
+            w,
+            h,
+            vec![0.03; n],
+            vec![0.03; n],
+            vec![0.03; n],
+            ColorSpace::Linear,
+            ImageMetadata::default(),
+        )
+        .unwrap();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        for i in 0..n {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let n_l = ((seed >> 40) as f32 / (1_u32 << 24) as f32 - 0.5) * 0.06;
+            noisy.r[i] = (noisy.r[i] + n_l).clamp(0.0, 1.0);
+            noisy.g[i] = (noisy.g[i] - n_l * 0.7).clamp(0.0, 1.0);
+            noisy.b[i] = (noisy.b[i] + n_l * 0.9).clamp(0.0, 1.0);
+        }
+        let rec_noisy = recommend_preset(&noisy, &compute_stats(&noisy));
+        assert_eq!(rec_noisy.preset, PresetId::NoisyShortExposure, "noisy rec: {:?}", rec_noisy);
+
+        // 4. Clipped bright core -> BrightCoreHdr
+        let mut hdr = AstroImage::from_planes(
+            w,
+            h,
+            vec![0.02; n],
+            vec![0.02; n],
+            vec![0.02; n],
+            ColorSpace::Linear,
+            ImageMetadata::default(),
+        )
+        .unwrap();
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let dx = x as f32 / (w - 1) as f32 - 0.5;
+                let dy = y as f32 / (h - 1) as f32 - 0.5;
+                if dx * dx + dy * dy < 0.01 {
+                    let i = y * w as usize + x;
+                    hdr.r[i] = 0.97;
+                    hdr.g[i] = 0.97;
+                    hdr.b[i] = 0.97;
+                }
+            }
+        }
+        let rec_hdr = recommend_preset(&hdr, &compute_stats(&hdr));
+        assert_eq!(rec_hdr.preset, PresetId::BrightCoreHdr, "hdr rec: {:?}", rec_hdr);
+
+        // 5. Non-linear photo -> PreStretchedPhoto
+        let stretched = AstroImage::from_planes(
+            64,
+            64,
+            vec![0.35; 4096],
+            vec![0.35; 4096],
+            vec![0.35; 4096],
+            ColorSpace::NonLinear,
+            ImageMetadata::default(),
+        )
+        .unwrap();
+        let rec_st = recommend_preset(&stretched, &compute_stats(&stretched));
+        assert_eq!(rec_st.preset, PresetId::PreStretchedPhoto, "stretched rec: {:?}", rec_st);
     }
 
     #[test]

@@ -419,4 +419,55 @@ mod tests {
         let bot_out = row_diff_sum(&res.image);
         assert!(bot_out < bot_in * 0.55, "blotch variation {bot_in} -> {bot_out}");
     }
+
+    #[test]
+    fn heavy_denoise_preserves_monotonic_gaussian_peak_and_stf_thumbnail() {
+        let (w, h) = (192_u32, 128_u32);
+        let n = (w * h) as usize;
+        let mut r = vec![0.0_f32; n];
+        let mut g = vec![0.0_f32; n];
+        let mut b = vec![0.0_f32; n];
+        let mut seed = 0x517c_c1b7_2722_0a95_u64;
+        for y in 0..h as usize {
+            let yn = y as f32 / (h - 1) as f32;
+            for x in 0..w as usize {
+                let xn = x as f32 / (w - 1) as f32;
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let grain = ((seed >> 40) as f32 / 16_777_216.0 - 0.5) * 0.032;
+                let dx = xn - 0.5;
+                let dy = yn - 0.5;
+                let neb = 0.16 * (-(dx * dx + dy * dy) / (2.0 * 0.13 * 0.13)).exp();
+                let i = y * w as usize + x;
+                r[i] = (0.02 + neb * 0.95 + grain).clamp(0.0, 1.0);
+                g[i] = (0.02 + neb * 0.72 + grain).clamp(0.0, 1.0);
+                b[i] = (0.02 + neb * 0.88 + grain).clamp(0.0, 1.0);
+            }
+        }
+        let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default()).unwrap();
+        let res = denoise_wavelets_with_mask(
+            &img,
+            &DenoiseConfig {
+                strength: 0.78,
+                luma_strength: 1.05,
+                chroma_strength: 1.25,
+                chroma_scales: 6,
+                shadow_boost: 0.65,
+                detail_preserve: 0.50,
+                ..Default::default()
+            },
+            None,
+        );
+        let c = res.image.sample_pixel(96, 64).unwrap();
+        let ring = res.image.sample_pixel(72, 64).unwrap();
+        let sky = res.image.sample_pixel(20, 20).unwrap();
+        assert!(c[0] > ring[0] && ring[0] > sky[0], "non-monotonic peak: c={c:?} ring={ring:?} sky={sky:?}");
+
+        let st = crate::stats::compute_stats(&res.image);
+        let stf = crate::stf::compute_auto_stf(&st, &crate::stf::StfConfig::default());
+        let sc = crate::stf::apply_stf_cpu(c, &stf);
+        let sring = crate::stf::apply_stf_cpu(ring, &stf);
+        assert!(sc[0] >= sring[0] * 0.98, "stf inverted: sc={sc:?} sring={sring:?} stf={stf:?} st={st:?}");
+    }
 }

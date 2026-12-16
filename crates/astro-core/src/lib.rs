@@ -29,7 +29,10 @@ pub mod stats;
 pub mod stf;
 pub mod vibrance;
 
-pub use auto_tune::auto_tune_step;
+pub use auto_tune::{
+    PresetApplyReport, apply_preset_adaptive, auto_tune_all_enabled, auto_tune_step,
+    auto_tune_step_with_preset, resync_auto_steps,
+};
 pub use background::{
     BackgroundConfig, BackgroundMode, BackgroundResult, BgSample, PollutionMask, SurfaceModel,
     extract_background,
@@ -47,7 +50,10 @@ pub use final_adjust::{
     CropRotateConfig, CurveChannel, FinalAdjustConfig, SplineCurve, apply_final_adjustment,
     build_combined_curve_lut_rgba,
 };
-pub use ghs::{GhsConfig, apply_ghs, apply_ghs_with_mask, ghs_scalar, sample_ghs_curve, suggest_auto_ghs};
+pub use ghs::{
+    GhsConfig, apply_ghs, apply_ghs_with_mask, bisect_ghs_stretch_to_target, ghs_scalar,
+    sample_ghs_curve, suggest_auto_ghs, suggest_auto_ghs_with_target,
+};
 pub use guide::{STEP_GUIDES, StepSoftwareMap, control_hint, step_guide};
 pub use image::{AstroImage, BayerPattern, ColorSpace, CoreError, ImageMetadata};
 pub use linear_crop::{
@@ -58,13 +64,14 @@ pub use local_contrast::{
 };
 pub use pipeline::{Branch, PipelinePhase, PipelineStep};
 pub use presets::{
-    PRESETS, PresetId, ProcessingPreset, apply_preset_ghs_profile, build_preset_params,
-    preset_from_slug, preset_info,
+    AutoCurveStyle, PRESETS, PresetId, PresetProfile, PresetRecommendation, ProcessingPreset,
+    apply_preset_ghs_profile, build_preset_params, preset_from_slug, preset_info, preset_profile,
+    recommend_preset,
 };
 pub use sample::{SampleTarget, generate_sample_target, generate_synthetic_nebula};
 pub use scnr::{ScnrChannel, ScnrConfig, ScnrMethod, ScnrResult, apply_scnr, apply_scnr_pixel};
 pub use star_correction::{
-    DetectedStar, StarCorrectionConfig, StarCorrectionResult, correct_stars,
+    DetectedStar, StarCorrectionConfig, StarCorrectionResult, correct_stars, measure_star_psf,
 };
 pub use star_recompose::{
     RecomposeBlendMode, RecomposePreview, StarRecomposeConfig, StarRecomposeResult, recompose_stars,

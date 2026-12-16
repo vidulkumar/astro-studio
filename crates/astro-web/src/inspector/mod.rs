@@ -111,9 +111,34 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
             }
 
             if step.number() >= 3 {
-                let auto_btn = ui
-                    .small_button(RichText::new("Auto").strong().color(theme.accent))
-                    .on_hover_text("Measure this frame and apply recommended settings for this step");
+                let is_synced = app.is_step_auto_synced(step);
+                let auto_lbl = if is_synced { "Auto ✓" } else { "Auto" };
+                let mut auto_btn_widget = egui::Button::new(
+                    RichText::new(auto_lbl)
+                        .small()
+                        .strong()
+                        .color(if is_synced {
+                            theme.text_primary
+                        } else {
+                            theme.accent
+                        }),
+                )
+                .min_size(egui::Vec2::new(48.0, 20.0));
+                if is_synced {
+                    auto_btn_widget = auto_btn_widget
+                        .fill(theme.accent_fill)
+                        .stroke(Stroke::new(1.0, theme.border_active));
+                }
+                let hover_tip = match app.active_preset.filter(|&p| p != PresetId::CleanStart) {
+                    Some(pid) => format!(
+                        "Measure upstream image & auto-tune using '{}' preset (and sync downstream Auto steps)",
+                        preset_info(pid).short_label
+                    ),
+                    None => {
+                        "Measure this frame and apply recommended settings for this step".to_owned()
+                    }
+                };
+                let auto_btn = ui.add(auto_btn_widget).on_hover_text(hover_tip);
                 app.ui_probe.record_rect("step_auto_btn", auto_btn.rect);
                 if auto_btn.clicked() {
                     auto_clicked = true;
@@ -164,6 +189,16 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
         PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, ctx, tips),
         _ => linear::render_stf(app, ui, tips),
     };
+
+    if let Some(note) = app.step_auto_notes.get(&step) {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(note)
+                .small()
+                .monospace()
+                .color(theme.accent),
+        );
+    }
 
     if auto_clicked {
         app.auto_tune_active_step();

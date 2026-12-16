@@ -115,8 +115,28 @@ pub fn ghs_scalar(x: f32, cfg: &GhsConfig) -> f32 {
     ((eval_unnormalized_ghs(x_bp, d, b, sp, lp, hp) - y0) / span).clamp(0.0, 1.0) as f32
 }
 
-/// Computes an automatic GHS configuration anchored on the linear image's background peak.
-pub fn suggest_auto_ghs(stats: &ImageStats) -> GhsConfig {
+/// Bisects `cfg.stretch_factor` so `ghs_scalar(linear_anchor, cfg)` lands near `target_bg`.
+pub fn bisect_ghs_stretch_to_target(cfg: &mut GhsConfig, linear_anchor: f32, target_bg: f32) {
+    let target = target_bg.clamp(0.10, 0.30);
+    let anchor = linear_anchor.clamp(0.0, 0.85);
+    let mut lo = 0.4_f32;
+    let mut hi = 8.8_f32;
+    for _ in 0..18 {
+        let mid = 0.5 * (lo + hi);
+        cfg.stretch_factor = mid;
+        let y = ghs_scalar(anchor, cfg);
+        if y < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    cfg.stretch_factor = 0.5 * (lo + hi);
+}
+
+/// Computes an automatic GHS configuration anchored on the linear image's background peak
+/// targeting a stretched sky floor around `target_bg`.
+pub fn suggest_auto_ghs_with_target(stats: &ImageStats, target_bg: f32) -> GhsConfig {
     let avg_med =
         (stats.channels[0].median + stats.channels[1].median + stats.channels[2].median) / 3.0;
     let avg_mad =
@@ -135,21 +155,13 @@ pub fn suggest_auto_ghs(stats: &ImageStats) -> GhsConfig {
         pollution_rolloff: 0.0,
     };
 
-    // Bisect stretch_factor so the linear background median maps near 0.22.
-    let mut lo = 0.5_f32;
-    let mut hi = 8.5_f32;
-    for _ in 0..18 {
-        let mid = 0.5 * (lo + hi);
-        cfg.stretch_factor = mid;
-        let y = ghs_scalar(avg_med, &cfg);
-        if y < 0.22 {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    cfg.stretch_factor = 0.5 * (lo + hi);
+    bisect_ghs_stretch_to_target(&mut cfg, avg_med, target_bg);
     cfg
+}
+
+/// Computes an automatic GHS configuration anchored on the linear image's background peak.
+pub fn suggest_auto_ghs(stats: &ImageStats) -> GhsConfig {
+    suggest_auto_ghs_with_target(stats, 0.22)
 }
 
 /// Generates sampled `(x, y)` curve points for the live interactive histogram overlay.

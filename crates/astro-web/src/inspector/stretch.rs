@@ -1,4 +1,4 @@
-use astro_core::{GhsConfig, LocalContrastConfig, PipelineStep, suggest_auto_ghs};
+use astro_core::{GhsConfig, LocalContrastConfig};
 use egui::RichText;
 
 use crate::state::AstroStudioApp;
@@ -9,17 +9,6 @@ use super::TipContext;
 pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let theme = app.theme();
     let mut dirty = false;
-
-    if ui.button("Auto-Compute Stretch (SP)").clicked()
-        && let Some(dag) = &app.proxy_dag
-    {
-        let upstream = astro_core::compute_stats(
-            dag.image_for_step_with_params(PipelineStep::Denoise, &app.params),
-        );
-        app.params.ghs = suggest_auto_ghs(&upstream);
-        app.params.ghs.enabled = true;
-        dirty = true;
-    }
 
     if let Some(stats) = &app.active_stats {
         ui.label(
