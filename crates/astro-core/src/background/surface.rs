@@ -1,6 +1,4 @@
-//! Linear solvers, Huber-IRLS polynomial surface fits, Thin-Plate Spline RBF, and radial vignetting.
-
-use crate::color_space::rec709_luma;
+//! Linear solvers, Huber-IRLS polynomial surface fits, Thin-Plate Spline RBF, and per-channel radial vignetting.
 
 use super::{BackgroundConfig, BgSample, SurfaceModel};
 
@@ -159,12 +157,7 @@ fn fit_tps_channel(pts: &[&BgSample], ch: usize, smoothing: f32) -> Vec<f64> {
     })
 }
 
-/// Estimates a symmetric radial lens-vignetting curve `c0 + c1*r^2 + c2*r^4` when edges fall off
-/// below center brightness by more than 3%.
-pub(super) fn fit_radial_vignette(active: &[&BgSample]) -> Option<[f64; 3]> {
-    if active.len() < 8 {
-        return None;
-    }
+fn fit_radial_channel(active: &[&BgSample], ch: usize) -> Option<[f64; 3]> {
     let mut ata = vec![0.0_f64; 9];
     let mut aty = vec![0.0_f64; 3];
     for s in active {
@@ -172,7 +165,7 @@ pub(super) fn fit_radial_vignette(active: &[&BgSample]) -> Option<[f64; 3]> {
         let dy = s.y as f64 - 0.5;
         let r2 = dx * dx + dy * dy;
         let basis = [1.0, r2, r2 * r2];
-        let y = rec709_luma(s.rgb) as f64;
+        let y = s.rgb[ch] as f64;
         for i in 0..3 {
             aty[i] += basis[i] * y;
             for j in 0..3 {
@@ -183,11 +176,41 @@ pub(super) fn fit_radial_vignette(active: &[&BgSample]) -> Option<[f64; 3]> {
     ata[4] += 1e-4;
     ata[8] += 1e-4;
 
-    let coeffs = solve_linear_system(ata, aty, 3)?;
-    let center = coeffs[0];
-    let edge = coeffs[0] + coeffs[1] * 0.25 + coeffs[2] * 0.0625;
-    if center > 1e-4 && edge > 1e-4 && (center - edge) > center * 0.03 {
-        Some([coeffs[0], coeffs[1], coeffs[2]])
+    let c = solve_linear_system(ata, aty, 3)?;
+    Some([c[0], c[1], c[2]])
+}
+
+/// Estimates per-channel symmetric radial vignetting + sensor color-shading `c0 + c1*r^2 + c2*r^4`.
+/// Activates when edges fall off below center (>2.5%) OR inter-channel corner color ratio shifts (>3%).
+pub(super) fn fit_radial_vignette_rgb(active: &[&BgSample]) -> Option<[[f64; 3]; 3]> {
+    if active.len() < 8 {
+        return None;
+    }
+    let chs = [
+        fit_radial_channel(active, 0)?,
+        fit_radial_channel(active, 1)?,
+        fit_radial_channel(active, 2)?,
+    ];
+
+    let mut falloff = false;
+    let mut min_ratio = f64::INFINITY;
+    let mut max_ratio = f64::NEG_INFINITY;
+    for c in chs {
+        let center = c[0];
+        let edge = c[0] + c[1] * 0.25 + c[2] * 0.0625;
+        if center <= 1e-4 || edge <= 1e-4 {
+            return None;
+        }
+        if (center - edge) > center * 0.025 {
+            falloff = true;
+        }
+        let ratio = edge / center;
+        min_ratio = min_ratio.min(ratio);
+        max_ratio = max_ratio.max(ratio);
+    }
+    let color_shading = (max_ratio - min_ratio) > 0.03;
+    if falloff || color_shading {
+        Some(chs)
     } else {
         None
     }

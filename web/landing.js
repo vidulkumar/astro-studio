@@ -23,11 +23,11 @@
     },
   };
 
-  const STEPS_0_15 = [
+  const STEPS_0_17 = [
     {
       num: "00",
       img: "/assets/samples/steps/s00.jpg",
-      branch: "CHAPTER 1 · OPEN & PREVIEW",
+      branch: "CHAPTER 1 · OPEN & TRIM",
       title: "00. Straight From the Camera",
       desc: "Right out of a camera or telescope, a night-sky photo looks nearly black with only a few bright stars showing. Cameras record real dim light linearly instead of adding phone auto-brightness.",
       why: "A dark raw file is completely healthy—faint galaxies and dust sit safely down in the low numbers.",
@@ -42,7 +42,7 @@
     {
       num: "01",
       img: "/assets/samples/steps/s01.jpg",
-      branch: "CHAPTER 1 · OPEN & PREVIEW",
+      branch: "CHAPTER 1 · OPEN & TRIM",
       title: "01. Turn the Sensor Grid Into Color (Debayer)",
       desc: "Color sensors capture light through a tiny mosaic of red, green, and blue filters. Opening a file weaves those raw grid squares into a smooth color picture.",
       why: "Matching the right 2x2 grid order (like RGGB or BGGR) prevents checkered patterns when zoomed into stars.",
@@ -72,7 +72,7 @@
     {
       num: "03",
       img: "/assets/samples/steps/s03.jpg",
-      branch: "CHAPTER 1 · OPEN & PREVIEW",
+      branch: "CHAPTER 1 · OPEN & TRIM",
       title: "03. Temporary Night-Vision Preview (Auto-STF)",
       desc: "Boosts contrast on screen only so you can inspect dim gas clouds and background haze right away without altering the underlying pixel numbers.",
       why: "You can clearly inspect sky gradients and color casts before touching any sliders.",
@@ -86,24 +86,39 @@
     },
     {
       num: "04",
+      img: "/assets/samples/steps/s01.jpg",
+      branch: "CHAPTER 1 · OPEN & TRIM",
+      title: "04. Linear Border Trim",
+      desc: "Crops off dark zero-overlap frame borders created when subs shifted during stacking or dithering.",
+      why: "Black stack edges trick automatic sky-modeling tools into bending gradients downward along frame edges.",
+      pi: "DynamicCrop (Linear)",
+      siril: "Linear Edge Crop",
+      ps: "Canvas Trim (Linear)",
+      other: "ASTAP Stack Border Trim",
+      watch: "Click Auto to scan all four borders and trim only zero-signal stacking rims.",
+      learnUrl: "https://siril.readthedocs.io/en/stable/processing/geometry.html",
+      learnLabel: "Cropping stacking borders cleanly (Siril Docs) ↗",
+    },
+    {
+      num: "05",
       img: "/assets/samples/steps/s04.jpg",
       branch: "CHAPTER 2 · CLEAN SKY & COLOR",
-      title: "04. Remove Streetlight & Side Glow",
-      desc: "City lamps, horizon haze, or moonlight paint an uneven wash across the frame. Sampling empty sky around your subject lets Studio model and subtract that slope cleanly.",
-      why: "Brightening an uneven sky later turns corners bright orange before faint dust can appear.",
+      title: "05. Remove Light Pollution & Vignetting",
+      desc: "Builds a sigma-clipped Pollution & Signal Mask separating smooth streetlight glow and corner shading from textured Milky Way clouds and stars.",
+      why: "Dividing corner vignetting per RGB channel and subtracting directional LP glow while linear prevents rainbow banding later.",
       pi: "DBE / ABE / MultiscaleGradientCorrection",
       siril: "Background Extraction (RBF / Poly)",
       ps: "GradientXTerminator",
       other: "GraXpert Background",
-      watch: "Click empty sky edges to add extra samples, or right-click to remove any sample sitting over a bright nebula.",
+      watch: "Toggle Pollution & Signal Map Overlay to inspect clean (green), polluted (red), and nebula-protected (blue) zones.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/background.html",
       learnLabel: "Removing light pollution gradients (Siril Docs) ↗",
     },
     {
-      num: "05",
+      num: "06",
       img: "/assets/samples/steps/s05.jpg",
       branch: "CHAPTER 2 · CLEAN SKY & COLOR",
-      title: "05. Tighten Soft or Slightly Oval Stars",
+      title: "06. Tighten Soft or Slightly Oval Stars",
       desc: "Measures unsaturated star shapes across the image and pulls mild optical blur or slight tracking drift back into tighter pinpoints.",
       why: "Cleaner, smaller stars open up space so swirling gas clouds and galaxy arms take center stage.",
       pi: "BlurXTerminator / Morphological",
@@ -115,146 +130,161 @@
       learnLabel: "Understanding star point-spread profiles (Wikipedia) ↗",
     },
     {
-      num: "06",
+      num: "07",
       img: "/assets/samples/steps/s06.jpg",
       branch: "CHAPTER 2 · CLEAN SKY & COLOR",
-      title: "06. Neutralize Sky & Balance Star Colors",
+      title: "07. Neutralize Sky & Balance Star Colors",
       desc: "Aligns empty sky shadows to neutral charcoal gray and balances white-point gains from natural stars so hydrogen reds and blue dust sit accurately.",
       why: "Fixes green Bayer shifts and warm city casts while pixel math is still linear and undistorted.",
       pi: "BackgroundNeutralization + SPCC",
       siril: "Photometric Color Calibration",
       ps: "Neutral Gray + Color Balance",
       other: "ASTAP Photometric Color",
-      watch: "Always balance color before the main Step 10 stretch so color shifts never bake into bright cores.",
+      watch: "Always balance color before the main Step 11 stretch so color shifts never bake into bright cores.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/colors.html",
       learnLabel: "Calibrating deep-sky color (Siril Docs) ↗",
     },
     {
-      num: "07",
+      num: "08",
       img: "/assets/samples/steps/s07.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
-      title: "07. Lift Stars Into a Separate Track",
-      desc: "Splits the image into two layers: a Starless layer (clouds, dust, galaxies) and a Stars-Only layer, then merges them cleanly again at Step 12.",
+      title: "08. Lift Stars Into a Separate Track",
+      desc: "Splits the image into two layers: a Starless layer (clouds, dust, galaxies) and a Stars-Only layer, then merges them cleanly again at Step 14.",
       why: "Stretching shy dust independently stops bright stars from blowing up into giant white circles.",
       pi: "StarXTerminator / StarNet2",
       siril: "Star Processing -> StarNet++",
       ps: "StarNet++ Difference Layer",
       other: "StarNet++ v2",
-      watch: "Use the Branch View buttons to preview Starless vs Stars Only before moving into Steps 08–11.",
+      watch: "All steps from 09 to 13 process strictly on your Starless layer until you blend stars back in Step 14.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/stars/starnet.html",
       learnLabel: "Editing starless & stars separately (Siril Docs) ↗",
     },
     {
-      num: "08",
+      num: "09",
       img: "/assets/samples/steps/s08.jpg",
-      branch: "CHAPTER 3 · STARLESS BRANCH",
-      title: "08. Sharpen Dust & Gas Filaments (Deconvolution)",
+      branch: "CHAPTER 3 · SHAPE GAS & DUST",
+      title: "09. Sharpen Dust & Gas Filaments (Deconvolution)",
       desc: "Gently reverses atmospheric shimmer strictly inside the Starless layer so fine dust veins and core knots read more crisply.",
       why: "Running sharpening on starless data avoids carving dark ringing halos around pinpoint stars.",
       pi: "Deconvolution (RL) / BlurXTerminator",
       siril: "Richardson-Lucy Deconvolution",
       ps: "Smart Sharpen / High Pass",
       other: "Cosmic Clarity",
-      watch: "Skip this step (just leave it OFF) if your shot has heavy background grain.",
+      watch: "Leave this step OFF if your shot has heavy background grain from short exposures.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/deconvolution.html",
       learnLabel: "Sharpening nebulae with deconvolution (Siril Docs) ↗",
     },
     {
-      num: "09",
+      num: "10",
       img: "/assets/samples/steps/s09.jpg",
-      branch: "CHAPTER 3 · STARLESS BRANCH",
-      title: "09. Smooth Grain & Color Blotches (Denoise)",
-      desc: "Splits brightness (Luma) from color speckles (Chroma) across 4 to 5 detail scales, wiping away blotchy sky color while guarding sharper dust ridges.",
-      why: "Smoothing grain before stretching prevents static from being amplified along with your nebula.",
+      branch: "CHAPTER 3 · SHAPE GAS & DUST",
+      title: "10. Linear Denoise (6-Scale Chroma + Guide Luma)",
+      desc: "Uses an edge-aware blurred guide and up to 6 wavelet scales weighted by your Pollution Mask to quiet grain and color blotches before stretching.",
+      why: "Calming wide low-frequency color blotches while pixel data is linear keeps static from exploding during Step 11 stretch.",
       pi: "MLT / NoiseXTerminator",
       siril: "Wavelet / GraXpert Denoise",
       ps: "Camera Raw Noise Reduction",
       other: "GraXpert Denoise",
-      watch: "Turn on 5-Scale Color Blotch Pass and push Chrominance UV higher on short-exposure or phone photos.",
+      watch: "Raise Polluted Edge Boost on city shots so smooth bright corners calm down without blurring sharp dust cores.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/denoising.html",
       learnLabel: "Denoising without smearing faint detail (Siril Docs) ↗",
     },
     {
-      num: "10",
+      num: "11",
       img: "/assets/samples/steps/s10.jpg",
-      branch: "CHAPTER 3 · STARLESS BRANCH",
-      title: "10. Permanent Brightness Stretch (GHS)",
-      desc: "Applies a smooth hyperbolic stretch tailored for astrophotography—lifting dim clouds out of darkness while holding back bright galaxy or nebula centers.",
-      why: "Concentrates contrast right at the histogram Symmetry Point (SP) where faint nebulosity lives.",
+      branch: "CHAPTER 3 · SHAPE GAS & DUST",
+      title: "11. Permanent Brightness Stretch (GHS + Roll-Off)",
+      desc: "Applies Generalized Hyperbolic Stretch at the histogram Symmetry Point (SP) while attenuating polluted low-SNR margins via Pollution Mask roll-off.",
+      why: "Brings faint gas and spiral arms into view without turning degraded noisy horizons into colorful banding.",
       pi: "GeneralizedHyperbolicStretch (GHS)",
       siril: "Generalized Hyperbolic Stretch",
       ps: "Iterative Levels & Curves",
       other: "Statistical Stretch",
-      watch: "Leave the sky background dark charcoal (never 0 pure black) so subtle outer dust stays intact.",
+      watch: "Click Auto for balanced SP/D, and use Polluted Edge Roll-off around 0.4–0.5 under city sky glow.",
       learnUrl: "https://siril.org/tutorials/ghs/",
       learnLabel: "How Generalized Hyperbolic Stretch works (Siril) ↗",
     },
     {
-      num: "11",
+      num: "12",
+      img: "/assets/samples/steps/s10.jpg",
+      branch: "CHAPTER 3 · SHAPE GAS & DUST",
+      title: "12. Post-Stretch CIELAB Chroma Cleanup",
+      desc: "Converts the stretched image to CIELAB color space and runs 4–6 scale wavelet smoothing strictly on color channels (a*/b*), leaving luminance crisp.",
+      why: "Multi-scale chroma filtering erases 10–30px rainbow mottling left in dark lanes after stretching without losing any sharpness.",
+      pi: "MultiscaleLinearTransform (Chrominance)",
+      siril: "CIELAB Chrominance Wavelet NR",
+      ps: "Color-Only Noise Reduction",
+      other: "Darktable Color Smoothing",
+      watch: "Keep Protect Bright Cores above 0.5 so vivid nebulae keep rich saturation while dark dust lanes smooth out.",
+      learnUrl: "https://en.wikipedia.org/wiki/CIELAB_color_space",
+      learnLabel: "How CIELAB separates light & color (Wikipedia) ↗",
+    },
+    {
+      num: "13",
       img: "/assets/samples/steps/s11.jpg",
-      branch: "CHAPTER 3 · STARLESS BRANCH",
-      title: "11. Bring Out 3D Dust Depth (Local Contrast)",
-      desc: "Increases local contrast inside nebula filaments and bright galaxy cores so layered dark dust lanes pop out with natural depth.",
-      why: "After stretching, bright cores can look a bit flat—local contrast separates bright ribs from dark lanes.",
+      branch: "CHAPTER 3 · SHAPE GAS & DUST",
+      title: "13. Bring Out 3D Dust Depth (Local Contrast)",
+      desc: "Increases local contrast inside nebula filaments using CIELAB L* CLAHE while DoG star protection prevents bright stars from blooming.",
+      why: "After stretching, bright cores can look flat—star-protected CLAHE separates bright ridges from dark dust lanes.",
       pi: "LocalHistogramEqualization / HDRMT",
       siril: "CLAHE Local Contrast",
       ps: "Clarity / High-Radius USM",
       other: "Darktable Local Contrast",
-      watch: "Keep Blend Amount around 25–45% for an organic look; 100% can make noisy backgrounds feel gritty.",
+      watch: "Keep Blend Amount around 25–45% and leave Star Protection checked if Step 08 Star Removal is off.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/clahe.html",
       learnLabel: "Local histogram equalization / CLAHE (Siril Docs) ↗",
     },
     {
-      num: "12",
+      num: "14",
       img: "/assets/samples/steps/s12.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
-      title: "12. Blend Natural Stars Back In",
-      desc: "Stretches the saved Stars-Only track with color-safe Arcsinh math so warm orange and crisp blue stars retain natural cores, then blends them over the nebula.",
-      why: "Giving stars their own stretch keeps star fields delicate and colorful rather than stark white.",
+      title: "14. Blend Natural Stars Back In",
+      desc: "Stretches the saved Stars-Only track with color-safe Arcsinh math so warm orange and crisp blue stars retain natural cores, then merges them via Screen blend.",
+      why: "Giving stars their own independent stretch keeps star fields crisp and colorful instead of stark blown-out white.",
       pi: "PixelMath: ~(~starless * ~stars)",
       siril: "Star Recomposition",
       ps: "Screen Layer Blend",
       other: "StarNet++ Reblend",
-      watch: "Dial down Size Reduction or Opacity slightly in dense Milky Way fields so tiny gas filaments stay clear.",
+      watch: "Dial down Size Reduction or Opacity slightly in dense Milky Way fields so faint gas filaments stay clear.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/stars.html",
       learnLabel: "Combining starless nebulae & stars (Siril Docs) ↗",
     },
     {
-      num: "13",
+      num: "15",
+      img: "/assets/samples/steps/s14.jpg",
+      branch: "CHAPTER 4 · RETURN STARS & SAVE",
+      title: "15. SCNR Green & Magenta Cast Cleanup",
+      desc: "Suppresses residual Green camera bias or inverted Magenta light-pollution casts (especially in shadows) BEFORE boosting color vibrance.",
+      why: "Cleaning green or magenta sky casts before vibrance stops unwanted casts from getting amplified across empty sky.",
+      pi: "SCNR (Green + Inverted Magenta)",
+      siril: "Remove Green Noise",
+      ps: "HLVG / Cast Removal",
+      other: "Inverted SCNR",
+      watch: "Click Auto to measure residual green vs magenta cast automatically, and keep Shadows / Sky Only balanced.",
+      learnUrl: "https://pixinsight.com/doc/legacy/LE/21_noise_reduction/scnr/scnr.html",
+      learnLabel: "How SCNR cast removal works (PixInsight Docs) ↗",
+    },
+    {
+      num: "16",
       img: "/assets/samples/steps/s13.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
-      title: "13. Gently Lift Colors (Vibrance)",
-      desc: "Wakes up muted blues and warm dust while guarding dark shadows so empty sky doesn't pick up rainbow grain.",
-      why: "Nebulae blend ruby hydrogen, sapphire reflection dust, and golden starlight—Vibrance brings subtle tones forward.",
+      title: "16. Gently Lift Colors (Adaptive Vibrance)",
+      desc: "Wakes up muted blues and warm dust while Polluted Edge Guard and shadow protection keep noisy skies and horizon glow neutral.",
+      why: "Boosting real nebula color selectively after SCNR gives rich sapphire dust and red hydrogen with clean charcoal shadows.",
       pi: "ColorSaturation / CurvesTransformation",
       siril: "Color Saturation",
       ps: "Vibrance + Hue/Saturation",
       other: "Lightroom Color Grading",
-      watch: "Keep 'Protect Dark Sky Shadows' checked so empty space stays neutral gray.",
+      watch: "Raise Polluted Edge Guard to ~0.7 on city-sky shots so horizon glow stays muted gray.",
       learnUrl: "https://en.wikipedia.org/wiki/HSL_and_HSV",
       learnLabel: "HSL saturation vs vibrance (Wikipedia) ↗",
     },
     {
-      num: "14",
-      img: "/assets/samples/steps/s14.jpg",
-      branch: "CHAPTER 4 · RETURN STARS & SAVE",
-      title: "14. Trim Residual Green Cast (SCNR)",
-      desc: "Cleans away leftover green tint in dark dust or camera noise without dulling bright blue-green Oxygen nebulae.",
-      why: "Pure green gas is almost nonexistent in deep-sky photos—cleaning green makes warm browns and clean blues look natural.",
-      pi: "SCNR (Green, Average Neutral)",
-      siril: "Remove Green Noise",
-      ps: "HLVG (Hasta La Vista Green)",
-      other: "Green Remove",
-      watch: "Leave 'Preserve Lightness' checked on teal emission clouds like Orion or Veil Nebula.",
-      learnUrl: "https://pixinsight.com/doc/legacy/LE/21_noise_reduction/scnr/scnr.html",
-      learnLabel: "How SCNR green removal works (PixInsight Docs) ↗",
-    },
-    {
-      num: "15",
+      num: "17",
       img: "/assets/samples/steps/s15.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
-      title: "15. Final Curves, Crop & Full-Res Export",
-      desc: "Shape final contrast with interactive RGB/Luminance curves, crop stacking borders, compare Before vs After with Wipe (W), and export 16-bit TIFF, PNG, XISF, or JPEG.",
+      title: "17. Final Curves, Crop & Full-Res Export",
+      desc: "Shape final contrast with interactive RGB/Luminance curves, fine-crop/rotate, compare Before vs After with Wipe (W), and export 16-bit TIFF, PNG, XISF, or JPEG.",
       why: "16-bit TIFF or PNG keeps smooth tonal gradients intact for printing or sharing.",
       pi: "CurvesTransformation + DynamicCrop",
       siril: "Curves / Crop / Save",
@@ -373,8 +403,8 @@
     const nextBtn = document.getElementById("step_next_btn");
 
     const selectStep = (idx) => {
-      activeIdx = Math.max(0, Math.min(STEPS_0_15.length - 1, idx));
-      const meta = STEPS_0_15[activeIdx];
+      activeIdx = Math.max(0, Math.min(STEPS_0_17.length - 1, idx));
+      const meta = STEPS_0_17[activeIdx];
       rail.querySelectorAll(".step-num-btn").forEach((btn) => {
         btn.classList.toggle("is-active", Number(btn.getAttribute("data-step")) === activeIdx);
       });
@@ -408,12 +438,12 @@
 
     if (prevBtn) {
       prevBtn.addEventListener("click", () => {
-        selectStep((activeIdx + STEPS_0_15.length - 1) % STEPS_0_15.length);
+        selectStep((activeIdx + STEPS_0_17.length - 1) % STEPS_0_17.length);
       });
     }
     if (nextBtn) {
       nextBtn.addEventListener("click", () => {
-        selectStep((activeIdx + 1) % STEPS_0_15.length);
+        selectStep((activeIdx + 1) % STEPS_0_17.length);
       });
     }
 
@@ -563,7 +593,7 @@
           runner: "HaLRGB (Luminance + R/G/B + Hα blend)",
           why: "Monochrome sensors capture emission lines using 100% of photosites with zero Bayer efficiency loss, cutting cleanly through city light and Moonlight.",
           avoid: "Broadband CLS/UHC filters — dedicated LRGB or narrowband isolates far better on mono sensors.",
-          steps: "Step 04 RBF Background -> Step 07 Starless Fork -> Step 13 Vibrance -> Step 14 SCNR Green Cast.",
+          steps: "Step 05 RBF Background -> Step 08 Starless Fork -> Step 15 SCNR -> Step 16 Vibrance.",
         };
       }
       if (target === "reflection" || target === "galaxy") {
@@ -572,7 +602,7 @@
           runner: target === "galaxy" ? "LRGB + Optional 7nm Hα for star-forming knots" : "Deep Luminance (L) + RGB",
           why: "Galaxies, spiral dust lanes, and reflection nebulae emit continuous starlight spectra — a wide Luminance channel captures 3x photon throughput for sharp structure.",
           avoid: "Pure SHO narrowband — it strips continuum reflection dust and warps natural galaxy core colors.",
-          steps: "Step 04 Thin-Plate RBF -> Step 06 Star White-Reference Calibration -> Step 10 GHS Stretch -> Step 11 CIELAB CLAHE.",
+          steps: "Step 05 Thin-Plate RBF -> Step 07 Star White-Reference Calibration -> Step 11 GHS Stretch -> Step 13 CIELAB CLAHE.",
         };
       }
       return {
@@ -580,7 +610,7 @@
         runner: "Add OIII 5nm next for bi-color / SHO emission nebulae",
         why: "LRGB handles galaxies, clusters, and dust under darker nights while Hα unlocks bright emission nebulae even during half-moon.",
         avoid: "Un-parfocal off-brand filters that force large refocus offsets between channels.",
-        steps: "Step 04 RBF Background -> Step 06 Color Calibration -> Step 08 Deconvolution -> Step 12 Star Recomposition.",
+        steps: "Step 05 RBF Background -> Step 07 Color Calibration -> Step 09 Deconvolution -> Step 14 Star Recomposition.",
       };
     }
 
@@ -596,7 +626,7 @@
           sky === "dark"
             ? "Ultra-narrow 3nm below f/3 optics (use 5–7nm or f/2 pre-shifted to prevent bandpass shift)."
             : "Broadband CLS filters under white LED streetlights — dual-band gives 4–8x stronger nebula SNR.",
-        steps: "Step 04 RBF Background -> Step 07 512x512 Starless Fork -> Step 12 Arcsinh Star Merge -> Step 14 SCNR.",
+        steps: "Step 05 RBF Background -> Step 08 Starless Fork -> Step 12 Chroma NR -> Step 14 Star Merge -> Step 15 SCNR.",
       };
     }
 
@@ -605,11 +635,11 @@
         primary: "UV/IR Cut (Luminance Only — No Color Cast)",
         runner:
           sky === "city"
-            ? "Short broadband subs + Step 04 RBF Extraction (plus UV/IR Cut)"
+            ? "Short broadband subs + Step 05 RBF Extraction (plus UV/IR Cut)"
             : "Stock DSLR built-in filter / dedicated UV/IR Cut on cooled OSC",
         why: "Broadband reflection dust (M45, Iris, Rho Ophiuchi) and galaxies radiate across the whole visible spectrum — notch filters block real dust signal and skew hues.",
         avoid: "Dual-Band or UHC/CLS filters on galaxies or brown dust — they attenuate continuum light severely.",
-        steps: "Step 04 Auto-Sample RBF Subtraction -> Step 06 Star Color Calibration -> Step 10 GHS Stretch -> Step 13 Warm Dust / Blue Reflection Boost.",
+        steps: "Step 05 Auto-Sample RBF Subtraction -> Step 07 Color Calibration -> Step 11 GHS Stretch -> Step 16 Warm Dust / Blue Reflection Boost.",
       };
     }
 
@@ -621,7 +651,7 @@
       runner: "Tri-Band Multi-Line for mixed Milky Way emission fields",
       why: "Two dedicated filters cover 95% of astrophotography: UV/IR Cut keeps natural galaxy and dust colors true, while Dual-Band unlocks emission nebulae from bright skies.",
       avoid: "Single 'do-everything' CLS light-pollution glass — modern white LED streetlights pass right through CLS orange/blue gaps.",
-      steps: "Step 03 Unlinked STF Inspect -> Step 04 Background Extraction -> Step 06 Color Balance -> Step 15 Spline Curves.",
+      steps: "Step 03 Unlinked STF Inspect -> Step 05 Background Extraction -> Step 07 Color Balance -> Step 17 Spline Curves.",
     };
   }
 

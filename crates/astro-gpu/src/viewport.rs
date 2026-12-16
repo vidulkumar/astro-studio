@@ -419,7 +419,7 @@ impl CallbackTrait for AstroViewportCallback {
                 res.before_size[0] as f32,
                 res.before_size[1] as f32,
                 self.compare.channel_mode as u32 as f32,
-                0.0,
+                fin.scnr_shadow_only,
             ],
             finishing_vib: [
                 fin.vibrance,

@@ -156,7 +156,7 @@ impl AstroStudioApp {
 
     pub fn export_current_full_res(&mut self, format: ExportFormat, ctx: &egui::Context) {
         let eval_step = self.effective_eval_step();
-        if eval_step.number() >= 10 && self.params.ghs.enabled {
+        if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();
         }
         let Some(full) = &self.full_image else {

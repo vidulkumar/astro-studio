@@ -190,28 +190,18 @@ fn apply_vibrance_gpu(rgb: vec3<f32>, protect_shadows: bool) -> vec3<f32> {
     return hsl_to_rgb_vec(hsl);
 }
 
-fn apply_scnr_gpu(rgb: vec3<f32>, preserve_lightness: bool) -> vec3<f32> {
-    let amount = clamp(u.finishing_scnr.x, 0.0, 1.0);
-    if amount <= 1e-5 {
-        return rgb;
-    }
-    let chan = i32(round(u.finishing_scnr.y));
-    let method = i32(round(u.finishing_scnr.z));
-
-    var a = rgb.r;
-    var b = rgb.b;
-    var target_val = rgb.g;
-    if chan == 0 {
-        a = rgb.g; b = rgb.b; target_val = rgb.r;
-    } else if chan == 2 {
-        a = rgb.r; b = rgb.g; target_val = rgb.b;
-    }
-
+fn clamp_scnr_chan(rgb: vec3<f32>, chan: i32, a: f32, b: f32, method: i32, amount: f32) -> vec3<f32> {
     var mask = 0.5 * (a + b);
     if method == 1 {
         mask = max(a, b);
     } else if method == 2 {
         mask = min(a, b);
+    }
+    var target_val = rgb.g;
+    if chan == 0 {
+        target_val = rgb.r;
+    } else if chan == 2 {
+        target_val = rgb.b;
     }
     if target_val <= mask {
         return rgb;
@@ -225,12 +215,44 @@ fn apply_scnr_gpu(rgb: vec3<f32>, preserve_lightness: bool) -> vec3<f32> {
     } else {
         out.b = next_val;
     }
+    return out;
+}
+
+fn apply_scnr_gpu(rgb: vec3<f32>, preserve_lightness: bool) -> vec3<f32> {
+    let base_amount = clamp(u.finishing_scnr.x, 0.0, 1.0);
+    if base_amount <= 1e-5 {
+        return rgb;
+    }
+    let lum0 = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+    let shadow_only = clamp(u.overlay_meta.w, 0.0, 1.0);
+    let shadow_weight = 1.0 - shadow_only * smoothstep(0.18, 0.58, lum0);
+    let amount = clamp(base_amount * shadow_weight, 0.0, 1.0);
+    if amount <= 1e-5 {
+        return rgb;
+    }
+
+    let chan = i32(round(u.finishing_scnr.y));
+    let method = i32(round(u.finishing_scnr.z));
+
+    var out = rgb;
+    if chan == 0 {
+        out = clamp_scnr_chan(rgb, 0, rgb.g, rgb.b, method, amount);
+    } else if chan == 1 {
+        out = clamp_scnr_chan(rgb, 1, rgb.r, rgb.b, method, amount);
+    } else if chan == 2 {
+        out = clamp_scnr_chan(rgb, 2, rgb.r, rgb.g, method, amount);
+    } else {
+        let inv = vec3<f32>(1.0) - rgb;
+        let clamped_inv = clamp_scnr_chan(inv, 1, inv.r, inv.b, method, amount);
+        out = clamp(vec3<f32>(1.0) - clamped_inv, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
 
     if preserve_lightness {
-        let l0 = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
         let l1 = 0.2126 * out.r + 0.7152 * out.g + 0.0722 * out.b;
-        if l1 > 1e-6 && l0 > l1 {
-            out = clamp(out * min(l0 / l1, 2.2), vec3<f32>(0.0), vec3<f32>(1.0));
+        if l1 > 1e-6 && lum0 > l1 {
+            out = clamp(out * min(lum0 / l1, 2.2), vec3<f32>(0.0), vec3<f32>(1.0));
+        } else if lum0 > 1e-6 && l1 > lum0 && chan == 3 {
+            out = clamp(out * max(lum0 / l1, 0.45), vec3<f32>(0.0), vec3<f32>(1.0));
         }
     }
     return out;
@@ -360,11 +382,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         }
 
         let flags = u32(round(u.finishing_scnr.w));
-        if (flags & 1u) != 0u {
-            rgb = apply_vibrance_gpu(rgb, (flags & 2u) != 0u);
-        }
         if (flags & 4u) != 0u {
             rgb = apply_scnr_gpu(rgb, (flags & 8u) != 0u);
+        }
+        if (flags & 1u) != 0u {
+            rgb = apply_vibrance_gpu(rgb, (flags & 2u) != 0u);
         }
         if (flags & 16u) != 0u {
             rgb = apply_final_gpu(rgb);

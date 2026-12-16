@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use astro_core::{
     BayerPattern, DagPipelineCache, PipelineStep, apply_preset_ghs_profile, apply_stf_cpu,
-    compute_auto_stf, compute_stats, debayer_bilinear, suggest_auto_ghs,
+    compute_auto_stf, compute_stats, debayer_bilinear,
 };
 use astro_gpu::LiveFinishingConfig;
 use astro_io::encode_fits_u16;
@@ -23,10 +23,10 @@ impl AstroStudioApp {
         let prev_enabled = self.params.ghs.enabled;
         if let Some(dag) = &mut self.proxy_dag {
             dag.ensure_up_to(&self.params, PipelineStep::Denoise);
-            let denoise_stats = compute_stats(
-                dag.image_for_step_with_params(PipelineStep::Denoise, &self.params),
-            );
-            self.params.ghs = suggest_auto_ghs(&denoise_stats);
+            let dn_img = dag.image_for_step_with_params(PipelineStep::Denoise, &self.params);
+            let mask = dag.active_pollution_mask(&self.params);
+            let (ghs, _) = astro_core::auto_tune::auto_ghs(dn_img, mask);
+            self.params.ghs = ghs;
             if let Some(preset_id) = self.active_preset {
                 apply_preset_ghs_profile(preset_id, &mut self.params.ghs);
             }
@@ -35,36 +35,50 @@ impl AstroStudioApp {
         self.pending_auto_ghs = false;
     }
 
+    fn has_active_pollution_vibrance(&self) -> bool {
+        self.params.background.enabled
+            && self.params.vibrance.pollution_guard > 1e-4
+            && self
+                .proxy_dag
+                .as_ref()
+                .and_then(|d| d.active_pollution_mask(&self.params))
+                .is_some_and(|m| m.is_active())
+    }
+
     pub fn is_live_gpu_finishing_active(&self) -> bool {
-        matches!(
-            self.effective_eval_step(),
-            PipelineStep::Vibrance
-                | PipelineStep::ColourNeutralization
-                | PipelineStep::FinalAdjustment
-        ) && self.params.final_adjust.crop_rotate.is_identity()
+        let step = self.effective_eval_step();
+        if !self.params.final_adjust.crop_rotate.is_identity() {
+            return false;
+        }
+        match step {
+            PipelineStep::ColourNeutralization | PipelineStep::FinalAdjustment => true,
+            PipelineStep::Vibrance => !self.has_active_pollution_vibrance(),
+            _ => false,
+        }
     }
 
     pub fn live_finishing_config(&self) -> LiveFinishingConfig {
         if !self.is_live_gpu_finishing_active() {
             return LiveFinishingConfig::default();
         }
-        let step_num = self.effective_eval_step().number();
+        let step = self.effective_eval_step();
         let vib = &self.params.vibrance;
         let scnr = &self.params.scnr;
         let fa = &self.params.final_adjust;
         LiveFinishingConfig {
-            vibrance_enabled: step_num >= 13 && vib.enabled,
+            vibrance_enabled: step == PipelineStep::Vibrance && vib.enabled,
             vibrance: vib.vibrance,
             saturation: vib.saturation,
             cool_boost: vib.cool_boost,
             warm_boost: vib.warm_boost,
             protect_shadows: vib.protect_shadows,
-            scnr_enabled: step_num >= 14 && scnr.enabled,
+            scnr_enabled: step == PipelineStep::ColourNeutralization && scnr.enabled,
             scnr_amount: scnr.amount,
             scnr_channel: scnr.channel.as_u32(),
             scnr_method: scnr.method.as_u32(),
+            scnr_shadow_only: scnr.shadow_only,
             preserve_lightness: scnr.preserve_lightness,
-            final_enabled: step_num >= 15 && fa.enabled,
+            final_enabled: step == PipelineStep::FinalAdjustment && fa.enabled,
             black_clip: fa.black_clip,
             white_clip: fa.white_clip,
             gamma: fa.gamma,
@@ -78,28 +92,20 @@ impl AstroStudioApp {
 
     pub fn refresh_active_stage(&mut self, mark_thumbnails_dirty: bool) {
         let eval_step = self.effective_eval_step();
-        if eval_step.number() >= 10 && self.params.ghs.enabled {
+        if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();
         }
         let live_finishing = self.is_live_gpu_finishing_active();
-        let ensure_step = if live_finishing {
-            PipelineStep::StarRecomposition
-        } else {
-            eval_step
-        };
         let Some(dag) = &mut self.proxy_dag else {
             return;
         };
 
         let (stats, mut stf_params) = dag.stats_and_stf_for_step(&self.params, eval_step);
         let stats_clone = stats.clone();
-        if live_finishing {
-            dag.ensure_up_to(&self.params, ensure_step);
-        }
 
         // Update Before-reference texture/STF for Split Wipe and Blink comparisons.
         match self.compare_ref {
-            CompareReference::PreviousStep if eval_step.number() >= 4 => {
+            CompareReference::PreviousStep if eval_step.is_processing_stage() => {
                 let prev_step = self.params.previous_enabled_step(eval_step);
                 let prev_img = dag.image_before_step_with_params(eval_step, &self.params);
                 let prev_stats = compute_stats(prev_img);
@@ -130,10 +136,15 @@ impl AstroStudioApp {
         }
 
         let tex_img = if live_finishing {
-            let base = dag
-                .star_recompose_result()
-                .map(|r| &r.image)
-                .unwrap_or_else(|| dag.source());
+            let base = match eval_step {
+                PipelineStep::ColourNeutralization => {
+                    dag.image_for_step_with_params(PipelineStep::StarRecomposition, &self.params)
+                }
+                PipelineStep::Vibrance => {
+                    dag.image_for_step_with_params(PipelineStep::ColourNeutralization, &self.params)
+                }
+                _ => dag.image_for_step_with_params(PipelineStep::Vibrance, &self.params),
+            };
             let base_stats = compute_stats(base);
             stf_params = compute_auto_stf(&base_stats, &self.params.stf);
             base
@@ -204,7 +215,7 @@ impl AstroStudioApp {
 
         let thumb_edge = if is_compact { 220 } else { 300 };
         if let Some(step) = self.pending_thumbnails.pop() {
-            if step.number() >= 10 && self.params.ghs.enabled {
+            if step.is_non_linear() && self.params.ghs.enabled {
                 self.ensure_auto_ghs_computed();
             }
             if let Some(dag) = &mut self.proxy_dag {

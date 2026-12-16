@@ -3,10 +3,14 @@ mod finishing;
 mod linear;
 mod stretch;
 
-use astro_core::{BayerPattern, DiagnosticSeverity, PipelineStep, PresetId, preset_info, step_guide};
+use astro_core::{
+    BayerPattern, DiagnosticSeverity, PipelineStep, PresetId, control_hint, preset_info,
+    step_guide,
+};
 use egui::{RichText, Stroke};
 
 use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
+use crate::theme::ThemeTokens;
 
 pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -56,7 +60,8 @@ pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 }
 
 /// Shared step controls renderer used by desktop inspector and mobile Adjust drawer.
-/// Renders the unified Apply checkbox bar above Steps 3..15 and auto-enables a skipped step when edited.
+/// Renders the unified Apply checkbox bar + Auto + Tips toggle, "Aim for" target box,
+/// and auto-enables a skipped step when its controls are edited.
 pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let theme = app.theme();
     let step = app.active_step;
@@ -64,58 +69,162 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     if !step.is_active_current() {
         render_upcoming_step_card(app, ui);
         ui.separator();
-        if linear::render_stf(app, ui) {
+        if linear::render_stf(
+            app,
+            ui,
+            TipContext {
+                show: app.show_control_tips,
+                theme,
+            },
+        ) {
             app.refresh_active_stage(true);
         }
         return;
     }
 
-    if step.number() >= 3 {
-        let mut enabled = app.params.is_step_enabled(step);
-        let mut toggled = false;
-        ui.horizontal(|ui| {
-            let label = format!("Apply Step {} ({})", step.number(), step.short_name());
+    let mut auto_clicked = false;
+    let mut toggled = false;
+    ui.horizontal(|ui| {
+        if step.number() >= 3 {
+            let mut enabled = app.params.is_step_enabled(step);
+            let label = format!("Apply Step {}", step.number());
             let chk = ui.checkbox(&mut enabled, label);
             app.ui_probe.record_rect("step_enable_chk", chk.rect);
             toggled = chk.changed();
-
-            let (badge_txt, badge_col) = if enabled {
-                ("ON", theme.success)
-            } else {
-                ("OFF · skipped", theme.text_muted)
-            };
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.available_width() > 70.0 {
-                    ui.label(RichText::new(badge_txt).small().strong().color(badge_col));
-                }
-            });
-        });
-        if toggled {
-            app.toggle_step_enabled(step);
+        } else {
+            ui.label(
+                RichText::new("Step 1 Source")
+                    .small()
+                    .strong()
+                    .color(theme.text_secondary),
+            );
         }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let tips_btn = ui
+                .selectable_label(app.show_control_tips, RichText::new("Tips").small())
+                .on_hover_text("Show plain-English notes directly beneath every control");
+            app.ui_probe.record_rect("control_tips_toggle", tips_btn.rect);
+            if tips_btn.clicked() {
+                app.show_control_tips = !app.show_control_tips;
+            }
+
+            if step.number() >= 3 {
+                let auto_btn = ui
+                    .small_button(RichText::new("Auto").strong().color(theme.accent))
+                    .on_hover_text("Measure this frame and apply recommended settings for this step");
+                app.ui_probe.record_rect("step_auto_btn", auto_btn.rect);
+                if auto_btn.clicked() {
+                    auto_clicked = true;
+                }
+            }
+        });
+    });
+
+    if toggled {
+        app.toggle_step_enabled(step);
     }
 
-    let dirty = match step {
-        PipelineStep::SingleExposure => linear::render_single_exposure(app, ui, ctx),
-        PipelineStep::BackgroundExtraction => linear::render_background(app, ui),
-        PipelineStep::StarCorrection => linear::render_star_correction(app, ui),
-        PipelineStep::ColourCalibration => linear::render_color_cal(app, ui),
-        PipelineStep::StarRemoval => ai_steps::render_star_removal(app, ui, ctx),
-        PipelineStep::Deconvolution => linear::render_deconvolution(app, ui),
-        PipelineStep::Denoise => ai_steps::render_denoise(app, ui, ctx),
-        PipelineStep::StretchGhs => stretch::render_ghs(app, ui),
-        PipelineStep::LocalContrast => stretch::render_local_contrast(app, ui),
-        PipelineStep::StarRecomposition => ai_steps::render_star_recompose(app, ui),
-        PipelineStep::Vibrance => finishing::render_vibrance(app, ui),
-        PipelineStep::ColourNeutralization => finishing::render_scnr(app, ui),
-        PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, ctx),
-        _ => linear::render_stf(app, ui),
+    let guide = step_guide(step);
+    ui.add_space(3.0);
+    egui::Frame::NONE
+        .fill(theme.bg_card)
+        .stroke(Stroke::new(1.0, theme.border_subtle))
+        .corner_radius(egui::CornerRadius::same(5))
+        .inner_margin(egui::Margin::symmetric(8, 5))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Aim for:").small().strong().color(theme.accent));
+                ui.label(RichText::new(guide.aim_for).small().color(theme.text_primary));
+            });
+        });
+    ui.add_space(4.0);
+
+    let tips = TipContext {
+        show: app.show_control_tips,
+        theme,
     };
 
-    if dirty {
+    let dirty = match step {
+        PipelineStep::SingleExposure => linear::render_single_exposure(app, ui, ctx, tips),
+        PipelineStep::LinearCrop => linear::render_linear_crop(app, ui, tips),
+        PipelineStep::BackgroundExtraction => linear::render_background(app, ui, tips),
+        PipelineStep::StarCorrection => linear::render_star_correction(app, ui, tips),
+        PipelineStep::ColourCalibration => linear::render_color_cal(app, ui, tips),
+        PipelineStep::StarRemoval => ai_steps::render_star_removal(app, ui, ctx, tips),
+        PipelineStep::Deconvolution => linear::render_deconvolution(app, ui, tips),
+        PipelineStep::Denoise => ai_steps::render_denoise(app, ui, ctx, tips),
+        PipelineStep::StretchGhs => stretch::render_ghs(app, ui, tips),
+        PipelineStep::ChromaCleanup => ai_steps::render_chroma_cleanup(app, ui, tips),
+        PipelineStep::LocalContrast => stretch::render_local_contrast(app, ui, tips),
+        PipelineStep::StarRecomposition => ai_steps::render_star_recompose(app, ui, tips),
+        PipelineStep::ColourNeutralization => finishing::render_scnr(app, ui, tips),
+        PipelineStep::Vibrance => finishing::render_vibrance(app, ui, tips),
+        PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, ctx, tips),
+        _ => linear::render_stf(app, ui, tips),
+    };
+
+    if auto_clicked {
+        app.auto_tune_active_step();
+    } else if dirty {
         app.mark_step_edited(step);
         app.refresh_active_stage(true);
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct TipContext {
+    pub show: bool,
+    pub theme: ThemeTokens,
+}
+
+impl TipContext {
+    pub(super) fn slider(
+        self,
+        ui: &mut egui::Ui,
+        slider: egui::Slider<'_>,
+        hint_key: &str,
+    ) -> egui::Response {
+        let hint = control_hint(hint_key);
+        let resp = ui.add(slider.clamping(egui::SliderClamping::Edits));
+        let resp = if hint.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(hint)
+        };
+        if self.show && !hint.is_empty() {
+            control_hint_line(ui, hint, self.theme);
+        }
+        resp
+    }
+
+    pub(super) fn checkbox(
+        self,
+        ui: &mut egui::Ui,
+        checked: &mut bool,
+        label: &str,
+        hint_key: &str,
+    ) -> egui::Response {
+        let hint = control_hint(hint_key);
+        let resp = ui.checkbox(checked, label);
+        let resp = if hint.is_empty() {
+            resp
+        } else {
+            resp.on_hover_text(hint)
+        };
+        if self.show && !hint.is_empty() {
+            control_hint_line(ui, hint, self.theme);
+        }
+        resp
+    }
+}
+
+pub(super) fn control_hint_line(ui: &mut egui::Ui, hint: &str, theme: ThemeTokens) {
+    if hint.is_empty() {
+        return;
+    }
+    ui.label(RichText::new(hint).small().color(theme.text_muted));
 }
 
 pub fn render_software_equivalents(app: &AstroStudioApp, ui: &mut egui::Ui) {
@@ -154,7 +263,7 @@ fn software_row(
     ui: &mut egui::Ui,
     name: &str,
     tool: &str,
-    theme: crate::theme::ThemeTokens,
+    theme: ThemeTokens,
 ) {
     ui.horizontal_wrapped(|ui| {
         ui.label(

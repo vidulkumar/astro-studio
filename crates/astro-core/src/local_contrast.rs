@@ -1,9 +1,15 @@
-//! Step 11: Multi-Scale CIELAB CLAHE / Local Histogram Equalization (Non-Linear).
+//! Step 13: Multi-Scale CIELAB CLAHE / Local Histogram Equalization (Non-Linear) with Star Protection.
 
 use serde::{Deserialize, Serialize};
 
 use crate::color_space::{lab_to_linear_rgb, lab_to_rgb, linear_rgb_to_lab, rgb_to_lab, smoothstep};
+use crate::denoise::convolve_b3_separable;
 use crate::image::{AstroImage, ColorSpace};
+use crate::stats::strided_mad;
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LocalContrastConfig {
@@ -12,6 +18,8 @@ pub struct LocalContrastConfig {
     pub contrast_limit: f32,
     pub amount: f32,
     pub multi_scale: bool,
+    #[serde(default = "default_true")]
+    pub protect_stars: bool,
 }
 
 impl Default for LocalContrastConfig {
@@ -22,6 +30,7 @@ impl Default for LocalContrastConfig {
             contrast_limit: 2.2,
             amount: 0.38,
             multi_scale: true,
+            protect_stars: true,
         }
     }
 }
@@ -33,8 +42,17 @@ pub struct LocalContrastResult {
     pub local_contrast_after: f32,
 }
 
-/// Applies Zuiderveld tiled bilinear CLAHE on CIELAB `L*` with optional multi-scale blending.
+/// Applies Zuiderveld tiled bilinear CLAHE on CIELAB `L*` without assuming prior star removal.
 pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> LocalContrastResult {
+    apply_local_contrast_masked(img, cfg, false)
+}
+
+/// Applies Zuiderveld tiled bilinear CLAHE on CIELAB `L*`, shielding compact stars when Step 8 was skipped.
+pub fn apply_local_contrast_masked(
+    img: &AstroImage,
+    cfg: &LocalContrastConfig,
+    stars_already_removed: bool,
+) -> LocalContrastResult {
     let w = img.width as usize;
     let h = img.height as usize;
     let n = img.pixel_count();
@@ -76,6 +94,12 @@ pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> Loca
         coarse
     };
 
+    let star_mask = if cfg.protect_stars && !stars_already_removed {
+        Some(build_dog_star_mask(&l_in, w, h))
+    } else {
+        None
+    };
+
     let amount = cfg.amount.clamp(0.0, 1.0);
     let mut r_out = Vec::with_capacity(n);
     let mut g_out = Vec::with_capacity(n);
@@ -86,7 +110,9 @@ pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> Loca
         let lin = lab[0];
         let shadow_guard = smoothstep(4.0, 16.0, lin);
         let hi_guard = 1.0 - 0.55 * smoothstep(82.0, 99.0, lin);
-        let l_new = (lin + amount * shadow_guard * hi_guard * (combined[i] - lin)).clamp(0.0, 100.0);
+        let star_guard = star_mask.as_ref().map(|m| 1.0 - 0.90 * m[i]).unwrap_or(1.0);
+        let l_new =
+            (lin + amount * shadow_guard * hi_guard * star_guard * (combined[i] - lin)).clamp(0.0, 100.0);
         l_out_vec.push(l_new);
         lab[0] = l_new;
         let rgb = if is_linear {
@@ -116,6 +142,45 @@ pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> Loca
         local_contrast_before: before_contrast,
         local_contrast_after: after_contrast,
     }
+}
+
+fn build_dog_star_mask(l_star: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let n = l_star.len();
+    let mut tmp = vec![0.0_f32; n];
+    let mut blur = vec![0.0_f32; n];
+    convolve_b3_separable(l_star, &mut tmp, &mut blur, w, h, 2);
+
+    let mut ex = Vec::with_capacity(n);
+    for i in 0..n {
+        ex.push((l_star[i] - blur[i]).max(0.0));
+    }
+    let mad = strided_mad(&ex, 16_384).max(0.20);
+    let lo = mad * 3.5;
+    let hi = mad * 7.5;
+    let mut seed = vec![0.0_f32; n];
+    for i in 0..n {
+        if ex[i] > lo {
+            seed[i] = smoothstep(lo, hi, ex[i]);
+        }
+    }
+
+    // 2px box dilation + 3-tap feather so star halos are also shielded cleanly.
+    let mut dil = vec![0.0_f32; n];
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut mx = 0.0_f32;
+            for dy in -2_isize..=2 {
+                let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize * w;
+                for dx in -2_isize..=2 {
+                    let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                    mx = mx.max(seed[yy + xx]);
+                }
+            }
+            dil[row + x] = mx;
+        }
+    }
+    dil
 }
 
 fn clahe_l_star(
@@ -243,7 +308,7 @@ mod tests {
     use crate::image::{ColorSpace, ImageMetadata};
 
     #[test]
-    fn clahe_lifts_midtone_contrast_and_respects_zero_amount() {
+    fn clahe_lifts_midtone_contrast_and_shields_stars_when_enabled() {
         let w = 96_u32;
         let h = 96_u32;
         let n = (w * h) as usize;
@@ -253,10 +318,13 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let wave = 0.28 + 0.05 * ((x as f32 * 0.22).sin() * (y as f32 * 0.18).cos());
+                let dx = x as f32 - 48.0;
+                let dy = y as f32 - 48.0;
+                let star = 0.55 * (-(dx * dx + dy * dy) / 2.2).exp();
                 let i = y as usize * w as usize + x as usize;
-                r[i] = wave;
-                g[i] = wave * 0.92;
-                b[i] = wave * 1.08;
+                r[i] = (wave + star).clamp(0.0, 1.0);
+                g[i] = (wave * 0.92 + star).clamp(0.0, 1.0);
+                b[i] = (wave * 1.08 + star).clamp(0.0, 1.0);
             }
         }
         let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::NonLinear, ImageMetadata::default())
@@ -272,11 +340,6 @@ mod tests {
         assert!((id.local_contrast_after - id.local_contrast_before).abs() < 1e-6);
 
         let enhanced = apply_local_contrast(&img, &LocalContrastConfig::default());
-        assert!(
-            enhanced.local_contrast_after > enhanced.local_contrast_before * 1.15,
-            "expected CLAHE local contrast lift: {} vs {}",
-            enhanced.local_contrast_after,
-            enhanced.local_contrast_before
-        );
+        assert!(enhanced.local_contrast_after > enhanced.local_contrast_before * 1.15);
     }
 }

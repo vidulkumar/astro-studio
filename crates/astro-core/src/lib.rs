@@ -1,6 +1,8 @@
-//! Core planar image buffers, Bayer debayering, statistics, STF, and Phase 1–4 branching DAG algorithms.
+//! Core planar image buffers, Bayer debayering, statistics, STF, and 17-step branching DAG algorithms.
 
+pub mod auto_tune;
 pub mod background;
+pub mod chroma_cleanup;
 pub mod color_cal;
 pub mod color_space;
 pub mod dag;
@@ -12,6 +14,7 @@ pub mod final_adjust;
 pub mod ghs;
 pub mod guide;
 pub mod image;
+pub mod linear_crop;
 pub mod local_contrast;
 pub mod parallel;
 pub mod params;
@@ -26,23 +29,33 @@ pub mod stats;
 pub mod stf;
 pub mod vibrance;
 
+pub use auto_tune::auto_tune_step;
 pub use background::{
-    BackgroundConfig, BackgroundMode, BackgroundResult, BgSample, SurfaceModel, extract_background,
+    BackgroundConfig, BackgroundMode, BackgroundResult, BgSample, PollutionMask, SurfaceModel,
+    extract_background,
 };
+pub use chroma_cleanup::{ChromaCleanupConfig, ChromaCleanupResult, apply_chroma_cleanup};
 pub use color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
 pub use dag::{DagPipelineCache, PipelineParams, StageMetric, process_pipeline};
 pub use debayer::{debayer_bilinear, debayer_bilinear_rows, debayer_superpixel_2x2_rows};
 pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
-pub use denoise::{DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets};
+pub use denoise::{
+    DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets, denoise_wavelets_with_mask,
+};
 pub use diagnostics::{DiagnosticSeverity, ImageDiagnostic, diagnose_image};
 pub use final_adjust::{
     CropRotateConfig, CurveChannel, FinalAdjustConfig, SplineCurve, apply_final_adjustment,
     build_combined_curve_lut_rgba,
 };
-pub use ghs::{GhsConfig, apply_ghs, ghs_scalar, sample_ghs_curve, suggest_auto_ghs};
-pub use guide::{STEP_GUIDES, StepSoftwareMap, step_guide};
+pub use ghs::{GhsConfig, apply_ghs, apply_ghs_with_mask, ghs_scalar, sample_ghs_curve, suggest_auto_ghs};
+pub use guide::{STEP_GUIDES, StepSoftwareMap, control_hint, step_guide};
 pub use image::{AstroImage, BayerPattern, ColorSpace, CoreError, ImageMetadata};
-pub use local_contrast::{LocalContrastConfig, LocalContrastResult, apply_local_contrast};
+pub use linear_crop::{
+    LinearCropConfig, LinearCropResult, apply_linear_crop, detect_black_borders,
+};
+pub use local_contrast::{
+    LocalContrastConfig, LocalContrastResult, apply_local_contrast, apply_local_contrast_masked,
+};
 pub use pipeline::{Branch, PipelinePhase, PipelineStep};
 pub use presets::{
     PRESETS, PresetId, ProcessingPreset, apply_preset_ghs_profile, build_preset_params,
@@ -63,4 +76,6 @@ pub use stats::{
     ChannelStats, ImageStats, compute_stats, median_in_place, strided_mad, strided_median,
 };
 pub use stf::{StfChannelParams, StfConfig, StfParams, apply_stf_cpu, compute_auto_stf, mtf};
-pub use vibrance::{VibranceConfig, apply_vibrance, apply_vibrance_pixel};
+pub use vibrance::{
+    VibranceConfig, apply_vibrance, apply_vibrance_pixel, apply_vibrance_with_mask,
+};

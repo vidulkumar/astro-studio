@@ -232,6 +232,7 @@ fn e2e_steps13_to_15_finishing_and_exports() {
             method: ScnrMethod::AverageNeutral,
             amount: 1.0,
             preserve_lightness: false,
+            ..Default::default()
         },
     );
     for i in 0..scnr.image.pixel_count() {
@@ -308,7 +309,7 @@ fn e2e_phase3_full_11step_progression_contact_sheet() {
                 PipelineStep::SingleExposure => {
                     dag.image_for_step(PipelineStep::SingleExposure, false).clone()
                 }
-                s if s.number() < 10 => render_stf_view(
+                s if !s.is_non_linear() => render_stf_view(
                     dag.image_for_step(s, false),
                     &params.stf,
                 ),

@@ -428,7 +428,7 @@ impl ExportJob {
             .iter()
             .copied()
             .filter(|s| {
-                s.number() >= 4
+                s.is_processing_stage()
                     && s.number() <= target_step.number()
                     && params.is_step_enabled(*s)
             })

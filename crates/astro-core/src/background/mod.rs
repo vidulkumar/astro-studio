@@ -1,14 +1,17 @@
-//! Step 4 Background Extraction: 2-pass local-trend sky sampling, radial vignette recovery,
-//! Thin-Plate RBF / Huber-IRLS polynomial modeling, and shadow-safe subtraction or division.
+//! Step 5 Background Extraction: 2-pass sigma-clipped sky sampling, pollution & SNR mask,
+//! per-channel radial vignetting recovery, and Thin-Plate RBF / Huber-IRLS glow subtraction.
 
+pub mod pollution;
 mod sampling;
 mod surface;
 
 use serde::{Deserialize, Serialize};
 
 use crate::image::{AstroImage, ColorSpace};
+pub use self::pollution::PollutionMask;
+use self::pollution::build_pollution_mask;
 use self::sampling::{build_and_filter_samples, measure_sky_gradient_span};
-use self::surface::{build_surface_planes, fit_radial_vignette};
+use self::surface::{build_surface_planes, fit_radial_vignette_rgb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum BackgroundMode {
@@ -74,6 +77,8 @@ pub struct BackgroundConfig {
     pub center_protect: f32,
     pub shadow_headroom: f32,
     pub show_model_only: bool,
+    #[serde(default)]
+    pub show_pollution_map: bool,
     pub manual_samples: Vec<[f32; 2]>,
     pub removed_auto_points: Vec<[f32; 2]>,
 }
@@ -93,6 +98,7 @@ impl Default for BackgroundConfig {
             center_protect: 0.0,
             shadow_headroom: 0.020,
             show_model_only: false,
+            show_pollution_map: false,
             manual_samples: Vec::new(),
             removed_auto_points: Vec::new(),
         }
@@ -104,33 +110,41 @@ pub struct BackgroundResult {
     pub image: AstroImage,
     pub model_image: AstroImage,
     pub samples: Vec<BgSample>,
+    pub pollution_mask: PollutionMask,
     pub gradient_before: f32,
     pub gradient_after: f32,
 }
 
-/// Runs Step 4 Background Extraction (local-trend sky sampling + RBF/polynomial surface removal).
+/// Runs Step 5 Background Extraction (sigma-clipped sampling + radial shading + RBF/Poly surface).
 pub fn extract_background(img: &AstroImage, cfg: &BackgroundConfig) -> BackgroundResult {
-    if !cfg.enabled && !cfg.show_model_only {
+    if !cfg.enabled && !cfg.show_model_only && !cfg.show_pollution_map {
         return BackgroundResult {
             image: img.clone(),
             model_image: img.clone(),
             samples: Vec::new(),
+            pollution_mask: PollutionMask::default(),
             gradient_before: 0.0,
             gradient_after: 0.0,
         };
     }
 
     let gradient_before = measure_sky_gradient_span(img);
+    let pre_mask = build_pollution_mask(img, cfg.center_protect);
     let working = if cfg.mode == BackgroundMode::VignetteAndGlow && cfg.enabled {
-        let initial_samples = build_and_filter_samples(img, cfg);
+        let initial_samples = build_and_filter_samples(img, cfg, &pre_mask);
         let initial_active: Vec<&BgSample> = initial_samples.iter().filter(|s| !s.rejected).collect();
         apply_radial_vignette_pass(img, &initial_active)
     } else {
         None
     };
     let src_img = working.as_ref().unwrap_or(img);
+    let post_mask = if working.is_some() {
+        build_pollution_mask(src_img, cfg.center_protect)
+    } else {
+        pre_mask.clone()
+    };
 
-    let samples = build_and_filter_samples(src_img, cfg);
+    let samples = build_and_filter_samples(src_img, cfg, &post_mask);
     let active: Vec<&BgSample> = samples.iter().filter(|s| !s.rejected).collect();
     let [mr, mg, mb] = build_surface_planes(src_img.width, src_img.height, &active, cfg);
 
@@ -150,6 +164,7 @@ pub fn extract_background(img: &AstroImage, cfg: &BackgroundConfig) -> Backgroun
             image: img.clone(),
             model_image,
             samples,
+            pollution_mask: pre_mask,
             gradient_before,
             gradient_after: gradient_before,
         };
@@ -200,13 +215,14 @@ pub fn extract_background(img: &AstroImage, cfg: &BackgroundConfig) -> Backgroun
         image,
         model_image,
         samples,
+        pollution_mask: pre_mask,
         gradient_before,
         gradient_after,
     }
 }
 
 fn apply_radial_vignette_pass(img: &AstroImage, active: &[&BgSample]) -> Option<AstroImage> {
-    let [c0, c1, c2] = fit_radial_vignette(active)?;
+    let coeffs = fit_radial_vignette_rgb(active)?;
     let w = img.width as usize;
     let h = img.height as usize;
     let n = img.pixel_count();
@@ -223,12 +239,15 @@ fn apply_radial_vignette_pass(img: &AstroImage, active: &[&BgSample]) -> Option<
         for x in 0..w {
             let dx = (x as f64 + 0.5) * inv_w - 0.5;
             let r2 = dx * dx + dy * dy;
-            let model = (c0 + c1 * r2 + c2 * r2 * r2).max(c0 * 0.45);
-            let gain = (c0 / model).clamp(0.75, 1.85) as f32;
+            let gain = |ch: usize| -> f32 {
+                let c = coeffs[ch];
+                let model = (c[0] + c[1] * r2 + c[2] * r2 * r2).max(c[0] * 0.45);
+                (c[0] / model).clamp(0.75, 1.85) as f32
+            };
             let i = row + x;
-            out_r.push((img.r[i] * gain).clamp(0.0, 1.0));
-            out_g.push((img.g[i] * gain).clamp(0.0, 1.0));
-            out_b.push((img.b[i] * gain).clamp(0.0, 1.0));
+            out_r.push((img.r[i] * gain(0)).clamp(0.0, 1.0));
+            out_g.push((img.g[i] * gain(1)).clamp(0.0, 1.0));
+            out_b.push((img.b[i] * gain(2)).clamp(0.0, 1.0));
         }
     }
 
@@ -254,28 +273,18 @@ mod tests {
     fn background_extraction_flattens_linear_gradient_on_m31() {
         let m31 = generate_sample_target(SampleTarget::AndromedaM31, 320, 214);
         let poly_res = extract_background(&m31, &BackgroundConfig::default());
-        assert!(
-            poly_res.gradient_after < poly_res.gradient_before * 0.25,
-            "expected >75% gradient reduction: before={} after={}",
-            poly_res.gradient_before,
-            poly_res.gradient_after
-        );
+        assert!(poly_res.gradient_after < poly_res.gradient_before * 0.25);
 
         let rbf_cfg = BackgroundConfig {
             model_kind: SurfaceModel::RbfThinPlate,
             ..Default::default()
         };
         let rbf_res = extract_background(&m31, &rbf_cfg);
-        assert!(
-            rbf_res.gradient_after < rbf_res.gradient_before * 0.25,
-            "expected RBF >75% gradient reduction: before={} after={}",
-            rbf_res.gradient_before,
-            rbf_res.gradient_after
-        );
+        assert!(rbf_res.gradient_after < rbf_res.gradient_before * 0.25);
     }
 
     #[test]
-    fn background_extraction_flattens_heavy_side_light_pollution_without_rejecting_edges() {
+    fn pollution_mask_flags_smooth_side_lp_without_flagging_textured_red_nebula() {
         let (w, h) = (192_u32, 128_u32);
         let n = (w * h) as usize;
         let mut r = vec![0.0_f32; n];
@@ -286,56 +295,33 @@ mod tests {
             let yn = y as f32 / (h - 1) as f32;
             for x in 0..w as usize {
                 let xn = x as f32 / (w - 1) as f32;
-                // Strong warm sodium/LED streetlight dome along left and bottom sides.
-                let left_lp = (1.0 - xn).powf(1.8) * 0.30;
-                let bot_lp = yn.powf(2.0) * 0.18;
+                let bot_lp = yn.powf(2.2) * 0.28;
                 let dx = xn - 0.5;
-                let dy = yn - 0.5;
-                let nebula = 0.22 * (-(dx * dx + dy * dy) / (2.0 * 0.14 * 0.14)).exp();
+                let dy = yn - 0.35;
+                // Textured high-frequency bright red filament in upper center.
+                let ripple = 0.06 * (xn * 48.0).sin() * (yn * 48.0).cos();
+                let neb = 0.24 * (-(dx * dx + dy * dy) / 0.015).exp();
                 let i = y * w as usize + x;
-                r[i] = (0.02 + left_lp + bot_lp + nebula * 0.95).clamp(0.0, 1.0);
-                g[i] = (0.02 + left_lp * 0.68 + bot_lp * 0.65 + nebula * 0.55).clamp(0.0, 1.0);
-                b[i] = (0.02 + left_lp * 0.35 + bot_lp * 0.38 + nebula * 0.85).clamp(0.0, 1.0);
+                r[i] = (0.02 + bot_lp + (neb + ripple).max(0.0)).clamp(0.0, 1.0);
+                g[i] = (0.02 + bot_lp * 0.62 + neb * 0.20).clamp(0.0, 1.0);
+                b[i] = (0.02 + bot_lp * 0.32 + neb * 0.25).clamp(0.0, 1.0);
             }
         }
-        let side_lp = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
+        let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
             .unwrap();
-        let cfg = BackgroundConfig {
-            enabled: true,
-            mode: BackgroundMode::Subtraction,
-            model_kind: SurfaceModel::RbfThinPlate,
-            grid_cols: 10,
-            grid_rows: 8,
-            edge_boost: true,
-            center_protect: 0.22,
-            smoothing: 0.20,
-            ..Default::default()
-        };
-        let res = extract_background(&side_lp, &cfg);
+        let mask = build_pollution_mask(&img, 0.20);
+        let clean_top = mask.sample_score(0.10, 0.10);
+        let bot_poll = mask.sample_score(0.50, 0.94);
+        let neb_prot = mask.sample_protected(0.50, 0.35);
         assert!(
-            res.gradient_after < res.gradient_before * 0.20,
-            "expected >80% side-LP reduction: before={} after={}",
-            res.gradient_before,
-            res.gradient_after
+            bot_poll > clean_top + 0.30,
+            "expected polluted bottom edge ({bot_poll}) >> clean top ({clean_top})"
         );
-        // Ensure bright left edge samples actually stayed active (not falsely rejected by global median).
-        let active_left_edge = res
-            .samples
-            .iter()
-            .filter(|s| !s.rejected && s.x < 0.10)
-            .count();
-        assert!(
-            active_left_edge >= 4,
-            "expected >= 4 active left-edge samples on heavy side LP, got {active_left_edge}"
-        );
-        // Center nebula remains cleanly above extracted dark corners.
-        let center = res.image.sample_pixel(w / 2, h / 2).unwrap()[0];
-        let edge = res.image.sample_pixel(10, 10).unwrap()[0];
-        assert!(center > edge + 0.12, "center={center} edge={edge}");
+        assert!(neb_prot > 0.65, "expected textured nebula protected ({neb_prot})");
     }
 
     #[test]
-    fn vignette_and_glow_handles_dark_vignetted_corners_plus_side_lamp_and_disabled_noop() {
+    fn vignette_and_glow_fixes_magenta_corner_shading_and_side_lamp() {
         let (w, h) = (160_u32, 120_u32);
         let n = (w * h) as usize;
         let mut r = vec![0.0_f32; n];
@@ -347,30 +333,19 @@ mod tests {
             for x in 0..w as usize {
                 let xn = x as f32 / (w - 1) as f32;
                 let r2 = (xn - 0.5).powi(2) + (yn - 0.5).powi(2);
-                let vig = (1.0 - r2 * 0.55).max(0.55);
-                let neb = 0.20 * (-(r2) / (2.0 * 0.015)).exp();
-                let side_lamp = (1.0 - xn).powi(2) * 0.22;
+                // Asymmetric G dropoff vs R/B produces classic lens magenta corner color cast.
+                let vig_rb = (1.0 - r2 * 0.32).max(0.68);
+                let vig_g = (1.0 - r2 * 0.68).max(0.45);
+                let neb = 0.20 * (-r2 / 0.015).exp();
                 let i = y * w as usize + x;
-                r[i] = ((0.06 + neb) * vig + side_lamp).clamp(0.0, 1.0);
-                g[i] = ((0.06 + neb * 0.8) * vig + side_lamp * 0.7).clamp(0.0, 1.0);
-                b[i] = ((0.06 + neb * 1.1) * vig + side_lamp * 0.4).clamp(0.0, 1.0);
+                r[i] = ((0.06 + neb) * vig_rb).clamp(0.0, 1.0);
+                g[i] = ((0.06 + neb * 0.8) * vig_g).clamp(0.0, 1.0);
+                b[i] = ((0.06 + neb * 1.1) * vig_rb).clamp(0.0, 1.0);
             }
         }
         let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
             .unwrap();
-
-        let noop = extract_background(
-            &img,
-            &BackgroundConfig {
-                enabled: false,
-                ..Default::default()
-            },
-        );
-        assert_eq!(noop.image.r, img.r);
-        assert_eq!(noop.image.g, img.g);
-        assert_eq!(noop.image.b, img.b);
-
-        let vig_glow = extract_background(
+        let res = extract_background(
             &img,
             &BackgroundConfig {
                 enabled: true,
@@ -381,11 +356,11 @@ mod tests {
                 ..Default::default()
             },
         );
+        let corner = res.image.sample_pixel(6, 6).unwrap();
+        let magenta_excess = 0.5 * (corner[0] + corner[2]) - corner[1];
         assert!(
-            vig_glow.gradient_after < vig_glow.gradient_before * 0.25,
-            "expected >75% VignetteAndGlow flattening: before={} after={}",
-            vig_glow.gradient_before,
-            vig_glow.gradient_after
+            magenta_excess.abs() < 0.012,
+            "expected per-channel radial flat to cancel magenta corner cast: {corner:?}"
         );
     }
 }

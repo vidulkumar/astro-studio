@@ -158,7 +158,9 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             ui.painter().add(callback);
 
             if app.active_step == PipelineStep::BackgroundExtraction
-                && (app.params.background.enabled || app.params.background.show_model_only)
+                && (app.params.background.enabled
+                    || app.params.background.show_model_only
+                    || app.params.background.show_pollution_map)
             {
                 draw_background_sample_overlay(app, ui.painter_at(rect), rect, canvas_px, tex_dims);
             }
@@ -323,6 +325,11 @@ fn draw_background_sample_overlay(
     let Some(bg_res) = dag.background_result() else {
         return;
     };
+
+    if app.params.background.show_pollution_map {
+        draw_pollution_heatmap(app, &bg_res.pollution_mask, &painter, rect, canvas_px, tex_dims);
+    }
+
     for s in &bg_res.samples {
         let uv = app
             .viewport
@@ -349,6 +356,72 @@ fn draw_background_sample_overlay(
             painter.circle_stroke(center, 5.5, Stroke::new(1.5, col));
         }
     }
+}
+
+fn draw_pollution_heatmap(
+    app: &AstroStudioApp,
+    mask: &astro_core::PollutionMask,
+    painter: &egui::Painter,
+    rect: Rect,
+    canvas_px: [f32; 2],
+    tex_dims: [u32; 2],
+) {
+    const COLS: usize = 24;
+    const ROWS: usize = 18;
+    for gy in 0..ROWS {
+        let ny0 = gy as f32 / ROWS as f32;
+        let ny1 = (gy + 1) as f32 / ROWS as f32;
+        let nyc = 0.5 * (ny0 + ny1);
+        for gx in 0..COLS {
+            let nx0 = gx as f32 / COLS as f32;
+            let nx1 = (gx + 1) as f32 / COLS as f32;
+            let nxc = 0.5 * (nx0 + nx1);
+
+            let uv0 = app
+                .viewport
+                .image_norm_to_screen_uv([nx0, ny0], canvas_px, tex_dims);
+            let uv1 = app
+                .viewport
+                .image_norm_to_screen_uv([nx1, ny1], canvas_px, tex_dims);
+            let cell = Rect::from_min_max(
+                Pos2::new(rect.left() + uv0[0] * rect.width(), rect.top() + uv0[1] * rect.height()),
+                Pos2::new(rect.left() + uv1[0] * rect.width(), rect.top() + uv1[1] * rect.height()),
+            );
+            if !rect.intersects(cell) {
+                continue;
+            }
+
+            let score = mask.sample_score(nxc, nyc);
+            let prot = mask.sample_protected(nxc, nyc);
+            let color = if score > 0.25 && score >= prot * 0.75 {
+                let a = ((score * 96.0).round() as u8).clamp(24, 112);
+                egui::Color32::from_rgba_unmultiplied(245, 72, 72, a)
+            } else if prot > 0.35 {
+                let a = ((prot * 92.0).round() as u8).clamp(24, 108);
+                egui::Color32::from_rgba_unmultiplied(64, 152, 255, a)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(52, 210, 128, 30)
+            };
+            painter.rect_filled(cell.intersect(rect), 0.0, color);
+        }
+    }
+
+    let legend_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + 10.0, (rect.bottom() - 28.0).max(rect.top() + 8.0)),
+        Vec2::new((rect.width() - 20.0).clamp(200.0, 340.0), 20.0),
+    );
+    painter.rect_filled(
+        legend_rect,
+        4.0,
+        egui::Color32::from_rgba_unmultiplied(12, 16, 26, 205),
+    );
+    painter.text(
+        legend_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Map: Green Clean · Red Pollution · Blue Protected Nebula/Stars",
+        egui::FontId::proportional(10.5),
+        egui::Color32::from_rgb(226, 232, 240),
+    );
 }
 
 fn draw_wipe_labels(

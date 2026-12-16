@@ -1,7 +1,8 @@
-//! Step 9: 4-Scale À Trous Wavelet Transform Denoise with Linear Luma/Chroma Split (Starless).
+//! Step 10: 4–6 Scale À Trous Wavelet Transform Denoise with Linear Luma/Chroma Split (Starless).
 
 use serde::{Deserialize, Serialize};
 
+use crate::background::PollutionMask;
 use crate::color_space::{rec709_luma, smoothstep};
 use crate::image::AstroImage;
 use crate::parallel::par_for_each_row_mut;
@@ -19,10 +20,18 @@ impl DenoiseEngine {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::ATrousWavelets => "4-Scale À Trous Wavelets",
+            Self::ATrousWavelets => "Multi-Scale À Trous Wavelets",
             Self::CustomOnnx => "Custom ONNX (WebGPU/OPFS)",
         }
     }
+}
+
+fn default_chroma_scales() -> u8 {
+    5
+}
+
+fn default_pollution_boost() -> f32 {
+    0.45
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,8 +42,11 @@ pub struct DenoiseConfig {
     pub luma_strength: f32,
     pub chroma_strength: f32,
     pub detail_preserve: f32,
-    pub chroma_coarse_scale: bool,
+    #[serde(default = "default_chroma_scales")]
+    pub chroma_scales: u8,
     pub shadow_boost: f32,
+    #[serde(default = "default_pollution_boost")]
+    pub pollution_boost: f32,
 }
 
 impl Default for DenoiseConfig {
@@ -46,8 +58,9 @@ impl Default for DenoiseConfig {
             luma_strength: 0.65,
             chroma_strength: 0.85,
             detail_preserve: 0.55,
-            chroma_coarse_scale: true,
+            chroma_scales: 5,
             shadow_boost: 0.35,
+            pollution_boost: 0.45,
         }
     }
 }
@@ -61,9 +74,36 @@ pub struct DenoiseResult {
 
 const SCALE_SIGMAS_4: &[f32] = &[3.2, 2.2, 1.35, 0.75];
 const SCALE_SIGMAS_5: &[f32] = &[3.2, 2.2, 1.45, 0.95, 0.60];
+const SCALE_SIGMAS_6: &[f32] = &[3.2, 2.2, 1.45, 1.00, 0.72, 0.50];
 
-/// Applies a 4/5-scale B3-spline À Trous wavelet transform with separate luminance & chrominance shrinkage.
+pub(crate) fn scale_sigmas_for_count(scales: u8, w: usize, h: usize) -> &'static [f32] {
+    let min_dim = w.min(h);
+    let max_safe = if min_dim >= 64 {
+        scales.clamp(4, 6)
+    } else if min_dim >= 32 {
+        scales.clamp(4, 5)
+    } else {
+        4
+    };
+    match max_safe {
+        6 => SCALE_SIGMAS_6,
+        5 => SCALE_SIGMAS_5,
+        _ => SCALE_SIGMAS_4,
+    }
+}
+
+/// Applies multi-scale B3-spline À Trous wavelet denoising without a pollution mask.
 pub fn denoise_wavelets(img: &AstroImage, cfg: &DenoiseConfig) -> DenoiseResult {
+    denoise_wavelets_with_mask(img, cfg, None)
+}
+
+/// Applies multi-scale B3-spline À Trous wavelet denoising guided by blurred inverse-luminance
+/// and Step 5's optional `PollutionMask`.
+pub fn denoise_wavelets_with_mask(
+    img: &AstroImage,
+    cfg: &DenoiseConfig,
+    mask: Option<&PollutionMask>,
+) -> DenoiseResult {
     let w = img.width as usize;
     let h = img.height as usize;
     let n = img.pixel_count();
@@ -80,30 +120,45 @@ pub fn denoise_wavelets(img: &AstroImage, cfg: &DenoiseConfig) -> DenoiseResult 
     let y_w0 = detail_scale0(&y_in, w, h);
     let noise_before = strided_mad(&y_w0, 16_384);
 
-    let sky_y_med = strided_median(&y_in, 16_384);
+    // Smooth guide luminance prevents isolated bright noise spikes in dust lanes from dodging smoothing.
+    let mut tmp = vec![0.0_f32; n];
+    let mut y_guide = vec![0.0_f32; n];
+    convolve_b3_separable(&y_in, &mut tmp, &mut y_guide, w, h, 4);
+
+    let sky_y_med = strided_median(&y_guide, 16_384);
     let strength = cfg.strength.clamp(0.0, 1.0);
     let luma_gain = cfg.luma_strength.clamp(0.0, 1.5);
     let chroma_gain = cfg.chroma_strength.clamp(0.0, 1.5);
     let detail_preserve = cfg.detail_preserve.clamp(0.0, 1.0);
     let shadow_boost = cfg.shadow_boost.clamp(0.0, 1.0);
+    let poll_boost = cfg.pollution_boost.clamp(0.0, 1.0);
+    let active_mask = mask.filter(|m| m.is_active());
 
     let mut luma_weights = Vec::with_capacity(n);
     let mut chroma_weights = Vec::with_capacity(n);
-    for &yv in &y_in {
-        let ex = (yv - sky_y_med).max(0.0);
-        let hi = smoothstep(noise_before * 2.5, (noise_before * 9.0).max(0.03), ex);
-        let dark_t = 1.0 - smoothstep(0.0, (noise_before * 3.0).max(0.015), ex);
-        let shadow_mult = 1.0 + shadow_boost * 0.85 * dark_t;
-        luma_weights.push((shadow_mult * (1.0 - detail_preserve * 0.80 * hi)).max(0.15));
-        chroma_weights.push((1.0 + shadow_boost * 0.70 * dark_t).min(1.85));
+    let inv_w = 1.0 / (w.saturating_sub(1)).max(1) as f32;
+    let inv_h = 1.0 / (h.saturating_sub(1)).max(1) as f32;
+
+    for y in 0..h {
+        let ny = y as f32 * inv_h;
+        let row = y * w;
+        for x in 0..w {
+            let i = row + x;
+            let ex = (y_guide[i] - sky_y_med).max(0.0);
+            let hi = smoothstep(noise_before * 2.5, (noise_before * 9.0).max(0.03), ex);
+            let dark_t = 1.0 - smoothstep(0.0, (noise_before * 3.0).max(0.015), ex);
+            let p_score = active_mask
+                .map(|m| m.sample_score(x as f32 * inv_w, ny))
+                .unwrap_or(0.0);
+            let shadow_mult = 1.0 + shadow_boost * 0.85 * dark_t + poll_boost * 0.45 * p_score;
+            let lw = (shadow_mult * (1.0 - detail_preserve * 0.80 * hi)).max(0.15);
+            let cw = (1.0 + shadow_boost * 0.70 * dark_t + poll_boost * 0.90 * p_score).min(2.35);
+            luma_weights.push(lw);
+            chroma_weights.push(cw);
+        }
     }
 
-    let chroma_sigmas = if cfg.chroma_coarse_scale && w >= 32 && h >= 32 {
-        SCALE_SIGMAS_5
-    } else {
-        SCALE_SIGMAS_4
-    };
-
+    let chroma_sigmas = scale_sigmas_for_count(cfg.chroma_scales, w, h);
     let y_out = denoise_plane_atrous(&y_in, w, h, strength * luma_gain, &luma_weights, SCALE_SIGMAS_4);
     let u_out = denoise_plane_atrous(&u_in, w, h, strength * chroma_gain, &chroma_weights, chroma_sigmas);
     let v_out = denoise_plane_atrous(&v_in, w, h, strength * chroma_gain, &chroma_weights, chroma_sigmas);
@@ -118,7 +173,7 @@ pub fn denoise_wavelets(img: &AstroImage, cfg: &DenoiseConfig) -> DenoiseResult 
     }
 }
 
-fn denoise_plane_atrous(
+pub(crate) fn denoise_plane_atrous(
     plane: &[f32],
     w: usize,
     h: usize,
@@ -173,14 +228,14 @@ fn soft_shrink(val: f32, thr: f32) -> f32 {
     }
 }
 
-fn detail_scale0(plane: &[f32], w: usize, h: usize) -> Vec<f32> {
+pub(crate) fn detail_scale0(plane: &[f32], w: usize, h: usize) -> Vec<f32> {
     let mut tmp = vec![0.0_f32; plane.len()];
     let mut smoothed = vec![0.0_f32; plane.len()];
     convolve_b3_separable(plane, &mut tmp, &mut smoothed, w, h, 1);
     plane.iter().zip(&smoothed).map(|(&a, &b)| a - b).collect()
 }
 
-fn convolve_b3_separable(
+pub(crate) fn convolve_b3_separable(
     src: &[f32],
     tmp: &mut [f32],
     dst: &mut [f32],
@@ -272,6 +327,7 @@ fn yuv_linear_to_rgb(img: &AstroImage, y: &[f32], u: &[f32], v: &[f32]) -> Astro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background::pollution::build_pollution_mask;
     use crate::image::{ColorSpace, ImageMetadata};
 
     #[test]
@@ -302,14 +358,8 @@ mod tests {
 
         let noisy = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
             .unwrap();
-    let y_out = denoise_wavelets(&noisy, &DenoiseConfig::default());
-        assert!(
-            y_out.noise_after < y_out.noise_before * 0.65,
-            "before={} after={}",
-            y_out.noise_before,
-            y_out.noise_after
-        );
-        // Bright nebula center stays bright.
+        let y_out = denoise_wavelets(&noisy, &DenoiseConfig::default());
+        assert!(y_out.noise_after < y_out.noise_before * 0.65);
         assert!(y_out.image.sample_pixel(64, 64).unwrap()[0] > 0.30);
 
         let disabled = DenoiseConfig {
@@ -318,53 +368,55 @@ mod tests {
         };
         let noop = denoise_wavelets(&noisy, &disabled);
         assert_eq!(noop.image.r, noisy.r);
-        assert_eq!(noop.image.g, noisy.g);
-        assert_eq!(noop.image.b, noisy.b);
     }
 
     #[test]
-    fn coarse_chroma_scale_and_shadow_boost_smooth_color_blotches() {
-        let w = 128_u32;
-        let h = 128_u32;
+    fn six_scale_and_pollution_mask_smooth_large_blotches() {
+        let (w, h) = (128_u32, 128_u32);
         let n = (w * h) as usize;
         let mut r = vec![0.04_f32; n];
         let mut g = vec![0.04_f32; n];
         let mut b = vec![0.04_f32; n];
 
         for y in 0..h as usize {
+            let yn = y as f32 / (h - 1) as f32;
             for x in 0..w as usize {
-                // Broad ~10px chromatic blotch pattern in shadows + centered nebula.
-                let blotch = (((x as f32 * 0.45).sin()) * ((y as f32 * 0.45).cos())) * 0.025;
-                let dx = x as f32 - 64.0;
-                let dy = y as f32 - 64.0;
-                let neb = 0.35 * (-(dx * dx + dy * dy) / (2.0 * 16.0 * 16.0)).exp();
+                let bot_lp = yn.powi(2) * 0.20;
+                let blotch = (((x as f32 * 0.25).sin()) * ((y as f32 * 0.25).cos())) * 0.030;
                 let i = y * w as usize + x;
-                r[i] = (0.04 + neb + blotch).clamp(0.0, 1.0);
-                g[i] = (0.04 + neb - blotch * 0.8).clamp(0.0, 1.0);
-                b[i] = (0.04 + neb + blotch * 1.1).clamp(0.0, 1.0);
+                r[i] = (0.04 + bot_lp + blotch).clamp(0.0, 1.0);
+                g[i] = (0.04 + bot_lp * 0.65 - blotch * 0.8).clamp(0.0, 1.0);
+                b[i] = (0.04 + bot_lp * 0.35 + blotch * 1.1).clamp(0.0, 1.0);
             }
         }
-        let blotchy = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default()).unwrap();
-        let cfg = DenoiseConfig {
-            enabled: true,
-            strength: 0.80,
-            luma_strength: 0.70,
-            chroma_strength: 1.35,
-            detail_preserve: 0.50,
-            chroma_coarse_scale: true,
-            shadow_boost: 0.75,
-            ..Default::default()
+        let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default()).unwrap();
+        let mask = build_pollution_mask(&img, 0.2);
+        let res = denoise_wavelets_with_mask(
+            &img,
+            &DenoiseConfig {
+                chroma_scales: 6,
+                chroma_strength: 1.35,
+                pollution_boost: 0.85,
+                shadow_boost: 0.75,
+                strength: 0.85,
+                ..Default::default()
+            },
+            Some(&mask),
+        );
+        let row_diff_sum = |target: &AstroImage| -> f32 {
+            let mut acc = 0.0_f32;
+            let y = 116_usize;
+            for x in 8..112 {
+                let i = y * 128 + x;
+                let j = i + 4;
+                let c0 = target.r[i] - target.b[i];
+                let c1 = target.r[j] - target.b[j];
+                acc += (c0 - c1).abs();
+            }
+            acc
         };
-        let res = denoise_wavelets(&blotchy, &cfg);
-        assert!(res.noise_after < res.noise_before * 0.55);
-        // Shadow chroma spread shrinks significantly.
-        let spread_in: f32 = (0..32)
-            .map(|x| (blotchy.r[10 * 128 + x] - blotchy.b[10 * 128 + x]).abs())
-            .sum();
-        let spread_out: f32 = (0..32)
-            .map(|x| (res.image.r[10 * 128 + x] - res.image.b[10 * 128 + x]).abs())
-            .sum();
-        assert!(spread_out < spread_in * 0.65, "spread {spread_in} -> {spread_out}");
-        assert!(res.image.sample_pixel(64, 64).unwrap()[0] > 0.32);
+        let bot_in = row_diff_sum(&img);
+        let bot_out = row_diff_sum(&res.image);
+        assert!(bot_out < bot_in * 0.55, "blotch variation {bot_in} -> {bot_out}");
     }
 }

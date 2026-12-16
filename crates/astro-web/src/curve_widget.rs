@@ -3,14 +3,14 @@ use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::theme::ThemeTokens;
 
-/// Interactive Fritsch-Carlson Monotone Cubic-Spline curve editor for Step 15.
+/// Interactive Fritsch-Carlson Monotone Cubic-Spline curve editor for Step 17.
 pub fn draw_curve_editor(
     ui: &mut egui::Ui,
     stats: Option<&ImageStats>,
     cfg: &mut FinalAdjustConfig,
     active_channel: &mut CurveChannel,
     theme: &ThemeTokens,
-) -> bool {
+) -> (bool, Rect) {
     let mut changed = false;
 
     ui.horizontal(|ui| {
@@ -116,7 +116,7 @@ pub fn draw_curve_editor(
             .color(theme.text_muted),
     );
 
-    changed
+    (changed, rect)
 }
 
 fn select_curve_mut(cfg: &mut FinalAdjustConfig, chan: CurveChannel) -> &mut SplineCurve {

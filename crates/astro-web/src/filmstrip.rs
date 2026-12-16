@@ -21,7 +21,7 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                 }
                 if !app.filmstrip_collapsed {
                     ui.separator();
-                    ui.checkbox(&mut app.show_all_filmstrip_steps, "Show All 15 Steps");
+                    ui.checkbox(&mut app.show_all_filmstrip_steps, "Show All 17 Steps");
                     ui.label(
                         RichText::new("Click any stage card to inspect live:")
                             .small()
@@ -36,6 +36,7 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
 
             ui.add_space(2.0);
             let mut next_step = None;
+            let mut card_rects = Vec::new();
 
             egui::ScrollArea::horizontal()
                 .auto_shrink([false, false])
@@ -52,12 +53,18 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
                             if idx > 0 {
                                 ui.label(RichText::new("›").small().color(theme.text_muted));
                             }
-                            if draw_filmstrip_card(app, ui, step) {
+                            let (clicked, card_rect) = draw_filmstrip_card(app, ui, step);
+                            card_rects.push((step.number(), card_rect));
+                            if clicked {
                                 next_step = Some(step);
                             }
                         }
                     });
                 });
+
+            for (num, r) in card_rects {
+                app.ui_probe.record_rect(format!("filmstrip_step_{num}"), r);
+            }
 
             if let Some(step) = next_step {
                 app.workspace_mode = WorkspaceMode::Studio;
@@ -66,7 +73,7 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
         });
 }
 
-fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineStep) -> bool {
+fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineStep) -> (bool, egui::Rect) {
     let theme = app.theme();
     let selected = app.active_step == step;
     let border = if selected {
@@ -140,5 +147,5 @@ fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineSt
         metric_color,
     );
 
-    response.clicked()
+    (response.clicked(), rect)
 }

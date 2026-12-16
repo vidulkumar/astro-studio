@@ -2,25 +2,17 @@ import { PNG } from "pngjs";
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
-  FILMSTRIP_14,
   assert,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
   saveShot,
+  selectDesktopStep,
   studioUrl,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
-
-const FILMSTRIP_CARDS = {
-  step1: FILMSTRIP_14.step1,
-  step3: FILMSTRIP_14.step3,
-  step4: FILMSTRIP_14.step4,
-  step6: FILMSTRIP_14.step6,
-  step10: FILMSTRIP_14.step10,
-};
 
 function countOverlaySampleGreens(pngBuf) {
   const png = PNG.sync.read(pngBuf);
@@ -94,9 +86,8 @@ async function main() {
     const step3GreenSamples = countOverlaySampleGreens(shotStudioStep3);
     console.log("Step 3 view:", step3View, "green marker px:", step3GreenSamples);
 
-    // 3. Click Filmstrip Step 1 -> Raw Linear near-black exposure
-    await page.mouse.click(...FILMSTRIP_CARDS.step1);
-    await page.waitForTimeout(350);
+    // 3. Select Step 1 -> Raw Linear near-black exposure
+    await selectDesktopStep(page, 1);
     const shotStep1 = await page.screenshot();
     saveShot(OUT_DIR, "p2_02_step1_raw_linear.png", shotStep1);
     const step1View = cropStats(shotStep1, 280, 115, 1100, 675);
@@ -106,36 +97,36 @@ async function main() {
       `expected near-black Step 1 linear frame, got meanL=${step1View.meanL.toFixed(1)}`,
     );
 
-    // 4. Click Filmstrip Step 4 -> Background Extraction (sample overlay + pedestal contrast lift)
-    await page.mouse.click(...FILMSTRIP_CARDS.step4);
-    await page.waitForTimeout(450);
+    // 4. Select Step 5 -> Background Extraction (sample overlay + pedestal contrast lift)
+    await selectDesktopStep(page, 5);
+    await page.waitForTimeout(200);
     const shotStep4 = await page.screenshot();
     saveShot(OUT_DIR, "p2_03_step4_bg_extraction.png", shotStep4);
     const step4View = cropStats(shotStep4, 280, 115, 1100, 675);
     const step4VsStep3 = cropMeanAbsDiff(shotStudioStep3, shotStep4, 280, 115, 1100, 675);
     const step4GreenSamples = countOverlaySampleGreens(shotStep4);
     console.log(
-      "Step 4 BG Extraction view:",
+      "Step 5 BG Extraction view:",
       step4View,
       "diff vs Step 3:",
       step4VsStep3.toFixed(2),
       "green marker px:",
       step4GreenSamples,
     );
-    assert(step4View.meanL > 38, `expected auto-stretched Step 4 preview, got meanL=${step4View.meanL.toFixed(1)}`);
+    assert(step4View.meanL > 38, `expected auto-stretched Step 5 preview, got meanL=${step4View.meanL.toFixed(1)}`);
     assert(
       step4View.stdL > step3View.stdL + 1.0,
-      `expected Step 4 background removal to increase nebula-vs-sky contrast (${step4View.stdL.toFixed(1)} vs ${step3View.stdL.toFixed(1)})`,
+      `expected Step 5 background removal to increase nebula-vs-sky contrast (${step4View.stdL.toFixed(1)} vs ${step3View.stdL.toFixed(1)})`,
     );
-    assert(step4VsStep3 > 2.0, `expected visible Step 4 change vs Step 3, diff=${step4VsStep3.toFixed(2)}`);
+    assert(step4VsStep3 > 2.0, `expected visible Step 5 change vs Step 3, diff=${step4VsStep3.toFixed(2)}`);
     assert(
       step4GreenSamples > step3GreenSamples + 150,
-      `expected Step 4 active sample circles overlay (${step4GreenSamples} vs ${step3GreenSamples})`,
+      `expected Step 5 active sample circles overlay (${step4GreenSamples} vs ${step3GreenSamples})`,
     );
 
-    // 5. Click Filmstrip Step 6 -> Colour Calibration (neutral sky RGB balance)
-    await page.mouse.click(...FILMSTRIP_CARDS.step6);
-    await page.waitForTimeout(450);
+    // 5. Select Step 7 -> Colour Calibration (neutral sky RGB balance)
+    await selectDesktopStep(page, 7);
+    await page.waitForTimeout(200);
     const shotStep6 = await page.screenshot();
     saveShot(OUT_DIR, "p2_04_step6_color_cal.png", shotStep6);
     const step6Sky = cropStats(shotStep6, 275, 130, 390, 230);
@@ -144,15 +135,15 @@ async function main() {
       Math.abs(step6Sky.meanG - step6Sky.meanB),
       Math.abs(step6Sky.meanR - step6Sky.meanB),
     );
-    console.log("Step 6 Color Calibrated corner sky:", step6Sky, "RGB spread:", skySpread.toFixed(2));
+    console.log("Step 7 Color Calibrated corner sky:", step6Sky, "RGB spread:", skySpread.toFixed(2));
     assert(
       skySpread < 18,
-      `expected neutralized sky RGB balance in Step 6, spread=${skySpread.toFixed(1)}`,
+      `expected neutralized sky RGB balance in Step 7, spread=${skySpread.toFixed(1)}`,
     );
 
-    // 6. Click Filmstrip Step 10 -> Generalized Hyperbolic Stretch (permanent non-linear)
-    await page.mouse.click(...FILMSTRIP_CARDS.step10);
-    await page.waitForTimeout(500);
+    // 6. Select Step 11 -> Generalized Hyperbolic Stretch (permanent non-linear)
+    await selectDesktopStep(page, 11);
+    await page.waitForTimeout(200);
     const shotStep10 = await page.screenshot();
     saveShot(OUT_DIR, "p2_05_step10_ghs_stretch.png", shotStep10);
     const step10View = cropStats(shotStep10, 280, 115, 1100, 675);

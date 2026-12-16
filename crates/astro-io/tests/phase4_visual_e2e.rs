@@ -218,8 +218,8 @@ fn e2e_step12_star_recomposition_arcsinh_and_screen_blend() {
     params.ghs = suggest_auto_ghs(&denoise_stats);
 
     dag.ensure_up_to(&params, PipelineStep::StarRecomposition);
-    let starless_nl = dag.local_contrast_result().expect("step 11 valid").image.clone();
-    let stars_linear = dag.star_removal_result().expect("step 7 valid").stars_only.clone();
+    let starless_nl = dag.local_contrast_result().expect("step 13 valid").image.clone();
+    let stars_linear = dag.star_removal_result().expect("step 8 valid").stars_only.clone();
 
     let cfg = StarRecomposeConfig {
         preview: RecomposePreview::Merged,
@@ -251,13 +251,13 @@ fn e2e_phase4_full_14step_progression_contact_sheet() {
     params.ghs = suggest_auto_ghs(&denoise_stats);
     dag.ensure_up_to(&params, PipelineStep::FinalAdjustment);
 
-    let mut owned_panels = Vec::with_capacity(14);
+    let mut owned_panels = Vec::with_capacity(16);
     for step in PipelineStep::ACTIVE_CURRENT {
         let img = dag.image_for_step_with_params(step, &params);
         assert!(img.r.iter().all(|v| v.is_finite()), "non-finite pixel in {step:?}");
         if step == PipelineStep::SingleExposure {
             owned_panels.push(img.clone());
-        } else if DagPipelineCache::should_apply_stf_view(step, &params) || step.number() < 10 {
+        } else if DagPipelineCache::should_apply_stf_view(step, &params) || !step.is_non_linear() {
             owned_panels.push(render_stf_view(img, &params.stf));
         } else {
             owned_panels.push(img.clone());
@@ -265,7 +265,7 @@ fn e2e_phase4_full_14step_progression_contact_sheet() {
     }
 
     let metrics = dag.stage_metrics(&params);
-    assert_eq!(metrics.len(), 14);
+    assert_eq!(metrics.len(), 16);
     let refs: Vec<&AstroImage> = owned_panels.iter().collect();
     let sheet = compose_grid(&refs, 7, 6);
     maybe_export("p4_14step_contact_sheet.png", &sheet);

@@ -1,13 +1,20 @@
 use astro_core::{
-    DenoiseConfig, DenoiseEngine, RecomposeBlendMode, RecomposePreview, StarRecomposeConfig,
-    StarRemovalConfig, StarRemovalEngine, StarRemovalPreview,
+    ChromaCleanupConfig, DenoiseConfig, DenoiseEngine, RecomposeBlendMode, RecomposePreview,
+    StarRecomposeConfig, StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, control_hint,
 };
 use egui::RichText;
 
 use crate::ai_bridge::{clear_cached_model, pick_and_cache_onnx_model};
 use crate::state::AstroStudioApp;
 
-pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+use super::{TipContext, control_hint_line};
+
+pub fn render_star_removal(
+    app: &mut AstroStudioApp,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    tips: TipContext,
+) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
@@ -18,9 +25,13 @@ pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
             for mode in StarRemovalPreview::ALL {
                 dirty |= ui
                     .selectable_value(&mut cfg.preview, mode, mode.label())
+                    .on_hover_text(control_hint("rem_preview"))
                     .changed();
             }
         });
+        if tips.show {
+            control_hint_line(ui, control_hint("rem_preview"), theme);
+        }
 
         egui::ComboBox::from_id_salt("star_rem_engine")
             .selected_text(cfg.engine.label())
@@ -30,28 +41,17 @@ pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
                         .selectable_value(&mut cfg.engine, eng, eng.label())
                         .changed();
                 }
-            });
+            })
+            .response
+            .on_hover_text(control_hint("rem_engine"));
+        if tips.show {
+            control_hint_line(ui, control_hint("rem_engine"), theme);
+        }
 
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.sensitivity, 1.8..=6.0)
-                    .text("Detection sigma")
-                    .fixed_decimals(2),
-            )
-            .changed();
-        dirty |= ui
-            .add(egui::Slider::new(&mut cfg.star_radius, 2..=12).text("Core Radius px"))
-            .changed();
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.halo_suppression, 0.0..=1.0)
-                    .text("Halo Suppress")
-                    .fixed_decimals(2),
-            )
-            .changed();
-        dirty |= ui
-            .add(egui::Slider::new(&mut cfg.tile_overlap, 32..=128).text("Hann Overlap px"))
-            .changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.sensitivity, 1.8..=6.0).text("Detection sigma").fixed_decimals(2), "rem_sigma").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_radius, 2..=12).text("Core Radius px"), "rem_radius").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.halo_suppression, 0.0..=1.0).text("Halo Suppress").fixed_decimals(2), "rem_halo").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.tile_overlap, 32..=128).text("Hann Overlap px"), "rem_overlap").changed();
 
         if ui.button("Reset Star Removal").clicked() {
             let enabled = cfg.enabled;
@@ -103,7 +103,12 @@ pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
     dirty
 }
 
-pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
+pub fn render_denoise(
+    app: &mut AstroStudioApp,
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    tips: TipContext,
+) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
@@ -119,44 +124,13 @@ pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::C
                 }
             });
 
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.strength, 0.0..=1.0)
-                    .text("Strength")
-                    .fixed_decimals(2),
-            )
-            .changed();
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.luma_strength, 0.0..=1.5)
-                    .text("Luminance Y")
-                    .fixed_decimals(2),
-            )
-            .changed();
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.chroma_strength, 0.0..=1.5)
-                    .text("Chrominance UV")
-                    .fixed_decimals(2),
-            )
-            .changed();
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.detail_preserve, 0.0..=1.0)
-                    .text("Nebula Preserve")
-                    .fixed_decimals(2),
-            )
-            .changed();
-        dirty |= ui
-            .checkbox(&mut cfg.chroma_coarse_scale, "5-Scale Color Blotch Pass")
-            .changed();
-        dirty |= ui
-            .add(
-                egui::Slider::new(&mut cfg.shadow_boost, 0.0..=1.0)
-                    .text("Shadow Smoothing")
-                    .fixed_decimals(2),
-            )
-            .changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.strength, 0.0..=1.0).text("Strength").fixed_decimals(2), "dn_strength").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.luma_strength, 0.0..=1.5).text("Luminance Y").fixed_decimals(2), "dn_luma").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.chroma_strength, 0.0..=1.5).text("Chrominance UV").fixed_decimals(2), "dn_chroma").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.detail_preserve, 0.0..=1.0).text("Nebula Preserve").fixed_decimals(2), "dn_preserve").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.chroma_scales, 4..=6).text("Chroma Wavelet Scales"), "dn_scales").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.shadow_boost, 0.0..=1.0).text("Shadow Smoothing").fixed_decimals(2), "dn_shadow").changed();
+        dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.pollution_boost, 0.0..=1.0).text("Polluted Edge Boost").fixed_decimals(2), "dn_pollution").changed();
 
         if ui.button("Reset Denoise").clicked() {
             let enabled = cfg.enabled;
@@ -202,7 +176,52 @@ pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::C
     dirty
 }
 
-pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
+pub fn render_chroma_cleanup(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
+    let theme = app.theme();
+    let mut dirty = false;
+    let cfg = &mut app.params.chroma_cleanup;
+
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.strength, 0.0..=1.0).text("Chroma NR Strength").fixed_decimals(2), "chr_strength").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.scales, 4..=6).text("Wavelet Scales"), "chr_scales").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.shadow_focus, 0.0..=1.0).text("Shadow Focus").fixed_decimals(2), "chr_shadow").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.pollution_boost, 0.0..=1.0).text("Polluted Edge Boost").fixed_decimals(2), "chr_pollution").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.protect_bright, 0.0..=1.0).text("Protect Bright Cores").fixed_decimals(2), "chr_bright").changed();
+
+    if ui.button("Reset Chroma Cleanup").clicked() {
+        let enabled = cfg.enabled;
+        *cfg = ChromaCleanupConfig {
+            enabled,
+            ..Default::default()
+        };
+        dirty = true;
+    }
+
+    if cfg.enabled
+        && let Some(res) = app.proxy_dag.as_ref().and_then(|d| d.chroma_cleanup_result())
+    {
+        ui.add_space(4.0);
+        let red = if res.chroma_noise_before > 1e-6 {
+            ((res.chroma_noise_before - res.chroma_noise_after) / res.chroma_noise_before * 100.0)
+                .clamp(-99.0, 99.9)
+        } else {
+            0.0
+        };
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Chroma blotch (a*/b*): {:.4} -> {:.4} (-{red:.1}%)",
+                    res.chroma_noise_before, res.chroma_noise_after
+                ))
+                .small()
+                .monospace()
+                .color(theme.success),
+            );
+        });
+    }
+    dirty
+}
+
+pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
@@ -214,47 +233,31 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> boo
         for mode in RecomposeBlendMode::ALL {
             dirty |= ui
                 .selectable_value(&mut cfg.blend_mode, mode, mode.label())
+                .on_hover_text(control_hint("rec_mode"))
                 .changed();
         }
     });
+    if tips.show {
+        control_hint_line(ui, control_hint("rec_mode"), theme);
+    }
 
     ui.label(RichText::new("Preview Stream").small().color(theme.text_secondary));
     ui.horizontal_wrapped(|ui| {
         for prev in RecomposePreview::ALL {
             dirty |= ui
                 .selectable_value(&mut cfg.preview, prev, prev.label())
+                .on_hover_text(control_hint("rec_preview"))
                 .changed();
         }
     });
+    if tips.show {
+        control_hint_line(ui, control_hint("rec_preview"), theme);
+    }
 
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut cfg.star_stretch, 0.0..=12.0)
-                .text("Arcsinh Stretch")
-                .fixed_decimals(2),
-        )
-        .changed();
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut cfg.star_saturation, -0.5..=1.5)
-                .text("Star Saturation")
-                .fixed_decimals(2),
-        )
-        .changed();
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut cfg.star_size_reduction, 0.0..=0.8)
-                .text("Size Reduction")
-                .fixed_decimals(2),
-        )
-        .changed();
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut cfg.opacity, 0.0..=1.0)
-                .text("Blend Opacity")
-                .fixed_decimals(2),
-        )
-        .changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_stretch, 0.0..=12.0).text("Arcsinh Stretch").fixed_decimals(2), "rec_stretch").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_saturation, -0.5..=1.5).text("Star Saturation").fixed_decimals(2), "rec_sat").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_size_reduction, 0.0..=0.8).text("Size Reduction").fixed_decimals(2), "rec_size").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.opacity, 0.0..=1.0).text("Blend Opacity").fixed_decimals(2), "rec_opacity").changed();
 
     if ui.button("Reset Recomposition").clicked() {
         let enabled = cfg.enabled;
@@ -268,7 +271,7 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> boo
     if !star_removal_enabled {
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Step 7 off — using automatic local star mask.")
+            RichText::new("Step 8 off — using automatic local star mask.")
                 .small()
                 .color(theme.accent),
         );

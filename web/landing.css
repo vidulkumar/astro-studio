@@ -144,6 +144,15 @@ code {
   color: var(--dim);
 }
 
+.upload-note a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.upload-note a:hover {
+  text-decoration: underline;
+}
+
 .upload-progress {
   margin: 0 0 18px;
   background: var(--surface);

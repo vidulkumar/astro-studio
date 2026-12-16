@@ -100,10 +100,10 @@ pub fn render_step_list_rows(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mob
     for step in PipelineStep::ALL {
         if !is_mobile {
             let group = match step.number() {
-                1..=6 => "LINEAR TRUNK",
-                7 => "DAG STAR FORK",
-                8..=11 => "STARLESS BRANCH",
-                12 => "MERGE",
+                1..=7 => "LINEAR TRUNK",
+                8 => "DAG STAR FORK",
+                9..=13 => "STARLESS BRANCH",
+                14 => "MERGE",
                 _ => "FINISHING",
             };
             if group != last_group {

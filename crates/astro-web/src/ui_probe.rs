@@ -95,7 +95,7 @@ impl UiProbe {
 
         let _ = write!(
             out,
-            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"viewMode\":\"{}\",\"compareRef\":\"{}\",\"activePreset\":\"{}\",\"enabledCount\":{},\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepName\":\"{}\",\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
+            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"viewMode\":\"{}\",\"compareRef\":\"{}\",\"activePreset\":\"{}\",\"enabledCount\":{},\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepSlug\":\"{}\",\"activeStepName\":\"{}\",\"totalSteps\":{},\"showControlTips\":{},\"pollutionMapOn\":{},\"scnrChannel\":\"{}\",\"linearCropLeft\":{:.4},\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
             is_compact,
             ws,
             tab,
@@ -112,7 +112,13 @@ impl UiProbe {
             upload_rem,
             json_escape(upload_err),
             app.active_step.number(),
+            app.active_step.slug(),
             json_escape(app.active_step.name()),
+            PipelineStep::ALL.len(),
+            app.show_control_tips,
+            app.params.background.show_pollution_map,
+            json_escape(app.params.scnr.channel.label()),
+            app.params.linear_crop.left,
             app.params.stf.enabled,
             app.params.stf.linked,
             app.should_apply_stf_on_gpu(),

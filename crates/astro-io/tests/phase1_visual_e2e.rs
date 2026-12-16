@@ -204,16 +204,16 @@ fn build_mono_bayer_fits_u16(width: u32, height: u32, pattern: BayerPattern) -> 
 
 #[test]
 fn e2e_all_15_steps_dag_contract() {
-    assert_eq!(PipelineStep::ALL.len(), 15);
+    assert_eq!(PipelineStep::ALL.len(), 17);
     for (idx, &step) in PipelineStep::ALL.iter().enumerate() {
         assert_eq!(step.number() as usize, idx + 1);
         assert!(!step.name().is_empty());
         assert!(!step.summary().is_empty());
     }
 
-    // Steps 1..=9 operate in Linear space; Steps 10..=15 operate in Non-Linear space.
+    // Steps 1..=10 operate in Linear space; Steps 11..=17 operate in Non-Linear space.
     for step in PipelineStep::ALL {
-        let expected_space = if step.number() <= 9 {
+        let expected_space = if step.number() <= 10 {
             ColorSpace::Linear
         } else {
             ColorSpace::NonLinear
@@ -221,8 +221,8 @@ fn e2e_all_15_steps_dag_contract() {
         assert_eq!(step.color_space(), expected_space, "step {}", step.number());
 
         let expected_branch = match step.number() {
-            1..=7 => Branch::Linear,
-            8..=11 => Branch::Starless,
+            1..=8 => Branch::Linear,
+            9..=13 => Branch::Starless,
             _ => Branch::Merged,
         };
         assert_eq!(step.branch(), expected_branch, "step {}", step.number());

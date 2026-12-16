@@ -4,7 +4,9 @@ use egui::RichText;
 use crate::state::AstroStudioApp;
 use crate::widgets::draw_ghs_histogram;
 
-pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
+use super::TipContext;
+
+pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
@@ -30,66 +32,22 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
         }
     }
 
-    // Use SliderClamping::Edits so passive render rounding on auto-GHS floats does not fire changed().
     let ghs = &mut app.params.ghs;
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut ghs.stretch_factor, 0.0..=10.0)
-                .clamping(egui::SliderClamping::Edits)
-                .text("Stretch (D)")
-                .fixed_decimals(2),
-        )
-        .changed();
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut ghs.local_intensity, -5.0..=12.0)
-                .clamping(egui::SliderClamping::Edits)
-                .text("Local Intensity (b)")
-                .fixed_decimals(2),
-        )
-        .changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.stretch_factor, 0.0..=10.0).text("Stretch (D)").fixed_decimals(2), "ghs_d").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.local_intensity, -5.0..=12.0).text("Local Intensity (b)").fixed_decimals(2), "ghs_b").changed();
 
-    if ui
-        .add(
-            egui::Slider::new(&mut ghs.symmetry_point, 0.001..=0.80)
-                .clamping(egui::SliderClamping::Edits)
-                .text("Symmetry Point (SP)")
-                .fixed_decimals(3),
-        )
-        .changed()
-    {
+    if tips.slider(ui, egui::Slider::new(&mut ghs.symmetry_point, 0.001..=0.80).text("Symmetry Point (SP)").fixed_decimals(3), "ghs_sp").changed() {
         ghs.shadow_protection = ghs.shadow_protection.min(ghs.symmetry_point);
         ghs.highlight_protection = ghs.highlight_protection.max(ghs.symmetry_point);
         dirty = true;
     }
-    if ui
-        .add(
-            egui::Slider::new(&mut ghs.highlight_protection, 0.15..=1.0)
-                .clamping(egui::SliderClamping::Edits)
-                .text("Highlight Prot (HP)")
-                .fixed_decimals(3),
-        )
-        .changed()
-    {
+    if tips.slider(ui, egui::Slider::new(&mut ghs.highlight_protection, 0.15..=1.0).text("Highlight Prot (HP)").fixed_decimals(3), "ghs_hp").changed() {
         ghs.highlight_protection = ghs.highlight_protection.max(ghs.symmetry_point);
         dirty = true;
     }
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut ghs.black_point, 0.0..=0.15)
-                .clamping(egui::SliderClamping::Edits)
-                .text("Black Point (BP)")
-                .fixed_decimals(4),
-        )
-        .changed();
-    dirty |= ui
-        .add(
-            egui::Slider::new(&mut ghs.color_blend, 0.0..=1.0)
-                .clamping(egui::SliderClamping::Edits)
-                .text("Colour Preserve")
-                .fixed_decimals(2),
-        )
-        .changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.black_point, 0.0..=0.15).text("Black Point (BP)").fixed_decimals(4), "ghs_bp").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.color_blend, 0.0..=1.0).text("Colour Preserve").fixed_decimals(2), "ghs_color").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.pollution_rolloff, 0.0..=1.0).text("Polluted Edge Roll-off").fixed_decimals(2), "ghs_rolloff").changed();
 
     if ui.button("Reset GHS").clicked() {
         let enabled = ghs.enabled;
@@ -102,21 +60,16 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     dirty
 }
 
-pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
+pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let theme = app.theme();
     let mut dirty = false;
     let lc = &mut app.params.local_contrast;
 
-    dirty |= ui.checkbox(&mut lc.multi_scale, "Multi-Scale").changed();
-    dirty |= ui
-        .add(egui::Slider::new(&mut lc.kernel_radius, 32..=256).text("Kernel Radius px"))
-        .changed();
-    dirty |= ui
-        .add(egui::Slider::new(&mut lc.contrast_limit, 1.1..=5.0).text("Contrast Limit").fixed_decimals(2))
-        .changed();
-    dirty |= ui
-        .add(egui::Slider::new(&mut lc.amount, 0.0..=1.0).text("Blend Amount").fixed_decimals(2))
-        .changed();
+    dirty |= tips.checkbox(ui, &mut lc.multi_scale, "Multi-Scale", "lc_multiscale").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut lc.kernel_radius, 32..=256).text("Kernel Radius px"), "lc_radius").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut lc.contrast_limit, 1.1..=5.0).text("Contrast Limit").fixed_decimals(2), "lc_limit").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut lc.amount, 0.0..=1.0).text("Blend Amount").fixed_decimals(2), "lc_amount").changed();
+    dirty |= tips.checkbox(ui, &mut lc.protect_stars, "Protect Stars (if Step 8 OFF)", "lc_protect_stars").changed();
 
     if ui.button("Reset CLAHE").clicked() {
         let enabled = lc.enabled;

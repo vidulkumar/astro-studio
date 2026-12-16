@@ -84,15 +84,19 @@ async function verifyLandingAndGuidesDesktop() {
     assert(stfBeforeSrc && stfBeforeSrc.includes("_stf.jpg"), `expected _stf.jpg after toggle, got ${stfBeforeSrc}`);
     await page.click('[data-before-mode="raw"]');
 
-    // Step 00-15 interactive progression explorer.
+    // Step 00-17 interactive progression explorer.
     await page.locator("#pipeline").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
-    for (const stepNum of [0, 2, 7, 10, 15]) {
+    for (const stepNum of [0, 2, 4, 8, 11, 12, 15, 17]) {
       await page.click(`.step-num-btn[data-step="${stepNum}"]`);
       await page.waitForTimeout(120);
       const src = await page.getAttribute("#step_preview_img", "src");
+      const imgOk = await page.evaluate(() => {
+        const el = document.getElementById("step_preview_img");
+        return Boolean(el && el.complete && el.naturalWidth > 0);
+      });
       const pad = String(stepNum).padStart(2, "0");
-      assert(src && src.includes(`s${pad}.jpg`), `expected s${pad}.jpg, got ${src}`);
+      assert(src && src.startsWith("/assets/samples/steps/s") && imgOk, `bad preview image at step ${pad}: ${src}`);
       const pi = await page.textContent("#map_pi");
       assert(pi && pi.trim().length > 2, `missing PixInsight equivalent at step ${pad}`);
       const why = await page.textContent("#step_why");
@@ -104,7 +108,7 @@ async function verifyLandingAndGuidesDesktop() {
         `expected external https _blank #step_learn_link at step ${pad}, got ${learnHref} (${learnTarget})`,
       );
     }
-    await page.click(`.step-num-btn[data-step="7"]`);
+    await page.click(`.step-num-btn[data-step="8"]`);
     await page.waitForTimeout(200);
     saveShot(OUT_DIR, "ux_02_home_steps_0_15.png", await page.screenshot());
 

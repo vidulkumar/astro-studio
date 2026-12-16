@@ -18,7 +18,7 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             let enabled_n = app.params.enabled_processing_steps().len();
             let total_n = PipelineStep::ACTIVE_CURRENT
                 .iter()
-                .filter(|s| s.number() >= 4)
+                .filter(|s| s.is_processing_stage())
                 .count();
             ui.horizontal(|ui| {
                 ui.label(

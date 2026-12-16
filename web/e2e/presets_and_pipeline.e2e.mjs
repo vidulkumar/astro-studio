@@ -6,6 +6,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  cropDiffMetrics,
   cropHighFreqRoughness,
   cropMeanAbsDiff,
   cropStats,
@@ -128,10 +129,10 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
     const sideLpFits = buildHeavySideLpNoisyFits();
     await dropFits(page, "heavy_side_lp.fits", sideLpFits);
 
-    // 1. Clean Start: Steps 4..15 all OFF.
+    // 1. Clean Start: Steps 4..17 all OFF.
     const cleanUi = await page.evaluate(() => window.__astroUi);
     assert(cleanUi.enabledCount === 0, `expected Clean Start enabledCount===0, got ${cleanUi.enabledCount}`);
-    for (let k = 4; k <= 15; k++) {
+    for (let k = 4; k <= 17; k++) {
       assert(cleanUi.enabled[String(k)] === false, `expected step ${k} OFF at start`);
     }
 
@@ -139,23 +140,23 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
     const shotCleanStep3 = await page.screenshot();
     saveShot(OUT_DIR, "preset_01_clean_side_lp.png", shotCleanStep3);
 
-    // Clicking Step 10 while ALL steps are OFF must NOT secretly alter image vs Step 3!
-    await clickRect(page, "sidebar_step_10");
+    // Clicking Step 11 while ALL steps are OFF must NOT secretly alter image vs Step 3!
+    await clickRect(page, "sidebar_step_11");
     await page.waitForTimeout(300);
-    const shotStep10StillOff = await page.screenshot();
+    const shotStep11StillOff = await page.screenshot();
     const untouchedDiff = cropMeanAbsDiff(
       shotCleanStep3,
-      shotStep10StillOff,
+      shotStep11StillOff,
       vx + 30,
       vy + 30,
       vx + vw - 30,
       vy + vh - 30,
     );
-    console.log("Desktop Step 10 while OFF vs Step 3 diff:", untouchedDiff.toFixed(3));
-    assert(untouchedDiff < 0.8, `Step 10 while OFF should match Step 3 untouched, diff=${untouchedDiff}`);
+    console.log("Desktop Step 11 while OFF vs Step 3 diff:", untouchedDiff.toFixed(3));
+    assert(untouchedDiff < 0.8, `Step 11 while OFF should match Step 3 untouched, diff=${untouchedDiff}`);
 
-    // Enable ONLY Step 10 -> capture A.
-    await clickRect(page, "sidebar_chk_10");
+    // Enable ONLY Step 11 -> capture A.
+    await clickRect(page, "sidebar_chk_11");
     await page.waitForTimeout(400);
     const shotOnly10 = await page.screenshot();
     const leftEdge10 = cropStats(
@@ -172,10 +173,10 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
       vx + Math.round(vw * 0.94),
       vy + Math.round(vh * 0.75),
     );
-    console.log("Only Step 10 left orange glare:", leftEdge10, "right dark edge:", rightEdge10);
+    console.log("Only Step 11 left orange glare:", leftEdge10, "right dark edge:", rightEdge10);
 
-    // Enable Step 4 before Step 10 -> capture B (should reduce left side glow relative to right!).
-    await clickRect(page, "sidebar_chk_4");
+    // Enable Step 5 before Step 11 -> capture B (should reduce left side glow relative to right!).
+    await clickRect(page, "sidebar_chk_5");
     await page.waitForTimeout(450);
     const shot4And10 = await page.screenshot();
     const diff4Added = cropMeanAbsDiff(
@@ -202,11 +203,11 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
     );
     const imbalanceBefore = Math.abs(leftEdge10.meanR - rightEdge10.meanR);
     const imbalanceAfter = Math.abs(leftEdge4_10.meanR - rightEdge4_10.meanR);
-    console.log("Added Step 4 diff:", diff4Added.toFixed(2), "L/R red imbalance:", imbalanceBefore.toFixed(1), "->", imbalanceAfter.toFixed(1));
-    assert(diff4Added > 5.0 && imbalanceAfter < imbalanceBefore * 0.65, `Step 4 failed to flatten side LP: diff=${diff4Added}, imbal ${imbalanceBefore}->${imbalanceAfter}`);
+    console.log("Added Step 5 diff:", diff4Added.toFixed(2), "L/R red imbalance:", imbalanceBefore.toFixed(1), "->", imbalanceAfter.toFixed(1));
+    assert(diff4Added > 5.0 && imbalanceAfter < imbalanceBefore * 0.65, `Step 5 failed to flatten side LP: diff=${diff4Added}, imbal ${imbalanceBefore}->${imbalanceAfter}`);
 
-    // Turn Step 4 OFF again -> Step 10 reverts back to match shotOnly10!
-    await clickRect(page, "sidebar_chk_4");
+    // Turn Step 5 OFF again -> Step 11 reverts back to match shotOnly10!
+    await clickRect(page, "sidebar_chk_5");
     await page.waitForTimeout(400);
     const shotReverted10 = await page.screenshot();
     const revertDiff = cropMeanAbsDiff(
@@ -217,8 +218,8 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
       vx + vw - 30,
       vy + vh - 30,
     );
-    console.log("Step 4 turned OFF revert diff vs Only-10:", revertDiff.toFixed(3));
-    assert(revertDiff < 0.9, `Expected disabling Step 4 to revert cleanly, diff=${revertDiff}`);
+    console.log("Step 5 turned OFF revert diff vs Only-11:", revertDiff.toFixed(3));
+    assert(revertDiff < 0.9, `Expected disabling Step 5 to revert cleanly, diff=${revertDiff}`);
 
     // 2. Apply "Heavy Side Light Pollution" Preset via active-chain bar dropdown
     await clickRect(page, "preset_picker");
@@ -233,8 +234,8 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
       undefined,
       { timeout: 8000 },
     );
-    // Select Step 14 or toggle View: Final Output so we see full preset result even from earlier step!
-    await clickRect(page, "sidebar_step_4");
+    // Select Step 5 & toggle View: Final Output so we see full preset result even from earlier step!
+    await clickRect(page, "sidebar_step_5");
     await clickRect(page, "view_mode_toggle");
     await page.waitForFunction(
       () => window.__astroUi?.viewMode === "final",
@@ -244,8 +245,19 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
     await page.waitForTimeout(550);
 
     const cityState = await page.evaluate(() => window.__astroUi);
-    assert(cityState.enabled["4"] && cityState.enabled["6"] && cityState.enabled["9"] && cityState.enabled["10"] && cityState.enabled["14"], "missing expected City LP steps");
-    assert(!cityState.enabled["5"] && !cityState.enabled["8"], "City LP preset should skip sharpening steps 5 and 8");
+    assert(
+      cityState.enabled["5"] &&
+        cityState.enabled["7"] &&
+        cityState.enabled["8"] &&
+        cityState.enabled["10"] &&
+        cityState.enabled["11"] &&
+        cityState.enabled["12"] &&
+        cityState.enabled["14"] &&
+        cityState.enabled["15"] &&
+        cityState.enabled["16"],
+      "missing expected City LP steps",
+    );
+    assert(!cityState.enabled["6"] && !cityState.enabled["9"], "City LP preset should skip sharpening steps 6 and 9");
     const shotCityLp = await page.screenshot();
     saveShot(OUT_DIR, "preset_02_city_lp_applied.png", shotCityLp);
 
@@ -295,8 +307,8 @@ async function verifyMobilePresetsAndStepToggle() {
     assert(initMob.enabledCount === 0, `expected mobile Clean Start enabledCount===0, got ${initMob.enabledCount}`);
     const shotMobClean = await page.screenshot();
 
-    // Step forward via mobile_next to Step 4 and toggle ON right from the step bar pill!
-    while ((await page.evaluate(() => window.__astroUi?.activeStep)) !== 4) {
+    // Step forward via mobile_next to Step 5 and toggle ON right from the step bar pill!
+    while ((await page.evaluate(() => window.__astroUi?.activeStep)) !== 5) {
       await tapRect(page, "mobile_next");
     }
     await page.waitForFunction(
@@ -306,7 +318,7 @@ async function verifyMobilePresetsAndStepToggle() {
     );
     await tapRect(page, "mobile_step_toggle");
     await page.waitForFunction(
-      () => window.__astroUi?.enabled?.["4"] === true,
+      () => window.__astroUi?.enabled?.["5"] === true,
       undefined,
       { timeout: 6000 },
     );
@@ -314,8 +326,8 @@ async function verifyMobilePresetsAndStepToggle() {
     const shotMobBgOn = await page.screenshot();
     const [vx, vy, vw, vh] = (await page.evaluate(() => window.__astroUi.rects.viewport)).map(Math.round);
     const mobBgDiff = cropMeanAbsDiff(shotMobClean, shotMobBgOn, vx + 10, vy + 10, vx + vw - 10, vy + vh - 10);
-    console.log("Mobile step bar ON toggle Step 4 diff:", mobBgDiff.toFixed(2));
-    assert(mobBgDiff > 5.0, `Expected mobile step toggle to apply Step 4 visibly, diff=${mobBgDiff}`);
+    console.log("Mobile step bar ON toggle Step 5 diff:", mobBgDiff.toFixed(2));
+    assert(mobBgDiff > 5.0, `Expected mobile step toggle to apply Step 5 visibly, diff=${mobBgDiff}`);
 
     // Open Mobile Steps drawer & tap City / Side LP preset pill
     await tapRect(page, "mobile_tab_steps");
@@ -340,14 +352,273 @@ async function verifyMobilePresetsAndStepToggle() {
   }
 }
 
+function buildBorderedMagentaFits(w = 192, h = 128) {
+  const BLOCK = 2880;
+  const CARD = 80;
+  const cards = [
+    "SIMPLE  =                    T",
+    "BITPIX  =                   16",
+    "NAXIS   =                    3",
+    `NAXIS1  = ${String(w).padStart(20, " ")}`,
+    `NAXIS2  = ${String(h).padStart(20, " ")}`,
+    "NAXIS3  =                    3",
+    "BSCALE  =                  1.0",
+    "BZERO   =              32768.0",
+    "END",
+  ];
+  const hdrLen = Math.ceil((cards.length * CARD) / BLOCK) * BLOCK;
+  const pixLen = Math.ceil((w * h * 3 * 2) / BLOCK) * BLOCK;
+  const buf = Buffer.alloc(hdrLen + pixLen);
+  buf.fill(0x20, 0, hdrLen);
+  cards.forEach((c, i) => buf.write(c, i * CARD, "ascii"));
+
+  const n = w * h;
+  const border = 14;
+  for (let y = 0; y < h; y++) {
+    const yScr = h - 1 - y;
+    for (let x = 0; x < w; x++) {
+      let rgb = [0, 0, 0];
+      if (x >= border && x < w - border && yScr >= border && yScr < h - border) {
+        const xn = x / (w - 1) - 0.5;
+        const yn = yScr / (h - 1) - 0.5;
+        const core = 0.24 * Math.exp(-(xn * xn + yn * yn) / (2 * 0.14 * 0.14));
+        rgb = [
+          Math.min(1, 0.14 + core * 0.9),
+          Math.min(1, 0.05 + core * 0.8),
+          Math.min(1, 0.14 + core * 0.85),
+        ];
+      }
+      const p = y * w + x;
+      for (let c = 0; c < 3; c++) {
+        buf.writeInt16BE(Math.round(rgb[c] * 65535) - 32768, hdrLen + (c * n + p) * 2);
+      }
+    }
+  }
+  return buf;
+}
+
+async function verifyStarlessDownstreamPersistence() {
+  const { browser, page, pageErrors } = await launchAstroPage(
+    studioUrl(E2E_URL, "?target=rho&preset=clean"),
+    { viewport: { width: 1440, height: 900 } },
+  );
+
+  try {
+    await page.waitForFunction(
+      () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === true,
+      undefined,
+      { timeout: 30000 },
+    );
+    const [vx, vy, vw, vh] = (await page.evaluate(() => window.__astroUi.rects.viewport)).map(Math.round);
+
+    await clickRect(page, "sidebar_step_16");
+    await clickRect(page, "sidebar_chk_11");
+    await clickRect(page, "sidebar_chk_16");
+    await page.waitForTimeout(550);
+    const shotStarred = await page.screenshot();
+
+    await clickRect(page, "sidebar_step_8");
+    await clickRect(page, "sidebar_chk_8");
+    await page.waitForTimeout(550);
+
+    await clickRect(page, "sidebar_step_11");
+    await page.waitForTimeout(450);
+    const shotStarless11 = await page.screenshot();
+
+    await clickRect(page, "sidebar_step_16");
+    await page.waitForTimeout(500);
+    const shotStarless16 = await page.screenshot();
+    saveShot(OUT_DIR, "preset_05_starless_downstream.png", shotStarless16);
+
+    const diff16 = cropDiffMetrics(shotStarred, shotStarless16, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
+    const roughStarred = cropHighFreqRoughness(shotStarred, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
+    const roughStarless = cropHighFreqRoughness(shotStarless16, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
+    console.log(
+      `Starless downstream check: max=${diff16.maxPixelDiff} px=${diff16.changedPixels} mean=${diff16.meanAbsDiff.toFixed(2)} roughness ${roughStarred.toFixed(3)} -> ${roughStarless.toFixed(3)}`,
+    );
+    assert(
+      diff16.maxPixelDiff >= 100 &&
+        diff16.changedPixels >= 2000 &&
+        roughStarless < roughStarred * 0.90,
+      `Expected Step 8 Starless to stay removed at Step 16 (diff=${JSON.stringify(diff16)}, rough ${roughStarred}->${roughStarless})`,
+    );
+    assert(shotStarless11.length > 0, "expected Step 11 render");
+
+    await clickRect(page, "sidebar_chk_8");
+    await clickRect(page, "sidebar_step_16");
+    await page.waitForTimeout(500);
+    const shotReverted = await page.screenshot();
+    const revertDiff = cropMeanAbsDiff(shotStarred, shotReverted, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
+    console.log("Starless OFF revert diff at Step 16:", revertDiff.toFixed(3));
+    assert(revertDiff < 1.2, `Expected turning Step 8 OFF to restore stars at Step 16, diff=${revertDiff}`);
+    assert(pageErrors.length === 0, `starless persistence pageErrors: ${pageErrors.join("; ")}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyAutoTuneSteps() {
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+    viewport: { width: 1440, height: 900 },
+  });
+
+  try {
+    await page.waitForFunction(
+      () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === false,
+      undefined,
+      { timeout: 30000 },
+    );
+
+    await dropFits(page, "bordered_magenta.fits", buildBorderedMagentaFits());
+
+    await clickRect(page, "sidebar_step_4");
+    await clickRect(page, "step_auto_btn");
+    await page.waitForFunction(
+      () => window.__astroUi?.enabled?.["4"] === true && (window.__astroUi?.linearCropLeft ?? 0) > 0.02,
+      undefined,
+      { timeout: 8000 },
+    );
+
+    await clickRect(page, "sidebar_step_5");
+    await clickRect(page, "step_auto_btn");
+    await page.waitForFunction(
+      () => window.__astroUi?.enabled?.["5"] === true,
+      undefined,
+      { timeout: 8000 },
+    );
+
+    await clickRect(page, "sidebar_step_12");
+    await clickRect(page, "step_auto_btn");
+    await page.waitForFunction(
+      () => window.__astroUi?.enabled?.["12"] === true,
+      undefined,
+      { timeout: 8000 },
+    );
+
+    // Disable Step 5 background subtraction so Step 15 Auto measures the raw magenta cast directly.
+    await clickRect(page, "sidebar_chk_5");
+    await clickRect(page, "sidebar_step_15");
+    await clickRect(page, "step_auto_btn");
+    await page.waitForFunction(
+      () => window.__astroUi?.enabled?.["15"] === true && window.__astroUi?.scnrChannel === "Magenta",
+      undefined,
+      { timeout: 8000 },
+    );
+    const ui = await page.evaluate(() => window.__astroUi);
+    console.log("Auto-tune verification:", {
+      cropLeft: ui.linearCropLeft,
+      scnrChannel: ui.scnrChannel,
+      enabled5: ui.enabled["5"],
+      enabled12: ui.enabled["12"],
+    });
+    assert(pageErrors.length === 0, `auto-tune pageErrors: ${pageErrors.join("; ")}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyPollutionMapAndControlTipsDesktopAndMobile() {
+  // Desktop
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+    viewport: { width: 1440, height: 900 },
+  });
+
+  try {
+    await page.waitForFunction(
+      () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === false,
+      undefined,
+      { timeout: 30000 },
+    );
+    await dropFits(page, "lp_map_desktop.fits", buildHeavySideLpNoisyFits());
+    await clickRect(page, "sidebar_step_5");
+    await page.waitForTimeout(350);
+    const [vx, vy, vw, vh] = (await page.evaluate(() => window.__astroUi.rects.viewport)).map(Math.round);
+    const shotBase = await page.screenshot();
+
+    await clickRect(page, "bg_pollution_map_chk");
+    await page.waitForFunction(() => window.__astroUi?.pollutionMapOn === true, undefined, { timeout: 6000 });
+    await page.waitForTimeout(450);
+    const shotMap = await page.screenshot();
+    saveShot(OUT_DIR, "preset_06_pollution_map.png", shotMap);
+    const mapDiff = cropMeanAbsDiff(shotBase, shotMap, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
+    console.log("Desktop Pollution Map viewport diff:", mapDiff.toFixed(2));
+    assert(mapDiff > 3.0, `Expected visible Pollution Map overlay, diff=${mapDiff}`);
+    await clickRect(page, "bg_pollution_map_chk");
+    await page.waitForFunction(() => window.__astroUi?.pollutionMapOn === false, undefined, { timeout: 6000 });
+
+    await clickRect(page, "control_tips_toggle");
+    await page.waitForFunction(() => window.__astroUi?.showControlTips === true, undefined, { timeout: 6000 });
+    await page.waitForTimeout(300);
+    const shotTips = await page.screenshot();
+    saveShot(OUT_DIR, "preset_07_control_tips_on.png", shotTips);
+    const inspDiff = cropMeanAbsDiff(shotBase, shotTips, 1130, 100, 1435, 700);
+    console.log("Desktop Tips ON inspector diff:", inspDiff.toFixed(2));
+    assert(inspDiff > 1.0, `Expected Tips toggle to show under-control notes, diff=${inspDiff}`);
+    await clickRect(page, "control_tips_toggle");
+    assert(pageErrors.length === 0, `desktop map+tips pageErrors: ${pageErrors.join("; ")}`);
+  } finally {
+    await browser.close();
+  }
+
+  // Mobile
+  const { browser: mb, page: mp, pageErrors: mErr } = await launchAstroPage(studioUrl(E2E_URL), {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+
+  try {
+    await mp.waitForFunction(
+      () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === false,
+      undefined,
+      { timeout: 30000 },
+    );
+    await dropFits(mp, "lp_map_mobile.fits", buildHeavySideLpNoisyFits());
+    while ((await mp.evaluate(() => window.__astroUi?.activeStep)) !== 5) {
+      await tapRect(mp, "mobile_next");
+    }
+    await tapRect(mp, "mobile_tab_adjust");
+    await mp.waitForFunction(
+      () =>
+        window.__astroUi?.mobileTab === "adjust" &&
+        Array.isArray(window.__astroUi?.rects?.control_tips_toggle) &&
+        Array.isArray(window.__astroUi?.rects?.bg_pollution_map_chk),
+      undefined,
+      { timeout: 6000 },
+    );
+
+    await tapRect(mp, "control_tips_toggle");
+    await mp.waitForFunction(() => window.__astroUi?.showControlTips === true, undefined, { timeout: 6000 });
+    const overflow = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert(overflow <= 2, `Mobile horizontal overflow with Tips ON: ${overflow}`);
+
+    await tapRect(mp, "bg_pollution_map_chk");
+    await mp.waitForFunction(() => window.__astroUi?.pollutionMapOn === true, undefined, { timeout: 6000 });
+    await mp.waitForTimeout(450);
+    saveShot(OUT_DIR, "preset_08_mobile_tips_and_map.png", await mp.screenshot());
+    assert(mErr.length === 0, `mobile map+tips pageErrors: ${mErr.join("; ")}`);
+  } finally {
+    await mb.close();
+  }
+}
+
 async function main() {
-  console.log("--- 1/2 Verifying Desktop Clean Start, Cumulative Steps & Side-LP/Noisy Presets ---");
+  console.log("--- 1/5 Verifying Desktop Clean Start, Cumulative Steps & Side-LP/Noisy Presets ---");
   await verifyDesktopPresetsAndCumulativePipeline();
 
-  console.log("--- 2/2 Verifying Mobile Clean Start, Step Bar ON/OFF Toggle & Presets ---");
+  console.log("--- 2/5 Verifying Mobile Clean Start, Step Bar ON/OFF Toggle & Presets ---");
   await verifyMobilePresetsAndStepToggle();
 
-  console.log(`ALL PRESETS & CUMULATIVE PIPELINE E2E CHECKS PASSED! Screenshots in ${OUT_DIR}`);
+  console.log("--- 3/5 Verifying Starless Downstream Propagation Regression ---");
+  await verifyStarlessDownstreamPersistence();
+
+  console.log("--- 4/5 Verifying Per-Step Auto Button (Trim, BG, Chroma NR, Magenta SCNR) ---");
+  await verifyAutoTuneSteps();
+
+  console.log("--- 5/5 Verifying Pollution Map Overlay & Control Tips Toggle (Desktop + Mobile) ---");
+  await verifyPollutionMapAndControlTipsDesktopAndMobile();
+
+  console.log(`ALL PRESETS, STARLESS, AUTO-TUNE & LP MAP E2E CHECKS PASSED! Screenshots in ${OUT_DIR}`);
 }
 
 main().catch((err) => {

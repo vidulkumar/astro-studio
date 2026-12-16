@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::color_space::rec709_luma;
+use crate::background::PollutionMask;
+use crate::color_space::{rec709_luma, smoothstep};
 use crate::image::{AstroImage, ColorSpace};
 use crate::stats::ImageStats;
 
@@ -21,6 +22,9 @@ pub struct GhsConfig {
     pub black_point: f32,
     /// Blend between independent RGB stretch (`0.0`) and luminance-ratio color-preserving stretch (`1.0`).
     pub color_blend: f32,
+    /// Softly rolls off stretch lift & chroma in polluted low-SNR edges flagged by Step 5 (`0.0..=1.0`).
+    #[serde(default)]
+    pub pollution_rolloff: f32,
 }
 
 impl Default for GhsConfig {
@@ -34,6 +38,7 @@ impl Default for GhsConfig {
             highlight_protection: 0.92,
             black_point: 0.0,
             color_blend: 0.75,
+            pollution_rolloff: 0.0,
         }
     }
 }
@@ -127,6 +132,7 @@ pub fn suggest_auto_ghs(stats: &ImageStats) -> GhsConfig {
         highlight_protection: 0.92,
         black_point: bp,
         color_blend: 0.75,
+        pollution_rolloff: 0.0,
     };
 
     // Bisect stretch_factor so the linear background median maps near 0.22.
@@ -157,8 +163,18 @@ pub fn sample_ghs_curve(cfg: &GhsConfig, points: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
-/// Applies Step 10 Generalized Hyperbolic Stretch via 4096-entry LUT with color-preserving blend.
+/// Applies Step 11 Generalized Hyperbolic Stretch without a pollution mask.
 pub fn apply_ghs(img: &AstroImage, cfg: &GhsConfig) -> AstroImage {
+    apply_ghs_with_mask(img, cfg, None)
+}
+
+/// Applies Step 11 Generalized Hyperbolic Stretch via 4096-entry LUT, with optional
+/// polluted-edge stretch & chroma roll-off guided by Step 5's `PollutionMask`.
+pub fn apply_ghs_with_mask(
+    img: &AstroImage,
+    cfg: &GhsConfig,
+    mask: Option<&PollutionMask>,
+) -> AstroImage {
     if !cfg.enabled {
         return img.clone();
     }
@@ -177,37 +193,78 @@ pub fn apply_ghs(img: &AstroImage, cfg: &GhsConfig) -> AstroImage {
     };
 
     let blend = cfg.color_blend.clamp(0.0, 1.0);
+    let rolloff = cfg.pollution_rolloff.clamp(0.0, 1.0);
+    let active_mask = (rolloff > 1e-4)
+        .then(|| mask.filter(|m| m.is_active()))
+        .flatten();
+
+    let w = img.width as usize;
+    let h = img.height as usize;
     let n = img.pixel_count();
     let mut r = vec![0.0_f32; n];
     let mut g = vec![0.0_f32; n];
     let mut b = vec![0.0_f32; n];
+    let inv_w = 1.0 / (w.saturating_sub(1)).max(1) as f32;
+    let inv_h = 1.0 / (h.saturating_sub(1)).max(1) as f32;
 
-    for i in 0..n {
-        let rv = img.r[i];
-        let gv = img.g[i];
-        let bv = img.b[i];
+    for y in 0..h {
+        let ny = y as f32 * inv_h;
+        let row = y * w;
+        for x in 0..w {
+            let i = row + x;
+            let rv = img.r[i];
+            let gv = img.g[i];
+            let bv = img.b[i];
 
-        let r_ind = lookup(rv);
-        let g_ind = lookup(gv);
-        let b_ind = lookup(bv);
+            let r_ind = lookup(rv);
+            let g_ind = lookup(gv);
+            let b_ind = lookup(bv);
 
-        if blend <= 1e-4 {
-            r[i] = r_ind;
-            g[i] = g_ind;
-            b[i] = b_ind;
-            continue;
+            let (mut ro, mut go, mut bo) = if blend <= 1e-4 {
+                (r_ind, g_ind, b_ind)
+            } else {
+                let lum = rec709_luma([rv, gv, bv]).max(1e-6);
+                let lum_out = lookup(lum);
+                let gain = lum_out / lum;
+                let r_lum = (rv * gain).clamp(0.0, 1.0);
+                let g_lum = (gv * gain).clamp(0.0, 1.0);
+                let b_lum = (bv * gain).clamp(0.0, 1.0);
+                (
+                    (r_ind * (1.0 - blend) + r_lum * blend).clamp(0.0, 1.0),
+                    (g_ind * (1.0 - blend) + g_lum * blend).clamp(0.0, 1.0),
+                    (b_ind * (1.0 - blend) + b_lum * blend).clamp(0.0, 1.0),
+                )
+            };
+
+            if let Some(m) = active_mask {
+                let p = m.sample_score(x as f32 * inv_w, ny);
+                if p > 0.12 {
+                    let l_out = rec709_luma([ro, go, bo]);
+                    let glow_band = 1.0 - smoothstep(0.35, 0.85, l_out);
+                    let w_poll = (rolloff * p * glow_band).clamp(0.0, 0.90);
+                    // Damp chroma in destroyed-SNR sky glow so shadows never turn into rainbow bands.
+                    let chroma_keep = 1.0 - 0.65 * w_poll;
+                    ro = (l_out + (ro - l_out) * chroma_keep).clamp(0.0, 1.0);
+                    go = (l_out + (go - l_out) * chroma_keep).clamp(0.0, 1.0);
+                    bo = (l_out + (bo - l_out) * chroma_keep).clamp(0.0, 1.0);
+                    // Gently roll off excess sky-floor brightness toward clean charcoal.
+                    let lift_damp = 1.0 - 0.35 * w_poll;
+                    if ro > 0.05 {
+                        ro = 0.05 + (ro - 0.05) * lift_damp;
+                    }
+                    if go > 0.05 {
+                        go = 0.05 + (go - 0.05) * lift_damp;
+                    }
+                    if bo > 0.05 {
+                        bo = 0.05 + (bo - 0.05) * lift_damp;
+                    }
+                }
+            }
+
+            r[i] = ro;
+            g[i] = go;
+            b[i] = bo;
         }
-
-        let lum = rec709_luma([rv, gv, bv]).max(1e-6);
-        let lum_out = lookup(lum);
-        let gain = lum_out / lum;
-        let r_lum = (rv * gain).clamp(0.0, 1.0);
-        let g_lum = (gv * gain).clamp(0.0, 1.0);
-        let b_lum = (bv * gain).clamp(0.0, 1.0);
-
-        r[i] = (r_ind * (1.0 - blend) + r_lum * blend).clamp(0.0, 1.0);
-        g[i] = (g_ind * (1.0 - blend) + g_lum * blend).clamp(0.0, 1.0);
-        b[i] = (b_ind * (1.0 - blend) + b_lum * blend).clamp(0.0, 1.0);
     }
 
     AstroImage::from_planes(
@@ -225,6 +282,8 @@ pub fn apply_ghs(img: &AstroImage, cfg: &GhsConfig) -> AstroImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::background::pollution::MASK_GRID_W;
+    use crate::image::ImageMetadata;
 
     #[test]
     fn ghs_is_monotonic_and_bounded_across_all_b_regimes() {
@@ -238,6 +297,7 @@ mod tests {
                 highlight_protection: 0.90,
                 black_point: 0.0,
                 color_blend: 0.7,
+                pollution_rolloff: 0.0,
             };
             assert!(ghs_scalar(0.0, &cfg).abs() < 1e-6);
             assert!((ghs_scalar(1.0, &cfg) - 1.0).abs() < 1e-5);
@@ -252,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn ghs_zero_stretch_is_identity() {
+    fn ghs_zero_stretch_is_identity_and_pollution_rolloff_calms_polluted_chroma() {
         let cfg = GhsConfig {
             stretch_factor: 0.0,
             black_point: 0.0,
@@ -261,5 +321,41 @@ mod tests {
         for x in [0.0, 0.12, 0.45, 0.89, 1.0] {
             assert!((ghs_scalar(x, &cfg) - x).abs() < 1e-6);
         }
+
+        let n = 64 * 64;
+        let img = AstroImage::from_planes(
+            64,
+            64,
+            vec![0.04; n],
+            vec![0.025; n],
+            vec![0.02; n],
+            ColorSpace::Linear,
+            ImageMetadata::default(),
+        )
+        .unwrap();
+        let mask = PollutionMask {
+            width: MASK_GRID_W as u32,
+            height: MASK_GRID_W as u32,
+            scores: vec![0.9; MASK_GRID_W * MASK_GRID_W],
+            protected: vec![0.0; MASK_GRID_W * MASK_GRID_W],
+            max_score: 0.9,
+            mean_score: 0.9,
+        };
+        let auto_cfg = suggest_auto_ghs(&crate::stats::compute_stats(&img));
+        let plain = apply_ghs(&img, &auto_cfg);
+        let calmed = apply_ghs_with_mask(
+            &img,
+            &GhsConfig {
+                pollution_rolloff: 0.85,
+                ..auto_cfg
+            },
+            Some(&mask),
+        );
+        let spread_plain = (plain.r[0] - plain.b[0]).abs();
+        let spread_calmed = (calmed.r[0] - calmed.b[0]).abs();
+        assert!(
+            spread_calmed < spread_plain * 0.65,
+            "spread {spread_plain} -> {spread_calmed}"
+        );
     }
 }

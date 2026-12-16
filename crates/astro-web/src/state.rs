@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use astro_core::{
     AstroImage, BayerPattern, CurveChannel, DagPipelineCache, ImageDiagnostic, ImageStats,
-    PipelineParams, PipelineStep, PresetId, SampleTarget, StfParams,
+    PipelineParams, PipelineStep, PresetId, SampleTarget, StfParams, auto_tune_step,
     build_combined_curve_lut_rgba, build_preset_params, compute_stats, generate_sample_target,
     preset_info,
 };
@@ -152,6 +152,7 @@ pub struct AstroStudioApp {
     pub selected_bayer: BayerPattern,
     pub show_all_filmstrip_steps: bool,
     pub filmstrip_collapsed: bool,
+    pub show_control_tips: bool,
 
     pub tour_playing: bool,
     pub tour_last_tick: f64,
@@ -233,6 +234,7 @@ impl AstroStudioApp {
             selected_bayer: BayerPattern::None,
             show_all_filmstrip_steps: false,
             filmstrip_collapsed: false,
+            show_control_tips: false,
             tour_playing: false,
             tour_last_tick: 0.0,
             thumbnails: HashMap::new(),
@@ -376,17 +378,60 @@ impl AstroStudioApp {
         };
     }
 
-    /// Automatically enables a processing step (`4..=15`) when the user edits any of its sliders
+    /// Automatically enables a processing step (`4..=17`) when the user edits any of its sliders
     /// while it was turned off, preventing silent dead edits.
     pub fn mark_step_edited(&mut self, step: PipelineStep) {
         self.active_preset = None;
-        if step.number() >= 4 && !self.params.is_step_enabled(step) {
+        if step.is_processing_stage() && !self.params.is_step_enabled(step) {
             self.params.set_step_enabled(step, true);
             if step == PipelineStep::StretchGhs {
                 self.pending_auto_ghs = false;
             }
             self.status_message = format!("Enabled Step {}: {}", step.number(), step.name());
         }
+    }
+
+    /// Runs deterministic image-driven Auto tuning for `self.active_step`.
+    pub fn auto_tune_active_step(&mut self) {
+        let step = self.active_step;
+        let prev_num = step.number().saturating_sub(1);
+        let upstream_step = PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| s.number() <= prev_num)
+            .unwrap_or(PipelineStep::SingleExposure);
+
+        let summary = {
+            let Some(dag) = &mut self.proxy_dag else {
+                self.status_message = "Load an image first to Auto-tune this step.".to_owned();
+                return;
+            };
+            let ensure_target = if step == PipelineStep::StarRecomposition {
+                PipelineStep::LocalContrast
+            } else {
+                upstream_step
+            };
+            dag.ensure_up_to(&self.params, ensure_target);
+            let upstream = dag.image_for_step_with_params(upstream_step, &self.params).clone();
+            let stars_only = dag.star_removal_result().map(|r| r.stars_only.clone());
+            let mask = dag.active_pollution_mask(&self.params).cloned();
+            auto_tune_step(
+                step,
+                &upstream,
+                stars_only.as_ref(),
+                mask.as_ref(),
+                &mut self.params,
+            )
+        };
+
+        self.active_preset = None;
+        if step == PipelineStep::StretchGhs {
+            self.pending_auto_ghs = false;
+        }
+        self.rebuild_curve_lut();
+        self.refresh_active_stage(true);
+        self.status_message = summary;
     }
 
     pub fn enable_all_steps(&mut self) {
@@ -399,7 +444,7 @@ impl AstroStudioApp {
         self.pending_auto_ghs = true;
         self.ensure_auto_ghs_computed();
         self.refresh_active_stage(true);
-        self.status_message = "Enabled all steps (03–15)".to_owned();
+        self.status_message = "Enabled all steps (03–17)".to_owned();
     }
 
     pub fn disable_all_steps(&mut self) {
@@ -409,7 +454,7 @@ impl AstroStudioApp {
     pub fn solo_active_step(&mut self) {
         let step = self.active_step;
         for s in PipelineStep::ACTIVE_CURRENT {
-            if s.number() >= 4 {
+            if s.is_processing_stage() {
                 self.params.set_step_enabled(s, s == step);
             }
         }

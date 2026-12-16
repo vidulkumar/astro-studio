@@ -1,9 +1,14 @@
-//! Step 13: Adaptive CIELAB/HSL Vibrance & Selective Cosmic Hue Boost (Non-Linear).
+//! Step 16: Adaptive CIELAB/HSL Vibrance & Selective Cosmic Hue Boost with Pollution Guard (Non-Linear).
 
 use serde::{Deserialize, Serialize};
 
+use crate::background::PollutionMask;
 use crate::color_space::{hsl_to_rgb, rec709_luma, rgb_to_hsl, smoothstep};
 use crate::image::{AstroImage, ColorSpace};
+
+fn default_pollution_guard() -> f32 {
+    0.60
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VibranceConfig {
@@ -13,6 +18,8 @@ pub struct VibranceConfig {
     pub cool_boost: f32,
     pub warm_boost: f32,
     pub protect_shadows: bool,
+    #[serde(default = "default_pollution_guard")]
+    pub pollution_guard: f32,
 }
 
 impl Default for VibranceConfig {
@@ -24,6 +31,7 @@ impl Default for VibranceConfig {
             cool_boost: 0.06,
             warm_boost: 0.05,
             protect_shadows: true,
+            pollution_guard: 0.60,
         }
     }
 }
@@ -45,11 +53,16 @@ fn hue_bell(hue_01: f32, center_deg: f32, half_width_deg: f32) -> f32 {
 /// Applies vibrance, global saturation, and selective blue-reflection / warm-dust boost to one pixel.
 #[inline]
 pub fn apply_vibrance_pixel(rgb: [f32; 3], cfg: &VibranceConfig) -> [f32; 3] {
-    apply_vibrance_pixel_in_space(rgb, cfg, false)
+    apply_vibrance_pixel_weighted(rgb, cfg, false, 0.0)
 }
 
 #[inline]
-fn apply_vibrance_pixel_in_space(rgb: [f32; 3], cfg: &VibranceConfig, is_linear: bool) -> [f32; 3] {
+fn apply_vibrance_pixel_weighted(
+    rgb: [f32; 3],
+    cfg: &VibranceConfig,
+    is_linear: bool,
+    pollution_score: f32,
+) -> [f32; 3] {
     if !cfg.enabled {
         return rgb;
     }
@@ -71,36 +84,76 @@ fn apply_vibrance_pixel_in_space(rgb: [f32; 3], cfg: &VibranceConfig, is_linear:
         1.0
     };
     let neutral_guard = smoothstep(0.02, 0.12, hsl[1]);
+    let poll_scale = (1.0 - cfg.pollution_guard.clamp(0.0, 1.0) * pollution_score).max(0.05);
 
     let cool_w = hue_bell(hsl[0], 220.0, 55.0);
     let warm_w = hue_bell(hsl[0], 18.0, 48.0);
     let selective = cfg.cool_boost * cool_w + cfg.warm_boost * warm_w;
 
     let mut s = hsl[1];
-    let delta_vib = (cfg.vibrance + selective) * (1.0 - s) * neutral_guard * shadow_guard;
+    let raw_delta = (cfg.vibrance + selective) * (1.0 - s) * neutral_guard * shadow_guard;
+    let delta_vib = if raw_delta > 0.0 {
+        raw_delta * poll_scale
+    } else {
+        raw_delta
+    };
     s = (s + delta_vib).clamp(0.0, 1.0);
-    s = (s * (1.0 + cfg.saturation)).clamp(0.0, 1.0);
+    let sat_scale = if cfg.saturation > 0.0 {
+        cfg.saturation * poll_scale
+    } else {
+        cfg.saturation
+    };
+    s = (s * (1.0 + sat_scale)).clamp(0.0, 1.0);
     hsl[1] = s;
     hsl_to_rgb(hsl)
 }
 
-/// Applies adaptive vibrance across the entire planar image.
+/// Applies adaptive vibrance across the entire planar image without a pollution mask.
 pub fn apply_vibrance(img: &AstroImage, cfg: &VibranceConfig) -> AstroImage {
+    apply_vibrance_with_mask(img, cfg, None)
+}
+
+/// Applies adaptive vibrance, attenuating boost over heavily light-polluted edges when `mask` is provided.
+pub fn apply_vibrance_with_mask(
+    img: &AstroImage,
+    cfg: &VibranceConfig,
+    mask: Option<&PollutionMask>,
+) -> AstroImage {
     if !cfg.enabled {
         return img.clone();
     }
 
     let is_linear = img.color_space == ColorSpace::Linear;
+    let active_mask = (cfg.pollution_guard > 1e-4)
+        .then(|| mask.filter(|m| m.is_active()))
+        .flatten();
+    let w = img.width as usize;
+    let h = img.height as usize;
     let n = img.pixel_count();
     let mut r = Vec::with_capacity(n);
     let mut g = Vec::with_capacity(n);
     let mut b = Vec::with_capacity(n);
+    let inv_w = 1.0 / (w.saturating_sub(1)).max(1) as f32;
+    let inv_h = 1.0 / (h.saturating_sub(1)).max(1) as f32;
 
-    for i in 0..n {
-        let p = apply_vibrance_pixel_in_space([img.r[i], img.g[i], img.b[i]], cfg, is_linear);
-        r.push(p[0]);
-        g.push(p[1]);
-        b.push(p[2]);
+    for y in 0..h {
+        let ny = y as f32 * inv_h;
+        let row = y * w;
+        for x in 0..w {
+            let i = row + x;
+            let p_score = active_mask
+                .map(|m| m.sample_score(x as f32 * inv_w, ny))
+                .unwrap_or(0.0);
+            let p = apply_vibrance_pixel_weighted(
+                [img.r[i], img.g[i], img.b[i]],
+                cfg,
+                is_linear,
+                p_score,
+            );
+            r.push(p[0]);
+            g.push(p[1]);
+            b.push(p[2]);
+        }
     }
 
     AstroImage::from_planes(
@@ -127,6 +180,7 @@ mod tests {
             cool_boost: 0.0,
             warm_boost: 0.0,
             protect_shadows: false,
+            pollution_guard: 0.0,
             enabled: true,
         };
 
@@ -152,6 +206,7 @@ mod tests {
             cool_boost: 0.45,
             warm_boost: 0.0,
             protect_shadows: false,
+            pollution_guard: 0.0,
         };
 
         let blue = [0.28, 0.38, 0.56];

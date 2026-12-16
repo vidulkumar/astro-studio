@@ -176,6 +176,31 @@ export function studioUrl(baseUrl = DEFAULT_E2E_URL, query = "") {
   return new URL(`/studio${query}`, baseUrl).toString();
 }
 
+export async function selectDesktopStep(page, stepNum) {
+  const rect = await page.evaluate((s) => {
+    const rects = window.__astroUi?.rects;
+    if (!rects) return null;
+    const f = rects[`filmstrip_step_${s}`];
+    if (
+      Array.isArray(f) &&
+      f.length === 4 &&
+      f[0] + f[2] * 0.5 > 4 &&
+      f[0] + f[2] * 0.5 < 1430
+    ) {
+      return f;
+    }
+    return rects[`sidebar_step_${s}`] || null;
+  }, stepNum);
+  assert(Array.isArray(rect), `Missing desktop rect for step ${stepNum}`);
+  await page.mouse.click(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
+  await page.waitForFunction(
+    (s) => window.__astroUi?.activeStep === s,
+    stepNum,
+    { timeout: 8000 },
+  );
+  await page.waitForTimeout(350);
+}
+
 // Bottom 14-card progression filmstrip centers in 1440x900 Studio layout (88x82 cards, 2px gap + '›').
 export const FILMSTRIP_14 = {
   step1: [52, 822],

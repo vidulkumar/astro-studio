@@ -14,8 +14,8 @@ import {
 const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
-const ACTIVE_STEPS = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-const TOGGLEABLE_STEPS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+const ACTIVE_STEPS = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const TOGGLEABLE_STEPS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 
 async function getUiState(page) {
   return page.evaluate(() => window.__astroUi || null);
@@ -82,36 +82,45 @@ function viewportCrop(rect, maxYCap = Infinity) {
 function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
   const minChanged = isMobile ? 20 : 40;
   const minAreaChanged = isMobile ? 100 : 250;
-  if (step === 9) {
+  if (step === 10) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
     const roughOn = cropHighFreqRoughness(shotOn, ...crop);
     const roughOff = cropHighFreqRoughness(shotOff, ...crop);
     console.log(
-      `  Step 9 scientific noise check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% roughness ${roughOff.toFixed(3)} -> ${roughOn.toFixed(3)}`,
+      `  Step 10 scientific noise check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% roughness ${roughOff.toFixed(3)} -> ${roughOn.toFixed(3)}`,
     );
     assert(
       diff.meanAbsDiff >= 0.2 &&
         fineDiff.changedPct >= 25 &&
         roughOn < roughOff,
-      `Step 9 Denoise failed visible smoothing check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%, roughOn=${roughOn.toFixed(4)} roughOff=${roughOff.toFixed(4)}`,
+      `Step 10 Denoise failed visible smoothing check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%, roughOn=${roughOn.toFixed(4)} roughOff=${roughOff.toFixed(4)}`,
     );
-  } else if (step === 14) {
+  } else if (step === 12) {
+    const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
+    console.log(
+      `  Step 12 chroma NR check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% max=${diff.maxPixelDiff} mean=${diff.meanAbsDiff.toFixed(3)}`,
+    );
+    assert(
+      diff.maxPixelDiff >= 2 && fineDiff.changedPct >= 15 && diff.meanAbsDiff >= 0.08,
+      `Step 12 Chroma Cleanup failed visible delta check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%`,
+    );
+  } else if (step === 15) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
     const stOn = cropStats(shotOn, ...crop);
     const stOff = cropStats(shotOff, ...crop);
     const greenOn = stOn.meanG - 0.5 * (stOn.meanR + stOn.meanB);
     const greenOff = stOff.meanG - 0.5 * (stOff.meanR + stOff.meanB);
     console.log(
-      `  Step 14 SCNR cast check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% greenExcess ${greenOff.toFixed(3)} -> ${greenOn.toFixed(3)}`,
+      `  Step 15 SCNR cast check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% greenExcess ${greenOff.toFixed(3)} -> ${greenOn.toFixed(3)}`,
     );
     assert(
       diff.meanAbsDiff >= 0.3 &&
         fineDiff.changedPct >= 25 &&
         diff.maxPixelDiff >= 4 &&
         greenOn < greenOff,
-      `Step 14 SCNR failed chromatic green reduction check: diff=${JSON.stringify(diff)}, greenOn=${greenOn.toFixed(3)} greenOff=${greenOff.toFixed(3)}`,
+      `Step 15 SCNR failed chromatic green reduction check: diff=${JSON.stringify(diff)}, greenOn=${greenOn.toFixed(3)} greenOff=${greenOff.toFixed(3)}`,
     );
-  } else if (step === 6) {
+  } else if (step === 7) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
     const cropW = crop[2] - crop[0];
     const cropH = crop[3] - crop[1];
@@ -131,16 +140,16 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
       Math.max(stOff.meanR, stOff.meanG, stOff.meanB) -
       Math.min(stOff.meanR, stOff.meanG, stOff.meanB);
     console.log(
-      `  Step 6 color balance check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% sky RGB spread ${spreadOff.toFixed(3)} -> ${spreadOn.toFixed(3)}`,
+      `  Step 7 color balance check: changedPct(>=1)=${fineDiff.changedPct.toFixed(1)}% sky RGB spread ${spreadOff.toFixed(3)} -> ${spreadOn.toFixed(3)}`,
     );
     assert(
       diff.meanAbsDiff >= 1.2 &&
         diff.maxPixelDiff >= 5 &&
         fineDiff.changedPct >= 50 &&
         spreadOn < spreadOff,
-      `Step 6 Colour Calibration failed visible color-balance check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%, skySpreadOn=${spreadOn.toFixed(3)} skySpreadOff=${spreadOff.toFixed(3)}`,
+      `Step 7 Colour Calibration failed visible color-balance check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%, skySpreadOn=${spreadOn.toFixed(3)} skySpreadOff=${spreadOff.toFixed(3)}`,
     );
-  } else if (step === 5 || step === 8) {
+  } else if (step === 6 || step === 9) {
     assert(
       diff.maxPixelDiff >= 8 && diff.changedPixels >= minChanged,
       `Step ${step} expected localized star/sharpening change: ${JSON.stringify(diff)}`,
@@ -152,6 +161,26 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
       `Step ${step} expected visible canvas change ON vs OFF: ${JSON.stringify(diff)}`,
     );
   }
+}
+
+async function applyStep4LeftTrim(page) {
+  await page.waitForFunction(
+    () => Array.isArray(window.__astroUi?.rects?.linear_crop_left),
+    undefined,
+    { timeout: 6000 },
+  );
+  const r = await page.evaluate(() => window.__astroUi.rects.linear_crop_left);
+  const cy = r[1] + r[3] * 0.5;
+  await page.mouse.move(r[0] + r[2] * 0.15, cy);
+  await page.mouse.down();
+  await page.mouse.move(r[0] + r[2] * 0.72, cy, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(
+    () => (window.__astroUi?.linearCropLeft ?? 0) > 0.05,
+    undefined,
+    { timeout: 6000 },
+  );
+  await waitForPaintSettle(page, 400);
 }
 
 async function verifyDesktopAllStepsIndividually() {
@@ -206,16 +235,17 @@ async function verifyDesktopAllStepsIndividually() {
     console.log("Desktop Step 2 Inspector diff vs Step 1:", inspDiff2.toFixed(2));
     assert(inspDiff2 > 1.5, `expected Step 2 inspector card visible, diff=${inspDiff2.toFixed(2)}`);
 
-    // 3. Test every active toggleable step (3..15) in isolation AND toggle ON/OFF on Desktop
+    // 3. Test every active toggleable step (3..17) in isolation AND toggle ON/OFF on Desktop
     const saveSteps = new Map([
-      [4, "steps_desktop_s04_bg_solo.png"],
-      [6, "steps_desktop_s06_colorcal_solo.png"],
-      [7, "steps_desktop_s07_starless_solo.png"],
-      [10, "steps_desktop_s10_ghs_solo.png"],
-      [11, "steps_desktop_s11_clahe_solo.png"],
-      [12, "steps_desktop_s12_recompose_solo.png"],
-      [14, "steps_desktop_s14_scnr_solo.png"],
-      [15, "steps_desktop_s15_final_solo.png"],
+      [5, "steps_desktop_s04_bg_solo.png"],
+      [7, "steps_desktop_s06_colorcal_solo.png"],
+      [8, "steps_desktop_s07_starless_solo.png"],
+      [11, "steps_desktop_s10_ghs_solo.png"],
+      [12, "steps_desktop_s12_chroma_solo.png"],
+      [13, "steps_desktop_s11_clahe_solo.png"],
+      [14, "steps_desktop_s12_recompose_solo.png"],
+      [15, "steps_desktop_s14_scnr_solo.png"],
+      [17, "steps_desktop_s15_final_solo.png"],
     ]);
 
     for (const step of TOGGLEABLE_STEPS) {
@@ -252,7 +282,7 @@ async function verifyDesktopAllStepsIndividually() {
         (s) => {
           const en = window.__astroUi?.enabled;
           if (!en || en[String(s)] !== true) return false;
-          for (let k = 4; k <= 15; k++) {
+          for (let k = 4; k <= 17; k++) {
             if (k !== s && en[String(k)] !== false) return false;
           }
           return true;
@@ -260,7 +290,11 @@ async function verifyDesktopAllStepsIndividually() {
         step,
         { timeout: 10000 },
       );
-      await waitForPaintSettle(page, 450);
+      if (step === 4) {
+        await applyStep4LeftTrim(page);
+      } else {
+        await waitForPaintSettle(page, 450);
+      }
 
       ui = await getUiState(page);
       const shotOn = await page.screenshot();
@@ -332,7 +366,7 @@ async function verifyDesktopAllStepsIndividually() {
       () => {
         const en = window.__astroUi?.enabled;
         if (!en) return false;
-        for (let k = 4; k <= 15; k++) {
+        for (let k = 4; k <= 17; k++) {
           if (en[String(k)] !== false) return false;
         }
         return en["3"] === true;
@@ -351,7 +385,7 @@ async function verifyDesktopAllStepsIndividually() {
       () => {
         const en = window.__astroUi?.enabled;
         if (!en) return false;
-        for (let k = 3; k <= 15; k++) {
+        for (let k = 3; k <= 17; k++) {
           if (en[String(k)] !== true) return false;
         }
         return true;
@@ -411,7 +445,7 @@ async function verifyMobileAllStepsIndividually() {
       `mobile horizontal overflow: ${JSON.stringify(overflow)}`,
     );
 
-    // 1. Verify Mobile Steps drawer: select Step 2 (Stacking), then toggle Step 4 checkbox from Steps list
+    // 1. Verify Mobile Steps drawer: select Step 2 (Stacking), then toggle Step 5 checkbox from Steps list
     let ui = await getUiState(page);
     await clickRect(page, ui.rects.mobile_tab_steps, {
       touch: true,
@@ -422,8 +456,8 @@ async function verifyMobileAllStepsIndividually() {
     await page.waitForFunction(
       () =>
         window.__astroUi?.mobileTab === "steps" &&
-        Array.isArray(window.__astroUi?.rects?.mobile_step_4) &&
-        Array.isArray(window.__astroUi?.rects?.mobile_chk_4),
+        Array.isArray(window.__astroUi?.rects?.mobile_step_5) &&
+        Array.isArray(window.__astroUi?.rects?.mobile_chk_5),
       undefined,
       { timeout: 8000 },
     );
@@ -443,14 +477,14 @@ async function verifyMobileAllStepsIndividually() {
     );
 
     ui = await getUiState(page);
-    await clickRect(page, ui.rects.mobile_step_4, {
+    await clickRect(page, ui.rects.mobile_step_5, {
       touch: true,
       vw: VW,
       vh: VH,
-      label: "mobile_step_4",
+      label: "mobile_step_5",
     });
     await page.waitForFunction(
-      () => window.__astroUi?.activeStep === 4,
+      () => window.__astroUi?.activeStep === 5,
       undefined,
       { timeout: 8000 },
     );
@@ -458,14 +492,14 @@ async function verifyMobileAllStepsIndividually() {
 
     ui = await getUiState(page);
     const shotMobStepsOn = await page.screenshot();
-    await clickRect(page, ui.rects.mobile_chk_4, {
+    await clickRect(page, ui.rects.mobile_chk_5, {
       touch: true,
       vw: VW,
       vh: VH,
-      label: "mobile_chk_4 toggle OFF",
+      label: "mobile_chk_5 toggle OFF",
     });
     await page.waitForFunction(
-      () => window.__astroUi?.enabled?.["4"] === false,
+      () => window.__astroUi?.enabled?.["5"] === false,
       undefined,
       { timeout: 8000 },
     );
@@ -477,25 +511,25 @@ async function verifyMobileAllStepsIndividually() {
       ...viewportCrop(ui.rects.viewport, 435),
     );
     console.log(
-      `Mobile Steps Drawer chk_4 ON->OFF | max=${stepsListDiff.maxPixelDiff} px=${stepsListDiff.changedPixels} mean=${stepsListDiff.meanAbsDiff.toFixed(3)}`,
+      `Mobile Steps Drawer chk_5 ON->OFF | max=${stepsListDiff.maxPixelDiff} px=${stepsListDiff.changedPixels} mean=${stepsListDiff.meanAbsDiff.toFixed(3)}`,
     );
-    assertVisibleStepDelta(4, stepsListDiff, true, shotMobStepsOn, shotMobStepsOff, viewportCrop(ui.rects.viewport, 435));
+    assertVisibleStepDelta(5, stepsListDiff, true, shotMobStepsOn, shotMobStepsOff, viewportCrop(ui.rects.viewport, 435));
 
-    // Re-enable Step 4 checkbox
+    // Re-enable Step 5 checkbox
     ui = await getUiState(page);
-    await clickRect(page, ui.rects.mobile_chk_4, {
+    await clickRect(page, ui.rects.mobile_chk_5, {
       touch: true,
       vw: VW,
       vh: VH,
-      label: "mobile_chk_4 toggle ON",
+      label: "mobile_chk_5 toggle ON",
     });
     await page.waitForFunction(
-      () => window.__astroUi?.enabled?.["4"] === true,
+      () => window.__astroUi?.enabled?.["5"] === true,
       undefined,
       { timeout: 8000 },
     );
 
-    // 2. Open Mobile Adjust drawer and verify ALL 14 active steps (1, 3..15) individually
+    // 2. Open Mobile Adjust drawer and verify ALL 16 active steps (1, 3..17) individually
     ui = await getUiState(page);
     await clickRect(page, ui.rects.mobile_tab_adjust, {
       touch: true,
@@ -513,13 +547,14 @@ async function verifyMobileAllStepsIndividually() {
     await waitForPaintSettle(page, 350);
 
     const saveMobSteps = new Map([
-      [4, "steps_mobile_s04_bg_solo.png"],
-      [6, "steps_mobile_s06_colorcal_solo.png"],
-      [7, "steps_mobile_s07_starless_solo.png"],
-      [10, "steps_mobile_s10_ghs_solo.png"],
-      [11, "steps_mobile_s11_clahe_solo.png"],
-      [12, "steps_mobile_s12_recompose_solo.png"],
-      [15, "steps_mobile_s15_final_solo.png"],
+      [5, "steps_mobile_s04_bg_solo.png"],
+      [7, "steps_mobile_s06_colorcal_solo.png"],
+      [8, "steps_mobile_s07_starless_solo.png"],
+      [11, "steps_mobile_s10_ghs_solo.png"],
+      [12, "steps_mobile_s12_chroma_solo.png"],
+      [13, "steps_mobile_s11_clahe_solo.png"],
+      [14, "steps_mobile_s12_recompose_solo.png"],
+      [17, "steps_mobile_s15_final_solo.png"],
     ]);
 
     for (const step of TOGGLEABLE_STEPS) {
@@ -552,7 +587,7 @@ async function verifyMobileAllStepsIndividually() {
         (s) => {
           const en = window.__astroUi?.enabled;
           if (!en || en[String(s)] !== true) return false;
-          for (let k = 4; k <= 15; k++) {
+          for (let k = 4; k <= 17; k++) {
             if (k !== s && en[String(k)] !== false) return false;
           }
           return true;
@@ -560,7 +595,11 @@ async function verifyMobileAllStepsIndividually() {
         step,
         { timeout: 8000 },
       );
-      await waitForPaintSettle(page, 450);
+      if (step === 4) {
+        await applyStep4LeftTrim(page);
+      } else {
+        await waitForPaintSettle(page, 450);
+      }
 
       ui = await getUiState(page);
       const shotOn = await page.screenshot();

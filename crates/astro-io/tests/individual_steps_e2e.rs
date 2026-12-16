@@ -103,7 +103,15 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
 
     for step in PipelineStep::ACTIVE_CURRENT {
         let mut only = PipelineParams::only_step(step);
-        if step == PipelineStep::StretchGhs {
+        if step == PipelineStep::LinearCrop {
+            only.linear_crop = astro_core::LinearCropConfig {
+                enabled: true,
+                left: 0.05,
+                top: 0.04,
+                right: 0.95,
+                bottom: 0.96,
+            };
+        } else if step == PipelineStep::StretchGhs {
             only.ghs = suggest_auto_ghs(&compute_stats(&rho));
         }
 
@@ -124,14 +132,26 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
         let mut off_params = only.clone();
         off_params.set_step_enabled(step, false);
         let (off_img, _) = render_display_for_step(&rho, &off_params, step);
-        let (mean_d, max_d, changed) = diff_images(&on_img, &off_img);
-
-        assert!(
-            max_d > 0.005 && changed > 20,
-            "Step {} ({}) failed individual ON vs OFF check: mean={mean_d:.5}, max={max_d:.5}, changed={changed}",
-            step.number(),
-            step.name()
-        );
+        let changed = if step == PipelineStep::LinearCrop {
+            assert!(
+                on_img.width < off_img.width && on_img.height < off_img.height,
+                "Step 4 (Linear Border Trim) must shrink dimensions: {}x{} vs {}x{}",
+                on_img.width,
+                on_img.height,
+                off_img.width,
+                off_img.height
+            );
+            on_img.pixel_count()
+        } else {
+            let (mean_d, max_d, changed) = diff_images(&on_img, &off_img);
+            assert!(
+                max_d > 0.005 && changed > 20,
+                "Step {} ({}) failed individual ON vs OFF check: mean={mean_d:.5}, max={max_d:.5}, changed={changed}",
+                step.number(),
+                step.name()
+            );
+            changed
+        };
 
         // Verify thumbnail never turns black when upstream steps (including GHS) are disabled.
         let (tw, th, thumb_rgb) = on_dag.render_thumbnail_rgb8(&only, step, 128);
@@ -149,7 +169,7 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
                 let bg_res = m31_dag.background_result().expect("bg result");
                 assert!(
                     bg_res.gradient_after < bg_res.gradient_before * 0.4,
-                    "isolated Step 4 must reduce gradient: {} -> {}",
+                    "isolated Step 5 must reduce gradient: {} -> {}",
                     bg_res.gradient_before,
                     bg_res.gradient_after
                 );
@@ -182,11 +202,20 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
                 assert_eq!(stretched_node.color_space, ColorSpace::NonLinear);
                 assert!(compute_stats(&on_img).channels[0].median > 0.15);
             }
+            PipelineStep::ChromaCleanup => {
+                let cc = on_dag.chroma_cleanup_result().expect("chroma cleanup");
+                assert!(
+                    cc.chroma_noise_after <= cc.chroma_noise_before,
+                    "isolated Step 12 must not raise chroma noise: {} -> {}",
+                    cc.chroma_noise_before,
+                    cc.chroma_noise_after
+                );
+            }
             PipelineStep::LocalContrast => {
                 let lc = on_dag.local_contrast_result().expect("local contrast");
                 assert!(
                     lc.local_contrast_after > lc.local_contrast_before * 1.08,
-                    "isolated linear Step 11 must lift L* contrast: {} vs {}",
+                    "isolated linear Step 13 must lift L* contrast: {} vs {}",
                     lc.local_contrast_before,
                     lc.local_contrast_after
                 );
@@ -194,18 +223,18 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
             PipelineStep::StarRecomposition => {
                 assert!(
                     changed > 200,
-                    "Step 12 isolated must detect & recompose stars locally (changed={changed})"
+                    "Step 14 isolated must detect & recompose stars locally (changed={changed})"
                 );
-            }
-            PipelineStep::Vibrance => {
-                assert!(changed > 500, "Step 13 isolated changed only {changed} px");
             }
             PipelineStep::ColourNeutralization => {
                 let scnr = on_dag.scnr_result().expect("scnr result");
                 assert!(scnr.pixels_affected > 0 && changed > 20);
             }
+            PipelineStep::Vibrance => {
+                assert!(changed > 500, "Step 16 isolated changed only {changed} px");
+            }
             PipelineStep::FinalAdjustment => {
-                assert!(changed > 10_000, "Step 15 isolated changed only {changed} px");
+                assert!(changed > 10_000, "Step 17 isolated changed only {changed} px");
             }
             _ => {}
         }
@@ -215,7 +244,16 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
 #[test]
 fn every_toggleable_step_contributes_visibly_when_toggled_in_full_pipeline() {
     let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 256, 172);
-    let mut full = PipelineParams::default();
+    let mut full = PipelineParams {
+        linear_crop: astro_core::LinearCropConfig {
+            enabled: true,
+            left: 0.04,
+            top: 0.0,
+            right: 0.96,
+            bottom: 1.0,
+        },
+        ..Default::default()
+    };
     let mut seed_dag = DagPipelineCache::new(rho.clone(), 1);
     seed_dag.ensure_up_to(&full, PipelineStep::Denoise);
     let dn_stats = compute_stats(seed_dag.image_for_step_with_params(PipelineStep::Denoise, &full));
@@ -229,6 +267,15 @@ fn every_toggleable_step_contributes_visibly_when_toggled_in_full_pipeline() {
         let mut toggled = full.clone();
         toggled.set_step_enabled(step, false);
         let (off_img, _) = render_display_for_step(&rho, &toggled, step);
+        if step == PipelineStep::LinearCrop {
+            assert!(
+                on_img.width < off_img.width,
+                "Step 4 (Linear Border Trim) should shrink width when toggled on ({} vs {})",
+                on_img.width,
+                off_img.width
+            );
+            continue;
+        }
         let (mean_d, max_d, changed) = diff_images(&on_img, &off_img);
         assert!(
             max_d > 0.004 && changed > 15,
@@ -253,12 +300,12 @@ fn step2_stacking_placeholder_evaluates_safely() {
 fn cumulative_enabled_steps_only_apply_selected_stages() {
     let m31 = generate_sample_target(SampleTarget::AndromedaM31, 144, 96);
 
-    // 1. CleanStart: nothing in Steps 4..15 alters pixels at any step.
+    // 1. CleanStart: nothing in processing steps alters pixels at any step.
     let clean = PipelineParams::clean_start(true);
     let mut clean_dag = DagPipelineCache::new(m31.clone(), 1);
     clean_dag.ensure_up_to(&clean, PipelineStep::FinalAdjustment);
     for step in PipelineStep::ACTIVE_CURRENT {
-        if step.number() >= 4 {
+        if step.is_processing_stage() {
             let out = clean_dag.image_for_step_with_params(step, &clean);
             assert_eq!(out.r, m31.r, "step {} mutated red in CleanStart", step.number());
             assert_eq!(out.g, m31.g, "step {} mutated green in CleanStart", step.number());
@@ -267,7 +314,7 @@ fn cumulative_enabled_steps_only_apply_selected_stages() {
     }
     let metrics = clean_dag.stage_metrics(&clean);
     for m in metrics {
-        if m.step.number() >= 4 {
+        if m.step.is_processing_stage() {
             assert_eq!(m.badge, "Off", "disabled step {} should report Off metric", m.step.number());
         }
     }

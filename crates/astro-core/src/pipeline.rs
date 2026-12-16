@@ -47,6 +47,7 @@ pub enum PipelineStep {
     SingleExposure,
     Stacking,
     AutoStretch,
+    LinearCrop,
     BackgroundExtraction,
     StarCorrection,
     ColourCalibration,
@@ -54,18 +55,20 @@ pub enum PipelineStep {
     Deconvolution,
     Denoise,
     StretchGhs,
+    ChromaCleanup,
     LocalContrast,
     StarRecomposition,
-    Vibrance,
     ColourNeutralization,
+    Vibrance,
     FinalAdjustment,
 }
 
 impl PipelineStep {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::SingleExposure,
         Self::Stacking,
         Self::AutoStretch,
+        Self::LinearCrop,
         Self::BackgroundExtraction,
         Self::StarCorrection,
         Self::ColourCalibration,
@@ -73,16 +76,18 @@ impl PipelineStep {
         Self::Deconvolution,
         Self::Denoise,
         Self::StretchGhs,
+        Self::ChromaCleanup,
         Self::LocalContrast,
         Self::StarRecomposition,
-        Self::Vibrance,
         Self::ColourNeutralization,
+        Self::Vibrance,
         Self::FinalAdjustment,
     ];
 
-    pub const ACTIVE_CURRENT: [Self; 14] = [
+    pub const ACTIVE_CURRENT: [Self; 16] = [
         Self::SingleExposure,
         Self::AutoStretch,
+        Self::LinearCrop,
         Self::BackgroundExtraction,
         Self::StarCorrection,
         Self::ColourCalibration,
@@ -90,29 +95,54 @@ impl PipelineStep {
         Self::Deconvolution,
         Self::Denoise,
         Self::StretchGhs,
+        Self::ChromaCleanup,
         Self::LocalContrast,
         Self::StarRecomposition,
-        Self::Vibrance,
         Self::ColourNeutralization,
+        Self::Vibrance,
         Self::FinalAdjustment,
     ];
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::SingleExposure => "single_exposure",
+            Self::Stacking => "stacking",
+            Self::AutoStretch => "auto_stretch",
+            Self::LinearCrop => "linear_crop",
+            Self::BackgroundExtraction => "background",
+            Self::StarCorrection => "star_correction",
+            Self::ColourCalibration => "color_cal",
+            Self::StarRemoval => "star_removal",
+            Self::Deconvolution => "deconvolution",
+            Self::Denoise => "linear_denoise",
+            Self::StretchGhs => "stretch_ghs",
+            Self::ChromaCleanup => "chroma_cleanup",
+            Self::LocalContrast => "local_contrast",
+            Self::StarRecomposition => "star_recompose",
+            Self::ColourNeutralization => "scnr",
+            Self::Vibrance => "vibrance",
+            Self::FinalAdjustment => "final_adjust",
+        }
+    }
 
     pub const fn short_name(self) -> &'static str {
         match self {
             Self::SingleExposure => "Exposure",
             Self::Stacking => "Stacking",
             Self::AutoStretch => "Auto-STF",
+            Self::LinearCrop => "Border Trim",
             Self::BackgroundExtraction => "Background",
             Self::StarCorrection => "Star PSF",
             Self::ColourCalibration => "Color Cal",
             Self::StarRemoval => "Starless",
             Self::Deconvolution => "Deconv",
-            Self::Denoise => "Denoise",
+            Self::Denoise => "Linear NR",
             Self::StretchGhs => "Stretch",
+            Self::ChromaCleanup => "Chroma NR",
             Self::LocalContrast => "Contrast",
             Self::StarRecomposition => "Recombine",
+            Self::ColourNeutralization => "Cast / SCNR",
             Self::Vibrance => "Vibrance",
-            Self::ColourNeutralization => "SCNR",
             Self::FinalAdjustment => "Final",
         }
     }
@@ -122,18 +152,20 @@ impl PipelineStep {
             Self::SingleExposure => 1,
             Self::Stacking => 2,
             Self::AutoStretch => 3,
-            Self::BackgroundExtraction => 4,
-            Self::StarCorrection => 5,
-            Self::ColourCalibration => 6,
-            Self::StarRemoval => 7,
-            Self::Deconvolution => 8,
-            Self::Denoise => 9,
-            Self::StretchGhs => 10,
-            Self::LocalContrast => 11,
-            Self::StarRecomposition => 12,
-            Self::Vibrance => 13,
-            Self::ColourNeutralization => 14,
-            Self::FinalAdjustment => 15,
+            Self::LinearCrop => 4,
+            Self::BackgroundExtraction => 5,
+            Self::StarCorrection => 6,
+            Self::ColourCalibration => 7,
+            Self::StarRemoval => 8,
+            Self::Deconvolution => 9,
+            Self::Denoise => 10,
+            Self::StretchGhs => 11,
+            Self::ChromaCleanup => 12,
+            Self::LocalContrast => 13,
+            Self::StarRecomposition => 14,
+            Self::ColourNeutralization => 15,
+            Self::Vibrance => 16,
+            Self::FinalAdjustment => 17,
         }
     }
 
@@ -142,17 +174,19 @@ impl PipelineStep {
             Self::SingleExposure => "Single Exposure",
             Self::Stacking => "Stacking",
             Self::AutoStretch => "Auto Stretch (STF)",
+            Self::LinearCrop => "Linear Border Trim",
             Self::BackgroundExtraction => "Background Extraction",
             Self::StarCorrection => "Star Correction",
             Self::ColourCalibration => "Colour Calibration",
             Self::StarRemoval => "Star Removal (Fork)",
             Self::Deconvolution => "Deconvolution",
-            Self::Denoise => "Denoise",
+            Self::Denoise => "Linear Denoise",
             Self::StretchGhs => "Stretch (GHS)",
+            Self::ChromaCleanup => "Chroma Blotch Cleanup",
             Self::LocalContrast => "Local Contrast",
             Self::StarRecomposition => "Star Recomposition",
+            Self::ColourNeutralization => "SCNR Cast Cleanup",
             Self::Vibrance => "Vibrance",
-            Self::ColourNeutralization => "SCNR Neutralization",
             Self::FinalAdjustment => "Final Adjustment",
         }
     }
@@ -160,16 +194,20 @@ impl PipelineStep {
     pub const fn phase(self) -> PipelinePhase {
         match self {
             Self::SingleExposure | Self::AutoStretch => PipelinePhase::Phase1,
-            Self::BackgroundExtraction | Self::ColourCalibration | Self::StretchGhs => {
-                PipelinePhase::Phase2
-            }
+            Self::LinearCrop
+            | Self::BackgroundExtraction
+            | Self::ColourCalibration
+            | Self::StretchGhs => PipelinePhase::Phase2,
             Self::StarCorrection
             | Self::Deconvolution
             | Self::LocalContrast
             | Self::Vibrance
             | Self::ColourNeutralization
             | Self::FinalAdjustment => PipelinePhase::Phase3,
-            Self::StarRemoval | Self::Denoise | Self::StarRecomposition => PipelinePhase::Phase4,
+            Self::StarRemoval
+            | Self::Denoise
+            | Self::ChromaCleanup
+            | Self::StarRecomposition => PipelinePhase::Phase4,
             Self::Stacking => PipelinePhase::Phase5,
         }
     }
@@ -179,6 +217,7 @@ impl PipelineStep {
             Self::SingleExposure
             | Self::Stacking
             | Self::AutoStretch
+            | Self::LinearCrop
             | Self::BackgroundExtraction
             | Self::StarCorrection
             | Self::ColourCalibration
@@ -186,10 +225,11 @@ impl PipelineStep {
             | Self::Deconvolution
             | Self::Denoise => ColorSpace::Linear,
             Self::StretchGhs
+            | Self::ChromaCleanup
             | Self::LocalContrast
             | Self::StarRecomposition
-            | Self::Vibrance
             | Self::ColourNeutralization
+            | Self::Vibrance
             | Self::FinalAdjustment => ColorSpace::NonLinear,
         }
     }
@@ -199,16 +239,19 @@ impl PipelineStep {
             Self::SingleExposure
             | Self::Stacking
             | Self::AutoStretch
+            | Self::LinearCrop
             | Self::BackgroundExtraction
             | Self::StarCorrection
             | Self::ColourCalibration
             | Self::StarRemoval => Branch::Linear,
-            Self::Deconvolution | Self::Denoise | Self::StretchGhs | Self::LocalContrast => {
-                Branch::Starless
-            }
+            Self::Deconvolution
+            | Self::Denoise
+            | Self::StretchGhs
+            | Self::ChromaCleanup
+            | Self::LocalContrast => Branch::Starless,
             Self::StarRecomposition
-            | Self::Vibrance
             | Self::ColourNeutralization
+            | Self::Vibrance
             | Self::FinalAdjustment => Branch::Merged,
         }
     }
@@ -219,6 +262,21 @@ impl PipelineStep {
 
     pub const fn is_active_current(self) -> bool {
         !matches!(self, Self::Stacking)
+    }
+
+    pub const fn is_processing_stage(self) -> bool {
+        self.number() >= 4
+    }
+
+    pub const fn is_non_linear(self) -> bool {
+        matches!(self.color_space(), ColorSpace::NonLinear)
+    }
+
+    pub const fn is_live_finishing_stage(self) -> bool {
+        matches!(
+            self,
+            Self::ColourNeutralization | Self::Vibrance | Self::FinalAdjustment
+        )
     }
 
     pub const fn summary(self) -> &'static str {
@@ -232,8 +290,11 @@ impl PipelineStep {
             Self::AutoStretch => {
                 "Non-destructive GPU Midtones Transfer Function computed from median & MAD."
             }
+            Self::LinearCrop => {
+                "Trim dead black stacking rims or frame edges in linear space before fitting background models."
+            }
             Self::BackgroundExtraction => {
-                "Variance-filtered grid + interactive samples with RBF or polynomial surface removal."
+                "Sigma-clipped grid, pollution & SNR map, per-channel vignetting division, and TPS RBF glow subtraction."
             }
             Self::StarCorrection => {
                 "Fit 2D Moffat PSF to unsaturated stars and tighten star profiles."
@@ -242,28 +303,31 @@ impl PipelineStep {
                 "Background sky neutralization and white-reference star channel balancing."
             }
             Self::StarRemoval => {
-                "512x512 Hann-tiled U-Net inference splitting Starless and Stars-Only branches."
+                "512x512 Hann-tiled U-Net/morphological fork splitting Starless and Stars-Only branches."
             }
             Self::Deconvolution => {
                 "Regularized Richardson-Lucy deconvolution with wavelet deringing on Starless."
             }
             Self::Denoise => {
-                "Tiled GraXpert ONNX denoise with 4-scale A Trous wavelet fallback."
+                "Pre-stretch linear A Trous wavelet denoising with pollution-weighted chroma control."
             }
             Self::StretchGhs => {
-                "Generalized Hyperbolic Stretch transitioning linear data into non-linear space."
+                "Generalized Hyperbolic Stretch with optional polluted-edge saturation and stretch roll-off."
+            }
+            Self::ChromaCleanup => {
+                "Post-stretch mask-guided CIELAB a*/b* multi-scale wavelet chroma cleanup leaving luminance untouched."
             }
             Self::LocalContrast => {
-                "Multi-scale CLAHE / Local Histogram Equalization on CIELAB L*."
+                "Multi-scale CLAHE / Local Histogram Equalization on CIELAB L* with star protection."
             }
             Self::StarRecomposition => {
                 "Independent Arcsinh/GHS star stretch merged back via Screen Blend."
             }
-            Self::Vibrance => {
-                "CIELAB/HSL adaptive saturation inversely weighted by existing chroma."
-            }
             Self::ColourNeutralization => {
-                "Subtractive Chromatic Noise Reduction clamping excess green cast."
+                "Subtractive Chromatic Noise Reduction clamping green or magenta cast before boosting vibrance."
+            }
+            Self::Vibrance => {
+                "CIELAB/HSL adaptive saturation inversely weighted by existing chroma and pollution mask."
             }
             Self::FinalAdjustment => {
                 "Cubic-spline RGB/L curves, crop/rotate, Before/After wipe, and 16-bit export."

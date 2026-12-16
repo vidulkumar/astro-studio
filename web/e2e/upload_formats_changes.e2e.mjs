@@ -526,9 +526,9 @@ async function verifyPwaAndBeginnerHome() {
 
     saveShot(OUT_DIR, "upload_01_home_beginner_desktop.png", await page.screenshot());
 
-    // Check every step 00..15 has plain-English why + external https _blank deep-dive guide
+    // Check every step 00..17 has plain-English why + external https _blank deep-dive guide
     await page.locator("#pipeline").scrollIntoViewIfNeeded();
-    for (let s = 0; s <= 15; s++) {
+    for (let s = 0; s <= 17; s++) {
       await page.click(`.step-num-btn[data-step="${s}"]`);
       const why = await page.textContent("#step_why");
       const href = await page.getAttribute("#step_learn_link", "href");
@@ -597,20 +597,20 @@ async function verifyDesktopMultiFormatUploadsAndEdits() {
     const loadingTicks = ljpegObs.filter((o) => o.state === "loading");
     const cleanInit = await page.evaluate(() => ({
       enabledCount: window.__astroUi?.enabledCount,
-      s4: window.__astroUi?.enabled?.["4"],
-      s10: window.__astroUi?.enabled?.["10"],
+      s5: window.__astroUi?.enabled?.["5"],
+      s11: window.__astroUi?.enabled?.["11"],
     }));
     console.log(`tiled_12bit_ljpeg.dng (${(largeDng.length / 1024).toFixed(0)} KB): loadingTicks=${loadingTicks.length}, cleanInit=${JSON.stringify(cleanInit)}`);
-    assert(cleanInit.enabledCount === 0 && !cleanInit.s4 && !cleanInit.s10, `Expected Clean Start on upload: ${JSON.stringify(cleanInit)}`);
+    assert(cleanInit.enabledCount === 0 && !cleanInit.s5 && !cleanInit.s11, `Expected Clean Start on upload: ${JSON.stringify(cleanInit)}`);
 
     const shotDngLoaded = await page.screenshot();
     saveShot(OUT_DIR, "upload_05_dng_ljpeg_loaded.png", shotDngLoaded);
     const vp = await page.evaluate(() => window.__astroUi.rects.viewport);
     const [vx, vy, vw, vh] = vp.map(Math.round);
 
-    await clickRect(page, "sidebar_step_15");
-    await clickRect(page, "sidebar_chk_13");
-    await clickRect(page, "sidebar_chk_4");
+    await clickRect(page, "sidebar_step_17");
+    await clickRect(page, "sidebar_chk_16");
+    await clickRect(page, "sidebar_chk_5");
     await page.waitForTimeout(350);
     const shotDngEdited = await page.screenshot();
     saveShot(OUT_DIR, "upload_06_dng_ljpeg_edited.png", shotDngEdited);
@@ -618,7 +618,7 @@ async function verifyDesktopMultiFormatUploadsAndEdits() {
     console.log("tiled_12bit_ljpeg.dng edit diff:", dngDiff.toFixed(2));
     assert(dngDiff > 2.5, `Expected visible edit diff on tiled_12bit_ljpeg.dng, got ${dngDiff}`);
 
-    // 2. Remaining formats + verify render + toggle GHS step 10 on Step 15
+    // 2. Remaining formats + verify render + toggle GHS step 11 on Step 17
     const pngBuf = await encodeCanvasRaster(page, "image/png");
     const jpgBuf = await encodeCanvasRaster(page, "image/jpeg");
     const webpBuf = await encodeCanvasRaster(page, "image/webp");
@@ -643,16 +643,16 @@ async function verifyDesktopMultiFormatUploadsAndEdits() {
         top.meanR > top.meanB + 12 && bot.meanB > bot.meanR + 12,
         `${name}: expected top-red/bottom-blue quadrant tint, got top=${JSON.stringify(top)} bot=${JSON.stringify(bot)}`,
       );
-      await clickRect(page, "sidebar_step_15");
+      await clickRect(page, "sidebar_step_17");
       await page.waitForTimeout(300);
       const shotOff = await page.screenshot();
-      await clickRect(page, "sidebar_chk_10");
+      await clickRect(page, "sidebar_chk_11");
       await page.waitForTimeout(350);
-      const ghsEnabled = await page.evaluate(() => window.__astroUi?.enabled?.["10"]);
+      const ghsEnabled = await page.evaluate(() => window.__astroUi?.enabled?.["11"]);
       const shotOn = await page.screenshot();
       const editDiff = cropMeanAbsDiff(shotOff, shotOn, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
       console.log(`Format ${name}: topR-B=${(top.meanR - top.meanB).toFixed(1)}, botB-R=${(bot.meanB - bot.meanR).toFixed(1)}, ghs=${ghsEnabled}, ghsToggleDiff=${editDiff.toFixed(2)}`);
-      assert(ghsEnabled === true && editDiff > 2.5, `${name}: enabling Step 10 GHS did not visibly update canvas (diff=${editDiff})`);
+      assert(ghsEnabled === true && editDiff > 2.5, `${name}: enabling Step 11 GHS did not visibly update canvas (diff=${editDiff})`);
     }
     assert(pageErrors.length === 0, `Desktop multi-format pageErrors: ${pageErrors.join("; ")}`);
   } finally {
@@ -707,16 +707,16 @@ async function verifyMobileDngAndEdits() {
     await page.waitForFunction(
       () =>
         window.__astroUi?.mobileTab === "steps" &&
-        Array.isArray(window.__astroUi?.rects?.mobile_step_4) &&
-        Array.isArray(window.__astroUi?.rects?.mobile_chk_4),
+        Array.isArray(window.__astroUi?.rects?.mobile_step_5) &&
+        Array.isArray(window.__astroUi?.rects?.mobile_chk_5),
       undefined,
       { timeout: 8000 },
     );
-    await tapRect(page, "mobile_step_4");
-    await tapRect(page, "mobile_chk_4");
-    for (let guard = 0; guard < 10; guard++) {
+    await tapRect(page, "mobile_step_5");
+    await tapRect(page, "mobile_chk_5");
+    for (let guard = 0; guard < 16; guard++) {
       const curStep = await page.evaluate(() => window.__astroUi?.activeStep);
-      if (curStep === 10) break;
+      if (curStep === 11) break;
       await tapRect(page, "mobile_next");
     }
     await page.waitForFunction(
@@ -726,16 +726,16 @@ async function verifyMobileDngAndEdits() {
     );
     await tapRect(page, "mobile_step_toggle");
     await page.waitForFunction(
-      () => window.__astroUi?.enabled?.["10"] === true,
+      () => window.__astroUi?.enabled?.["11"] === true,
       undefined,
       { timeout: 6000 },
     );
-    for (let guard = 0; guard < 10; guard++) {
+    for (let guard = 0; guard < 16; guard++) {
       const curStep = await page.evaluate(() => window.__astroUi?.activeStep);
-      if (curStep === 15) break;
+      if (curStep === 17) break;
       await tapRect(page, "mobile_next");
     }
-    assert((await page.evaluate(() => window.__astroUi?.activeStep)) === 15, "Expected mobile_next to reach Step 15");
+    assert((await page.evaluate(() => window.__astroUi?.activeStep)) === 17, "Expected mobile_next to reach Step 17");
     await tapRect(page, "mobile_tab_view");
     await page.waitForTimeout(450);
     const shotAfter = await page.screenshot();

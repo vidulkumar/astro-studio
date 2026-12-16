@@ -1,9 +1,10 @@
-//! Local-trend 2-pass sky sampling with optional perimeter edge anchors and center protection.
+//! 2-pass sigma-clipped local-trend sky sampling with perimeter anchors & structure protection.
 
 use crate::color_space::rec709_luma;
 use crate::image::AstroImage;
 use crate::stats::median_in_place;
 
+use super::pollution::{PollutionMask, measure_sigma_clipped_cell};
 use super::surface::fit_poly_huber_irls;
 use super::{BackgroundConfig, BgSample};
 
@@ -16,41 +17,12 @@ pub(super) fn measure_box_sample(
     let cx = ((nx.clamp(0.0, 1.0) * (img.width - 1) as f32).round()) as i32;
     let cy = ((ny.clamp(0.0, 1.0) * (img.height - 1) as f32).round()) as i32;
     let rad = radius.max(1) as i32;
-    let x0 = (cx - rad).max(0) as u32;
-    let x1 = (cx + rad).min(img.width as i32 - 1) as u32;
-    let y0 = (cy - rad).max(0) as u32;
-    let y1 = (cy + rad).min(img.height as i32 - 1) as u32;
-
-    let cap = ((x1 - x0 + 1) * (y1 - y0 + 1)) as usize;
-    let mut rs = Vec::with_capacity(cap);
-    let mut gs = Vec::with_capacity(cap);
-    let mut bs = Vec::with_capacity(cap);
-    let mut ls = Vec::with_capacity(cap);
-
-    let w = img.width as usize;
-    for py in y0..=y1 {
-        let row = py as usize * w;
-        for px in x0..=x1 {
-            let idx = row + px as usize;
-            let rv = img.r[idx];
-            let gv = img.g[idx];
-            let bv = img.b[idx];
-            rs.push(rv);
-            gs.push(gv);
-            bs.push(bv);
-            ls.push(rec709_luma([rv, gv, bv]));
-        }
-    }
-
-    let mr = median_in_place(&mut rs);
-    let mg = median_in_place(&mut gs);
-    let mb = median_in_place(&mut bs);
-    let ml = median_in_place(&mut ls);
-    for v in &mut ls {
-        *v = (*v - ml).abs();
-    }
-    let mad = median_in_place(&mut ls) * 1.4826;
-    ([mr, mg, mb], mad)
+    let x0 = (cx - rad).max(0) as usize;
+    let x1 = (cx + rad + 1).min(img.width as i32) as usize;
+    let y0 = (cy - rad).max(0) as usize;
+    let y1 = (cy + rad + 1).min(img.height as i32) as usize;
+    let (rgb, mad, _) = measure_sigma_clipped_cell(img, x0, y0, x1.max(x0 + 1), y1.max(y0 + 1));
+    (rgb, mad)
 }
 
 pub(super) fn measure_sky_gradient_span(img: &AstroImage) -> f32 {
@@ -77,7 +49,11 @@ fn is_removed(nx: f32, ny: f32, removed: &[[f32; 2]]) -> bool {
     })
 }
 
-pub(super) fn build_and_filter_samples(img: &AstroImage, cfg: &BackgroundConfig) -> Vec<BgSample> {
+pub(super) fn build_and_filter_samples(
+    img: &AstroImage,
+    cfg: &BackgroundConfig,
+    mask: &PollutionMask,
+) -> Vec<BgSample> {
     let cols = cfg.grid_cols.clamp(3, 16);
     let rows = cfg.grid_rows.clamp(3, 16);
     let mut samples = Vec::with_capacity(cols as usize * rows as usize + 20 + cfg.manual_samples.len());
@@ -118,7 +94,7 @@ pub(super) fn build_and_filter_samples(img: &AstroImage, cfg: &BackgroundConfig)
     }
 
     if !samples.is_empty() {
-        filter_auto_samples(&mut samples, cfg);
+        filter_auto_samples(&mut samples, cfg, mask);
     }
 
     for &[mx, my] in &cfg.manual_samples {
@@ -136,7 +112,7 @@ pub(super) fn build_and_filter_samples(img: &AstroImage, cfg: &BackgroundConfig)
     samples
 }
 
-fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig) {
+fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig, mask: &PollutionMask) {
     let mut lumas: Vec<f32> = samples.iter().map(|s| rec709_luma(s.rgb)).collect();
     let global_med = median_in_place(&mut lumas);
 
@@ -148,7 +124,7 @@ fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig) {
         None
     };
 
-    // Pass 1: reject black stacking margins, protected centered objects, and high-texture star/nebula boxes.
+    // Pass 1: reject black stacking margins, protected centered objects, and textured star/nebula boxes.
     let mut trend_pts: Vec<(f32, f32, f32)> = Vec::with_capacity(samples.len());
     for s in samples.iter_mut() {
         let l = rec709_luma(s.rgb);
@@ -158,9 +134,10 @@ fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig) {
             let dy = s.y - 0.5;
             dx * dx + dy * dy < r2
         });
+        let struct_prot = mask.sample_protected(s.x, s.y) > 0.72 && mask.sample_score(s.x, s.y) < 0.20;
         let textured = s.local_mad > noise_med * (1.35 + cfg.tolerance_sigma);
 
-        if dead_border || in_center || textured {
+        if dead_border || in_center || textured || struct_prot {
             s.rejected = true;
         } else {
             trend_pts.push((s.x, s.y, l));

@@ -1,26 +1,17 @@
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
-  FILMSTRIP_14,
   assert,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
   saveShot,
+  selectDesktopStep,
   studioUrl,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
-
-const FILMSTRIP_11 = {
-  step5: FILMSTRIP_14.step5,
-  step8: FILMSTRIP_14.step8,
-  step11: FILMSTRIP_14.step11,
-  step13: FILMSTRIP_14.step13,
-  step14: FILMSTRIP_14.step14,
-  step15: FILMSTRIP_14.step15,
-};
 
 async function main() {
   const healthUrl = new URL("/api/health", E2E_URL).toString();
@@ -46,61 +37,64 @@ async function main() {
       `expected 11-step filmstrip cards 11-15 visible, got meanL=${filmRight.meanL.toFixed(1)} stdL=${filmRight.stdL.toFixed(1)}`,
     );
 
-    // 2. Step 5 Star Correction
-    await page.mouse.click(...FILMSTRIP_11.step5);
-    await page.waitForTimeout(400);
+    // 2. Step 6 Star Correction
+    await selectDesktopStep(page, 6);
+    await page.waitForTimeout(150);
     const shotStep5 = await page.screenshot();
     saveShot(OUT_DIR, "p3_02_step5_star_psf.png", shotStep5);
     const s5 = cropStats(shotStep5, 280, 115, 1100, 675);
-    console.log("Step 5 Star PSF:", s5);
-    assert(s5.meanL > 38 && s5.stdL > 15, `expected bright Step 5 frame, meanL=${s5.meanL.toFixed(1)}`);
+    console.log("Step 6 Star PSF:", s5);
+    assert(s5.meanL > 38 && s5.stdL > 15, `expected bright Step 6 frame, meanL=${s5.meanL.toFixed(1)}`);
 
-    // 3. Step 8 Deconvolution
-    await page.mouse.click(...FILMSTRIP_11.step8);
-    await page.waitForTimeout(450);
+    // 3. Step 9 Deconvolution
+    await selectDesktopStep(page, 9);
+    await page.waitForTimeout(200);
     const shotStep8 = await page.screenshot();
     saveShot(OUT_DIR, "p3_03_step8_deconv.png", shotStep8);
     const s8 = cropStats(shotStep8, 280, 115, 1100, 675);
-    console.log("Step 8 RL Deconvolution:", s8);
-    assert(s8.meanL > 38 && s8.stdL > 16, `expected sharpened Step 8 frame, meanL=${s8.meanL.toFixed(1)}`);
+    console.log("Step 9 RL Deconvolution:", s8);
+    assert(s8.meanL > 38 && s8.stdL > 16, `expected sharpened Step 9 frame, meanL=${s8.meanL.toFixed(1)}`);
 
-    // 4. Step 11 Local Contrast (CLAHE)
-    await page.mouse.click(...FILMSTRIP_11.step11);
-    await page.waitForTimeout(450);
+    // 4. Step 13 Local Contrast (CLAHE)
+    await selectDesktopStep(page, 13);
+    await page.waitForTimeout(200);
     const shotStep11 = await page.screenshot();
     saveShot(OUT_DIR, "p3_04_step11_clahe.png", shotStep11);
     const s11 = cropStats(shotStep11, 280, 115, 1100, 675);
-    console.log("Step 11 CLAHE Local Contrast:", s11);
+    console.log("Step 13 CLAHE Local Contrast:", s11);
     assert(s11.meanL > 40 && s11.stdL > 20, `expected lifted CLAHE frame, stdL=${s11.stdL.toFixed(1)}`);
 
-    // 5. Step 13 Vibrance & Step 14 SCNR live GPU stages
-    await page.mouse.click(...FILMSTRIP_11.step13);
-    await page.waitForTimeout(350);
-    const shotStep13 = await page.screenshot();
-    const s13 = cropStats(shotStep13, 280, 115, 1100, 675);
-    console.log("Step 13 GPU Vibrance:", s13);
-    assert(s13.meanL > 38, `expected bright GPU Vibrance stage, meanL=${s13.meanL.toFixed(1)}`);
-
-    await page.mouse.click(...FILMSTRIP_11.step14);
-    await page.waitForTimeout(350);
+    // 5. Step 15 SCNR & Step 16 Vibrance live GPU stages
+    await selectDesktopStep(page, 15);
+    await page.waitForTimeout(150);
     const shotStep14 = await page.screenshot();
     const s14 = cropStats(shotStep14, 280, 115, 1100, 675);
-    console.log("Step 14 GPU SCNR:", s14);
+    console.log("Step 15 GPU SCNR:", s14);
     assert(s14.meanL > 38, `expected bright GPU SCNR stage, meanL=${s14.meanL.toFixed(1)}`);
 
-    // 6. Step 15 Final Adjustment + interactive curve drag + Split Wipe
-    await page.mouse.click(...FILMSTRIP_11.step15);
-    await page.waitForTimeout(450);
+    await selectDesktopStep(page, 16);
+    await page.waitForTimeout(150);
+    const shotStep13 = await page.screenshot();
+    const s13 = cropStats(shotStep13, 280, 115, 1100, 675);
+    console.log("Step 16 GPU Vibrance:", s13);
+    assert(s13.meanL > 38, `expected bright GPU Vibrance stage, meanL=${s13.meanL.toFixed(1)}`);
+
+    // 6. Step 17 Final Adjustment + interactive curve drag + Split Wipe
+    await selectDesktopStep(page, 17);
+    await page.waitForTimeout(200);
     const shotStep15 = await page.screenshot();
     saveShot(OUT_DIR, "p3_05_step15_final_curves.png", shotStep15);
     const s15 = cropStats(shotStep15, 280, 115, 1100, 675);
-    console.log("Step 15 Final Adjustment:", s15);
+    console.log("Step 17 Final Adjustment:", s15);
     assert(s15.meanL > 38 && s15.stdL > 20, `expected contrasted Final stage, stdL=${s15.stdL.toFixed(1)}`);
 
     // Drag midpoint of curve editor upward in Right Inspector to boost midtones live on GPU.
-    await page.mouse.move(1280, 300);
+    const curveRect = await page.evaluate(() => window.__astroUi?.rects?.final_curve_canvas);
+    assert(Array.isArray(curveRect), "Missing final_curve_canvas UI rect");
+    const curveCx = curveRect[0] + curveRect[2] * 0.5;
+    await page.mouse.move(curveCx, curveRect[1] + curveRect[3] * 0.5);
     await page.mouse.down();
-    await page.mouse.move(1280, 240, { steps: 10 });
+    await page.mouse.move(curveCx, curveRect[1] + curveRect[3] * 0.2, { steps: 10 });
     await page.mouse.up();
     await page.waitForTimeout(300);
     const shotCurved = await page.screenshot();

@@ -1,13 +1,13 @@
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
-  FILMSTRIP_14,
   assert,
   cropMeanAbsDiff,
   cropStats,
   findBrowserExecutable,
   launchAstroPage,
   saveShot,
+  selectDesktopStep,
   studioUrl,
 } from "./helpers.mjs";
 import { chromium } from "playwright-core";
@@ -147,33 +147,33 @@ async function verifyDesktopPhase4Studio() {
       `expected Steps 12..15 cards visible on 14-step filmstrip, got meanL=${rightStrip.meanL.toFixed(1)}`,
     );
 
-    // Step 7: Star Removal (Starless Branch)
-    await page.mouse.click(...FILMSTRIP_14.step7);
-    await page.waitForTimeout(550);
+    // Step 8: Star Removal (Starless Branch)
+    await selectDesktopStep(page, 8);
+    await page.waitForTimeout(250);
     const shotStep7 = await page.screenshot();
     saveShot(OUT_DIR, "p4_04_step7_starless.png", shotStep7);
     const s7 = cropStats(shotStep7, 280, 115, 1100, 675);
     const diff7vs3 = cropMeanAbsDiff(shotStudio14, shotStep7, 280, 115, 1100, 675);
-    console.log("Step 7 Starless:", s7, "diff vs Step 3:", diff7vs3.toFixed(2));
-    assert(s7.meanL > 28 && diff7vs3 > 1.5, "expected visible Step 7 starless separation");
+    console.log("Step 8 Starless:", s7, "diff vs Step 3:", diff7vs3.toFixed(2));
+    assert(s7.meanL > 28 && diff7vs3 > 1.5, "expected visible Step 8 starless separation");
 
-    // Step 9: 4-Scale À Trous Wavelet Denoise (Starless)
-    await page.mouse.click(...FILMSTRIP_14.step9);
-    await page.waitForTimeout(550);
+    // Step 10: 6-Scale À Trous Wavelet Denoise (Starless)
+    await selectDesktopStep(page, 10);
+    await page.waitForTimeout(250);
     const shotStep9 = await page.screenshot();
     saveShot(OUT_DIR, "p4_05_step9_denoise.png", shotStep9);
     const s9 = cropStats(shotStep9, 280, 115, 1100, 675);
-    console.log("Step 9 Denoise:", s9);
+    console.log("Step 10 Denoise:", s9);
     assert(s9.meanL > 28 && s9.stdL > 10, "expected denoised starless view");
 
-    // Step 12: Star Recomposition (Arcsinh + Screen Blend Merge)
-    await page.mouse.click(...FILMSTRIP_14.step12);
-    await page.waitForTimeout(550);
+    // Step 14: Star Recomposition (Arcsinh + Screen Blend Merge)
+    await selectDesktopStep(page, 14);
+    await page.waitForTimeout(250);
     const shotStep12 = await page.screenshot();
     saveShot(OUT_DIR, "p4_06_step12_recompose.png", shotStep12);
     const s12 = cropStats(shotStep12, 280, 115, 1100, 675);
     const diff12vs7 = cropMeanAbsDiff(shotStep7, shotStep12, 280, 115, 1100, 675);
-    console.log("Step 12 Recompose:", s12, "diff vs Step 7:", diff12vs7.toFixed(2));
+    console.log("Step 14 Recompose:", s12, "diff vs Step 8:", diff12vs7.toFixed(2));
     assert(s12.meanL > 36 && s12.stdL > 18 && diff12vs7 > 4.0, "expected stars recomposed cleanly");
 
     assert(pageErrors.length === 0, `desktop studio pageErrors: ${pageErrors.join("; ")}`);

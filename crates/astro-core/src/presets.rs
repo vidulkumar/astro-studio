@@ -6,6 +6,7 @@ use crate::background::{BackgroundMode, SurfaceModel};
 use crate::ghs::{GhsConfig, suggest_auto_ghs};
 use crate::params::PipelineParams;
 use crate::pipeline::PipelineStep;
+use crate::scnr::{ScnrChannel, ScnrMethod};
 use crate::stats::ImageStats;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -29,7 +30,8 @@ pub struct ProcessingPreset {
     pub enabled_steps: &'static [PipelineStep],
 }
 
-const ALL_PROCESSING: &[PipelineStep] = &[
+// Balanced Deep-Sky leaves Linear Border Trim (Step 4) off unless borders are present/trimmed.
+const BALANCED_STEPS: &[PipelineStep] = &[
     PipelineStep::BackgroundExtraction,
     PipelineStep::StarCorrection,
     PipelineStep::ColourCalibration,
@@ -37,10 +39,11 @@ const ALL_PROCESSING: &[PipelineStep] = &[
     PipelineStep::Deconvolution,
     PipelineStep::Denoise,
     PipelineStep::StretchGhs,
+    PipelineStep::ChromaCleanup,
     PipelineStep::LocalContrast,
     PipelineStep::StarRecomposition,
-    PipelineStep::Vibrance,
     PipelineStep::ColourNeutralization,
+    PipelineStep::Vibrance,
     PipelineStep::FinalAdjustment,
 ];
 
@@ -50,9 +53,10 @@ const CITY_LP_STEPS: &[PipelineStep] = &[
     PipelineStep::StarRemoval,
     PipelineStep::Denoise,
     PipelineStep::StretchGhs,
+    PipelineStep::ChromaCleanup,
     PipelineStep::StarRecomposition,
-    PipelineStep::Vibrance,
     PipelineStep::ColourNeutralization,
+    PipelineStep::Vibrance,
 ];
 
 const NOISY_STEPS: &[PipelineStep] = &[
@@ -61,9 +65,10 @@ const NOISY_STEPS: &[PipelineStep] = &[
     PipelineStep::StarRemoval,
     PipelineStep::Denoise,
     PipelineStep::StretchGhs,
+    PipelineStep::ChromaCleanup,
     PipelineStep::StarRecomposition,
-    PipelineStep::Vibrance,
     PipelineStep::ColourNeutralization,
+    PipelineStep::Vibrance,
     PipelineStep::FinalAdjustment,
 ];
 
@@ -73,10 +78,11 @@ const HDR_CORE_STEPS: &[PipelineStep] = &[
     PipelineStep::StarRemoval,
     PipelineStep::Denoise,
     PipelineStep::StretchGhs,
+    PipelineStep::ChromaCleanup,
     PipelineStep::LocalContrast,
     PipelineStep::StarRecomposition,
-    PipelineStep::Vibrance,
     PipelineStep::ColourNeutralization,
+    PipelineStep::Vibrance,
     PipelineStep::FinalAdjustment,
 ];
 
@@ -86,16 +92,17 @@ const WIDEFIELD_STEPS: &[PipelineStep] = &[
     PipelineStep::StarRemoval,
     PipelineStep::Denoise,
     PipelineStep::StretchGhs,
+    PipelineStep::ChromaCleanup,
     PipelineStep::StarRecomposition,
-    PipelineStep::Vibrance,
     PipelineStep::ColourNeutralization,
+    PipelineStep::Vibrance,
 ];
 
 const STRETCHED_STEPS: &[PipelineStep] = &[
     PipelineStep::BackgroundExtraction,
-    PipelineStep::Denoise,
-    PipelineStep::Vibrance,
+    PipelineStep::ChromaCleanup,
     PipelineStep::ColourNeutralization,
+    PipelineStep::Vibrance,
     PipelineStep::FinalAdjustment,
 ];
 
@@ -113,15 +120,15 @@ pub const PRESETS: [ProcessingPreset; 7] = [
         slug: "balanced",
         name: "Balanced Deep-Sky",
         short_label: "Dark Sky",
-        summary: "Full workflow for dark-sky stacks: background, color, stars, stretch, and polish.",
-        enabled_steps: ALL_PROCESSING,
+        summary: "Full workflow for dark-sky stacks: background, color, stars, stretch, chroma cleanup, and polish.",
+        enabled_steps: BALANCED_STEPS,
     },
     ProcessingPreset {
         id: PresetId::HeavyLightPollution,
         slug: "city_lp",
         name: "Heavy Side Light Pollution",
         short_label: "City / Side LP",
-        summary: "Edge-anchored RBF + vignette/glow pass for orange streetlight ramps and hazy skies.",
+        summary: "Per-channel vignette/glow pass + RBF, 6-scale chroma NR, polluted-edge GHS roll-off, and SCNR.",
         enabled_steps: CITY_LP_STEPS,
     },
     ProcessingPreset {
@@ -129,7 +136,7 @@ pub const PRESETS: [ProcessingPreset; 7] = [
         slug: "noisy",
         name: "Noisy / Short Exposure",
         short_label: "Noisy / Phone",
-        summary: "Stronger 5-scale color & shadow denoising; skips noise-amplifying sharpening.",
+        summary: "6-scale linear & post-stretch chroma denoising with shadow boost; skips sharpening.",
         enabled_steps: NOISY_STEPS,
     },
     ProcessingPreset {
@@ -145,7 +152,7 @@ pub const PRESETS: [ProcessingPreset; 7] = [
         slug: "milky_way",
         name: "Widefield Milky Way",
         short_label: "Widefield",
-        summary: "Flattens horizon glow without hollowing Milky Way dust; tames dense star fields.",
+        summary: "Flattens horizon glow without hollowing Milky Way dust; crushes wide-angle chroma mottling.",
         enabled_steps: WIDEFIELD_STEPS,
     },
     ProcessingPreset {
@@ -174,17 +181,22 @@ pub fn preset_from_slug(slug: &str) -> Option<PresetId> {
 }
 
 /// Applies preset-specific tuning on top of `suggest_auto_ghs` so recomputing auto-GHS
-/// preserves the intended highlight/shadow balance of the active preset.
+/// preserves the intended highlight/shadow/pollution balance of the active preset.
 pub fn apply_preset_ghs_profile(id: PresetId, ghs: &mut GhsConfig) {
     match id {
         PresetId::HeavyLightPollution => {
             ghs.stretch_factor = (ghs.stretch_factor * 0.92).clamp(1.8, 5.5);
             ghs.highlight_protection = ghs.highlight_protection.max(0.88);
             ghs.black_point = (ghs.black_point * 0.5).min(0.008);
+            ghs.pollution_rolloff = 0.50;
         }
         PresetId::NoisyShortExposure => {
             ghs.stretch_factor = (ghs.stretch_factor * 0.85).clamp(1.6, 5.0);
             ghs.black_point = (ghs.black_point * 0.4).min(0.006);
+            ghs.pollution_rolloff = 0.30;
+        }
+        PresetId::WidefieldMilkyWay => {
+            ghs.pollution_rolloff = 0.42;
         }
         PresetId::BrightCoreHdr => {
             ghs.stretch_factor = (ghs.stretch_factor * 0.90).clamp(1.8, 5.2);
@@ -232,13 +244,23 @@ pub fn build_preset_params(
             p.background.shadow_headroom = 0.022;
 
             p.denoise.strength = 0.68;
-            p.denoise.luma_strength = 0.65;
-            p.denoise.chroma_strength = 1.20;
-            p.denoise.chroma_coarse_scale = true;
-            p.denoise.shadow_boost = 0.55;
+            p.denoise.luma_strength = 0.62;
+            p.denoise.chroma_strength = 1.25;
+            p.denoise.chroma_scales = 6;
+            p.denoise.shadow_boost = 0.60;
+            p.denoise.pollution_boost = 0.72;
+
+            p.chroma_cleanup.strength = 0.78;
+            p.chroma_cleanup.scales = 6;
+            p.chroma_cleanup.pollution_boost = 0.80;
+
+            p.scnr.channel = ScnrChannel::Green;
+            p.scnr.method = ScnrMethod::AverageNeutral;
+            p.scnr.amount = 0.82;
+            p.scnr.shadow_only = 0.45;
 
             p.vibrance.protect_shadows = true;
-            p.scnr.amount = 0.85;
+            p.vibrance.pollution_guard = 0.78;
         }
         PresetId::NoisyShortExposure => {
             p.background.model_kind = SurfaceModel::RbfThinPlate;
@@ -248,14 +270,22 @@ pub fn build_preset_params(
 
             p.denoise.strength = 0.82;
             p.denoise.luma_strength = 0.88;
-            p.denoise.chroma_strength = 1.35;
-            p.denoise.chroma_coarse_scale = true;
-            p.denoise.shadow_boost = 0.72;
+            p.denoise.chroma_strength = 1.38;
+            p.denoise.chroma_scales = 6;
+            p.denoise.shadow_boost = 0.75;
+            p.denoise.pollution_boost = 0.65;
             p.denoise.detail_preserve = 0.50;
 
-            p.vibrance.protect_shadows = true;
-            p.vibrance.vibrance = 0.24;
+            p.chroma_cleanup.strength = 0.85;
+            p.chroma_cleanup.scales = 6;
+            p.chroma_cleanup.shadow_focus = 0.80;
+            p.chroma_cleanup.pollution_boost = 0.70;
+
             p.scnr.amount = 0.80;
+            p.scnr.shadow_only = 0.35;
+            p.vibrance.protect_shadows = true;
+            p.vibrance.vibrance = 0.22;
+            p.vibrance.pollution_guard = 0.65;
         }
         PresetId::BrightCoreHdr => {
             p.background.model_kind = SurfaceModel::RbfThinPlate;
@@ -273,11 +303,19 @@ pub fn build_preset_params(
             p.background.center_protect = 0.0;
             p.background.tolerance_sigma = 1.8;
 
+            p.denoise.chroma_scales = 6;
+            p.denoise.pollution_boost = 0.65;
+            p.chroma_cleanup.strength = 0.75;
+            p.chroma_cleanup.scales = 6;
+            p.chroma_cleanup.pollution_boost = 0.75;
+
             p.star_recompose.star_size_reduction = 0.32;
             p.star_recompose.star_stretch = 2.2;
             p.star_recompose.opacity = 0.85;
+            p.scnr.shadow_only = 0.55;
             p.vibrance.warm_boost = 0.25;
             p.vibrance.cool_boost = 0.20;
+            p.vibrance.pollution_guard = 0.72;
         }
         PresetId::PreStretchedPhoto => {
             p.stf.enabled = false;
@@ -287,14 +325,14 @@ pub fn build_preset_params(
             p.background.smoothing = 0.45;
             p.background.shadow_headroom = 0.04;
 
-            p.denoise.strength = 0.50;
-            p.denoise.luma_strength = 0.40;
-            p.denoise.chroma_strength = 1.05;
-            p.denoise.chroma_coarse_scale = true;
-            p.denoise.shadow_boost = 0.45;
+            p.chroma_cleanup.strength = 0.70;
+            p.chroma_cleanup.scales = 5;
+            p.chroma_cleanup.shadow_focus = 0.70;
 
-            p.vibrance.vibrance = 0.28;
             p.scnr.amount = 0.70;
+            p.scnr.shadow_only = 0.50;
+            p.vibrance.vibrance = 0.26;
+            p.vibrance.pollution_guard = 0.60;
         }
     }
 
@@ -321,7 +359,7 @@ mod tests {
         assert!(clean.enabled_processing_steps().is_empty());
 
         for step in PipelineStep::ACTIVE_CURRENT {
-            if step.number() >= 4 {
+            if step.is_processing_stage() {
                 let out = process_pipeline(&rho, &clean, step);
                 assert_eq!(out.r, rho.r, "step {} altered red when OFF", step.number());
                 assert_eq!(out.g, rho.g, "step {} altered green when OFF", step.number());
@@ -346,7 +384,6 @@ mod tests {
             }
         }
 
-        // Heavy side-LP test with HeavyLightPollution preset
         let (w, h) = (160_u32, 112_u32);
         let n = (w * h) as usize;
         let mut r = vec![0.02_f32; n];
