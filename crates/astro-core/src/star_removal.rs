@@ -353,17 +353,7 @@ fn blur_mask_twice(dilated: &[f32], w: usize, h: usize) -> Vec<f32> {
 }
 
 fn positive_mad(vals: &[f32]) -> f32 {
-    let stride = (vals.len() / 16_384).max(1);
-    let mut sample: Vec<f32> = vals.iter().step_by(stride).copied().collect();
-    if sample.is_empty() {
-        return 0.0;
-    }
-    let mid = sample.len() / 2;
-    let (_, med_ref, _) = sample.select_nth_unstable_by(mid, f32::total_cmp);
-    let med = *med_ref;
-    let mut dev: Vec<f32> = sample.into_iter().map(|v| (v - med).abs()).collect();
-    let (_, mad_ref, _) = dev.select_nth_unstable_by(mid, f32::total_cmp);
-    *mad_ref * 1.4826
+    crate::stats::strided_mad(vals, 16_384)
 }
 
 fn axis_starts(total: u32, tile: u32, overlap: u32) -> Vec<u32> {

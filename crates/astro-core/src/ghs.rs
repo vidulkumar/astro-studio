@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::color_space::rec709_luma;
 use crate::image::{AstroImage, ColorSpace};
 use crate::stats::ImageStats;
 
@@ -197,7 +198,7 @@ pub fn apply_ghs(img: &AstroImage, cfg: &GhsConfig) -> AstroImage {
             continue;
         }
 
-        let lum = (0.2126 * rv + 0.7152 * gv + 0.0722 * bv).max(1e-6);
+        let lum = rec709_luma([rv, gv, bv]).max(1e-6);
         let lum_out = lookup(lum);
         let gain = lum_out / lum;
         let r_lum = (rv * gain).clamp(0.0, 1.0);

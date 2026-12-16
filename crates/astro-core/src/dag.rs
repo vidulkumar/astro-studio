@@ -1,7 +1,5 @@
 //! Non-destructive branching DAG cache and headless execution for all Phase 1–4 stages (14/15 steps).
 
-use serde::{Deserialize, Serialize};
-
 use crate::background::{BackgroundConfig, BackgroundResult, extract_background};
 use crate::color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
 use crate::deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
@@ -10,6 +8,7 @@ use crate::final_adjust::{FinalAdjustConfig, apply_final_adjustment};
 use crate::ghs::{GhsConfig, apply_ghs};
 use crate::image::AstroImage;
 use crate::local_contrast::{LocalContrastConfig, LocalContrastResult, apply_local_contrast};
+pub use crate::params::PipelineParams;
 use crate::pipeline::PipelineStep;
 use crate::scnr::{ScnrConfig, ScnrResult, apply_scnr};
 use crate::star_correction::{StarCorrectionConfig, StarCorrectionResult, correct_stars};
@@ -23,84 +22,7 @@ use crate::stats::{ImageStats, compute_stats};
 use crate::stf::{StfConfig, StfParams, apply_stf_cpu, compute_auto_stf};
 use crate::vibrance::{VibranceConfig, apply_vibrance};
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct PipelineParams {
-    pub stf: StfConfig,
-    pub background: BackgroundConfig,
-    pub star_correction: StarCorrectionConfig,
-    pub color_cal: ColorCalConfig,
-    pub star_removal: StarRemovalConfig,
-    pub deconvolution: DeconvolutionConfig,
-    pub denoise: DenoiseConfig,
-    pub ghs: GhsConfig,
-    pub local_contrast: LocalContrastConfig,
-    pub star_recompose: StarRecomposeConfig,
-    pub vibrance: VibranceConfig,
-    pub scnr: ScnrConfig,
-    pub final_adjust: FinalAdjustConfig,
-}
-
-impl PipelineParams {
-    /// Returns default parameters with all toggleable processing stages (Steps 4–15) disabled
-    /// and Step 3 Auto-STF enabled so individual stages can be evaluated cleanly in isolation.
-    pub fn all_disabled() -> Self {
-        let mut p = Self::default();
-        for step in PipelineStep::ACTIVE_CURRENT {
-            if step.number() >= 4 {
-                p.set_step_enabled(step, false);
-            }
-        }
-        p.stf.enabled = true;
-        p
-    }
-
-    pub fn is_step_enabled(&self, step: PipelineStep) -> bool {
-        match step {
-            PipelineStep::SingleExposure => true,
-            PipelineStep::Stacking => false,
-            PipelineStep::AutoStretch => self.stf.enabled,
-            PipelineStep::BackgroundExtraction => self.background.enabled,
-            PipelineStep::StarCorrection => self.star_correction.enabled,
-            PipelineStep::ColourCalibration => self.color_cal.enabled,
-            PipelineStep::StarRemoval => self.star_removal.enabled,
-            PipelineStep::Deconvolution => self.deconvolution.enabled,
-            PipelineStep::Denoise => self.denoise.enabled,
-            PipelineStep::StretchGhs => self.ghs.enabled,
-            PipelineStep::LocalContrast => self.local_contrast.enabled,
-            PipelineStep::StarRecomposition => self.star_recompose.enabled,
-            PipelineStep::Vibrance => self.vibrance.enabled,
-            PipelineStep::ColourNeutralization => self.scnr.enabled,
-            PipelineStep::FinalAdjustment => self.final_adjust.enabled,
-        }
-    }
-
-    pub fn set_step_enabled(&mut self, step: PipelineStep, enabled: bool) {
-        match step {
-            PipelineStep::AutoStretch => self.stf.enabled = enabled,
-            PipelineStep::BackgroundExtraction => self.background.enabled = enabled,
-            PipelineStep::StarCorrection => self.star_correction.enabled = enabled,
-            PipelineStep::ColourCalibration => self.color_cal.enabled = enabled,
-            PipelineStep::StarRemoval => self.star_removal.enabled = enabled,
-            PipelineStep::Deconvolution => self.deconvolution.enabled = enabled,
-            PipelineStep::Denoise => self.denoise.enabled = enabled,
-            PipelineStep::StretchGhs => self.ghs.enabled = enabled,
-            PipelineStep::LocalContrast => self.local_contrast.enabled = enabled,
-            PipelineStep::StarRecomposition => self.star_recompose.enabled = enabled,
-            PipelineStep::Vibrance => self.vibrance.enabled = enabled,
-            PipelineStep::ColourNeutralization => self.scnr.enabled = enabled,
-            PipelineStep::FinalAdjustment => self.final_adjust.enabled = enabled,
-            PipelineStep::SingleExposure | PipelineStep::Stacking => {}
-        }
-    }
-
-    /// Configures the pipeline so only `step` executes while Steps 4–15 other than `step` stay disabled.
-    pub fn only_step(step: PipelineStep) -> Self {
-        let mut p = Self::all_disabled();
-        p.set_step_enabled(step, true);
-        p.stf.enabled = step != PipelineStep::SingleExposure;
-        p
-    }
-}
+// PipelineParams moved to crate::params and re-exported above.
 
 #[derive(Debug, Clone)]
 pub struct StageMetric {
@@ -460,6 +382,22 @@ impl DagPipelineCache {
         self.image_for_step_with_params(step, &p)
     }
 
+    /// Returns the cached stage image immediately preceding `step`, for "Compare vs Previous Step".
+    pub fn image_before_step_with_params(
+        &self,
+        step: PipelineStep,
+        params: &PipelineParams,
+    ) -> &AstroImage {
+        let prev_num = step.number().saturating_sub(1);
+        let prev_step = PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| s.number() <= prev_num)
+            .unwrap_or(PipelineStep::SingleExposure);
+        self.image_for_step_with_params(prev_step, params)
+    }
+
     pub fn background_result(&self) -> Option<&BackgroundResult> {
         self.bg.res.as_ref()
     }
@@ -554,10 +492,7 @@ impl DagPipelineCache {
         max_long_edge: u32,
     ) -> (u32, u32, Vec<u8>) {
         self.ensure_up_to(params, step);
-        let apply_stf = Self::should_apply_stf_view(step, params)
-            || (step != PipelineStep::SingleExposure
-                && step != PipelineStep::StarRemoval
-                && step.number() < 10);
+        let apply_stf = Self::should_apply_stf_view(step, params);
 
         let full = self
             .image_for_step_with_params(step, params)
@@ -590,77 +525,148 @@ impl DagPipelineCache {
             if a > 1e-6 { ((a - b) / a * 100.0).clamp(-99.0, 99.9) } else { 0.0 }
         };
 
-        let bg_badge = self
-            .bg
-            .res
-            .as_ref()
-            .map(|r| format!("-{:.0}% grad", pct_diff(r.gradient_before, r.gradient_after)))
-            .unwrap_or_default();
-        let star_badge = self
-            .stars
-            .res
-            .as_ref()
-            .map(|r| format!("FWHM {:.2}", r.fwhm_after))
-            .unwrap_or_default();
-        let cc_badge = self
-            .cc
-            .res
-            .as_ref()
-            .map(|r| format!("{} stars", r.star_pixel_count))
-            .unwrap_or_default();
-        let rem_badge = self
-            .removal
-            .res
-            .as_ref()
-            .map(|r| format!("{:.1}% mask", r.star_pixel_ratio * 100.0))
-            .unwrap_or_default();
-        let dec_badge = self
-            .deconv
-            .res
-            .as_ref()
-            .map(|r| {
-                let g = if r.sharpness_before > 1e-6 {
-                    ((r.sharpness_after - r.sharpness_before) / r.sharpness_before * 100.0).clamp(-99.0, 999.0)
-                } else { 0.0 };
-                format!("+{g:.0}% sharp")
-            })
-            .unwrap_or_default();
-        let dn_badge = self
-            .denoise
-            .res
-            .as_ref()
-            .map(|r| format!("-{:.0}% noise", pct_diff(r.noise_before, r.noise_after)))
-            .unwrap_or_default();
-        let lc_badge = self
-            .lc
-            .res
-            .as_ref()
-            .map(|r| {
-                let g = if r.local_contrast_before > 1e-6 {
-                    ((r.local_contrast_after - r.local_contrast_before) / r.local_contrast_before * 100.0)
-                        .clamp(-99.0, 999.0)
-                } else { 0.0 };
-                format!("+{g:.0}% LCE")
-            })
-            .unwrap_or_default();
+        let bg_badge = if !params.background.enabled {
+            "Off".to_owned()
+        } else {
+            self.bg
+                .res
+                .as_ref()
+                .map(|r| format!("-{:.0}% grad", pct_diff(r.gradient_before, r.gradient_after)))
+                .unwrap_or_default()
+        };
+        let star_badge = if !params.star_correction.enabled {
+            "Off".to_owned()
+        } else {
+            self.stars
+                .res
+                .as_ref()
+                .map(|r| format!("FWHM {:.2}", r.fwhm_after))
+                .unwrap_or_default()
+        };
+        let cc_badge = if !params.color_cal.enabled {
+            "Off".to_owned()
+        } else {
+            self.cc
+                .res
+                .as_ref()
+                .map(|r| format!("{} stars", r.star_pixel_count))
+                .unwrap_or_default()
+        };
+        let rem_badge = if !params.star_removal.enabled {
+            "Off".to_owned()
+        } else {
+            self.removal
+                .res
+                .as_ref()
+                .map(|r| format!("{:.1}% mask", r.star_pixel_ratio * 100.0))
+                .unwrap_or_default()
+        };
+        let dec_badge = if !params.deconvolution.enabled {
+            "Off".to_owned()
+        } else {
+            self.deconv
+                .res
+                .as_ref()
+                .map(|r| {
+                    let g = if r.sharpness_before > 1e-6 {
+                        ((r.sharpness_after - r.sharpness_before) / r.sharpness_before * 100.0)
+                            .clamp(-99.0, 999.0)
+                    } else {
+                        0.0
+                    };
+                    format!("+{g:.0}% sharp")
+                })
+                .unwrap_or_default()
+        };
+        let dn_badge = if !params.denoise.enabled {
+            "Off".to_owned()
+        } else {
+            self.denoise
+                .res
+                .as_ref()
+                .map(|r| format!("-{:.0}% noise", pct_diff(r.noise_before, r.noise_after)))
+                .unwrap_or_default()
+        };
+        let lc_badge = if !params.local_contrast.enabled {
+            "Off".to_owned()
+        } else {
+            self.lc
+                .res
+                .as_ref()
+                .map(|r| {
+                    let g = if r.local_contrast_before > 1e-6 {
+                        ((r.local_contrast_after - r.local_contrast_before)
+                            / r.local_contrast_before
+                            * 100.0)
+                            .clamp(-99.0, 999.0)
+                    } else {
+                        0.0
+                    };
+                    format!("+{g:.0}% LCE")
+                })
+                .unwrap_or_default()
+        };
 
         vec![
             StageMetric { step: PipelineStep::SingleExposure, badge: format!("med {:.3}", raw_stats.channels[0].median) },
-            StageMetric { step: PipelineStep::AutoStretch, badge: if params.stf.linked { "Linked" } else { "Unlinked" }.to_owned() },
+            StageMetric {
+                step: PipelineStep::AutoStretch,
+                badge: if !params.stf.enabled {
+                    "Off".to_owned()
+                } else if params.stf.linked {
+                    "Linked".to_owned()
+                } else {
+                    "Unlinked".to_owned()
+                },
+            },
             StageMetric { step: PipelineStep::BackgroundExtraction, badge: bg_badge },
             StageMetric { step: PipelineStep::StarCorrection, badge: star_badge },
             StageMetric { step: PipelineStep::ColourCalibration, badge: cc_badge },
             StageMetric { step: PipelineStep::StarRemoval, badge: rem_badge },
             StageMetric { step: PipelineStep::Deconvolution, badge: dec_badge },
             StageMetric { step: PipelineStep::Denoise, badge: dn_badge },
-            StageMetric { step: PipelineStep::StretchGhs, badge: format!("D={:.1} b={:.1}", params.ghs.stretch_factor, params.ghs.local_intensity) },
+            StageMetric {
+                step: PipelineStep::StretchGhs,
+                badge: if params.ghs.enabled {
+                    format!("D={:.1} b={:.1}", params.ghs.stretch_factor, params.ghs.local_intensity)
+                } else {
+                    "Off".to_owned()
+                },
+            },
             StageMetric { step: PipelineStep::LocalContrast, badge: lc_badge },
-            StageMetric { step: PipelineStep::StarRecomposition, badge: format!("{:.0}% stars", params.star_recompose.opacity * 100.0) },
-            StageMetric { step: PipelineStep::Vibrance, badge: format!("+{:.0}% vib", params.vibrance.vibrance * 100.0) },
-            StageMetric { step: PipelineStep::ColourNeutralization, badge: format!("{:.0}% SCNR", params.scnr.amount * 100.0) },
+            StageMetric {
+                step: PipelineStep::StarRecomposition,
+                badge: if params.star_recompose.enabled {
+                    format!("{:.0}% stars", params.star_recompose.opacity * 100.0)
+                } else {
+                    "Off".to_owned()
+                },
+            },
+            StageMetric {
+                step: PipelineStep::Vibrance,
+                badge: if params.vibrance.enabled {
+                    format!("+{:.0}% vib", params.vibrance.vibrance * 100.0)
+                } else {
+                    "Off".to_owned()
+                },
+            },
+            StageMetric {
+                step: PipelineStep::ColourNeutralization,
+                badge: if params.scnr.enabled {
+                    format!("{:.0}% SCNR", params.scnr.amount * 100.0)
+                } else {
+                    "Off".to_owned()
+                },
+            },
             StageMetric {
                 step: PipelineStep::FinalAdjustment,
-                badge: if params.final_adjust.crop_rotate.is_identity() { "Curves" } else { "Cropped" }.to_owned(),
+                badge: if !params.final_adjust.enabled {
+                    "Off".to_owned()
+                } else if params.final_adjust.crop_rotate.is_identity() {
+                    "Curves".to_owned()
+                } else {
+                    "Cropped".to_owned()
+                },
             },
         ]
     }

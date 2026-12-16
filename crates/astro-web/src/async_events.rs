@@ -1,0 +1,445 @@
+//! Async upload/decode/export/OPFS/AI event polling, URL query parsing, and image preparation.
+
+use std::sync::Arc;
+
+use astro_core::{
+    AstroImage, ColorSpace, CurveChannel, DagPipelineCache, ImageMetadata, PipelineParams,
+    PipelineStep, PresetId, SampleTarget, compute_auto_stf, compute_stats, diagnose_image,
+    preset_from_slug,
+};
+use astro_io::encode_fits_u16;
+
+use crate::export::ExportFormat;
+use crate::file_dialog::{
+    PendingFileLoad, consume_staged_upload_if_present, trigger_browser_image_fallback,
+};
+use crate::opfs::save_checkpoint_async;
+use crate::state::{
+    AstroStudioApp, CompareReference, MOBILE_PROXY_MAX_LONG_EDGE, MobileTab, PROXY_MAX_LONG_EDGE,
+    PipelineViewMode, UploadBanner, WorkspaceMode,
+};
+use crate::upload_job::{ExportJob, PreparedUpload, UploadError, UploadJob, UploadTickOutcome};
+
+impl AstroStudioApp {
+    pub fn set_loaded_image(
+        &mut self,
+        image: AstroImage,
+        raw_mono: Option<Vec<f32>>,
+        reset_fit: bool,
+        is_custom_upload: bool,
+        ctx: &egui::Context,
+    ) {
+        let proxy_edge = if is_compact_viewport() {
+            MOBILE_PROXY_MAX_LONG_EDGE
+        } else {
+            PROXY_MAX_LONG_EDGE
+        };
+        let proxy = image.downscale_proxy(proxy_edge);
+        let before_rgba = Arc::new(proxy.to_rgba32f_interleaved());
+        let before_stats = compute_stats(&proxy);
+        let diagnostics = diagnose_image(&proxy, &before_stats);
+        let prepared = PreparedUpload {
+            full_image: image,
+            proxy_image: proxy,
+            raw_mono,
+            before_rgba,
+            before_stats,
+            diagnostics,
+            elapsed_sec: 0.0,
+        };
+        self.apply_prepared_image(prepared, reset_fit, is_custom_upload, ctx);
+    }
+
+    pub fn set_prepared_image(&mut self, prepared: PreparedUpload, ctx: &egui::Context) {
+        let name = prepared.full_image.metadata.name.clone();
+        let dims = format!("{}x{}", prepared.full_image.width, prepared.full_image.height);
+        let fmt = prepared.full_image.metadata.bit_depth_label.clone();
+        let secs = prepared.elapsed_sec;
+        self.apply_prepared_image(prepared, true, true, ctx);
+        self.status_message = format!("Loaded {name} ({dims}, {fmt}) in {secs:.1}s");
+    }
+
+    fn apply_prepared_image(
+        &mut self,
+        prepared: PreparedUpload,
+        reset_fit: bool,
+        is_custom_upload: bool,
+        ctx: &egui::Context,
+    ) {
+        self.upload_job = None;
+        self.last_upload_snapshot = None;
+        self.upload_error = None;
+        self.is_custom_upload = is_custom_upload;
+        if is_custom_upload {
+            self.selected_sample = None;
+        }
+        let image = prepared.full_image;
+        let proxy = prepared.proxy_image;
+        let before_rgba = prepared.before_rgba;
+        let before_stats = prepared.before_stats;
+        self.selected_bayer = image.metadata.bayer;
+        self.raw_mono_bayer = prepared.raw_mono;
+        self.proxy_source_gen = self.proxy_source_gen.saturating_add(1);
+        self.diagnostics = prepared.diagnostics;
+
+        let avg_med = (before_stats.channels[0].median
+            + before_stats.channels[1].median
+            + before_stats.channels[2].median)
+            / 3.0;
+        let is_linear_dark = image.color_space == ColorSpace::Linear && avg_med < 0.14;
+        self.is_source_linear_dark = is_linear_dark;
+
+        if reset_fit {
+            self.compare.blink_before = false;
+            self.compare.wipe_enabled = false;
+            self.compare.clipping_overlay = false;
+            self.tour_playing = false;
+            self.params = PipelineParams::clean_start(is_linear_dark);
+            self.active_preset = Some(PresetId::CleanStart);
+            self.view_mode = PipelineViewMode::UpToSelected;
+            self.compare_ref = CompareReference::Original;
+            self.active_curve_channel = CurveChannel::Master;
+            self.active_step = PipelineStep::AutoStretch;
+            self.viewport.pan = [0.0, 0.0];
+        }
+
+        if is_custom_upload && reset_fit {
+            self.workspace_mode = WorkspaceMode::Studio;
+            self.mobile_tab = MobileTab::View;
+
+            let now = Some(ctx.input(|i| i.time));
+            let msg = if is_linear_dark {
+                format!(
+                    "Loaded {} ({}x{}, {}) — Clean Start (Auto-STF preview active)",
+                    image.metadata.name, image.width, image.height, image.metadata.bit_depth_label
+                )
+            } else {
+                format!(
+                    "Loaded {} ({}x{}, {}) — Clean Start (pre-stretched photo)",
+                    image.metadata.name, image.width, image.height, image.metadata.bit_depth_label
+                )
+            };
+            self.upload_banner = Some(if is_linear_dark {
+                UploadBanner::success(msg, now)
+            } else {
+                UploadBanner::info(msg, now)
+            });
+        }
+
+        self.before_stf_params = compute_auto_stf(&before_stats, &self.params.stf);
+        self.before_stf_enabled = self.params.stf.enabled;
+        self.before_is_original = true;
+        self.before_dims = [proxy.width, proxy.height];
+        self.before_rgba_cache = Some(before_rgba);
+        self.before_upload_gen = self.before_upload_gen.saturating_add(1);
+
+        if let Some(dag) = &mut self.proxy_dag {
+            dag.set_source(proxy, self.proxy_source_gen);
+        } else {
+            self.proxy_dag = Some(DagPipelineCache::new(proxy, self.proxy_source_gen));
+        }
+
+        self.pending_auto_ghs = false;
+        // Keep auto-OPFS checkpoints within ~32 MB so large 24MP+ DSLR uploads never risk browser OOM.
+        self.pending_opfs_checkpoint = self.opfs.available && image.pixel_count() <= 4_000_000;
+        self.warmup_frames_seen = 0;
+        self.ready_notified = false;
+        set_body_ready_flag(false);
+
+        self.rebuild_curve_lut();
+        self.full_image = Some(image);
+        if reset_fit {
+            self.viewport.fit_requested = true;
+        }
+        self.refresh_active_stage(true);
+    }
+
+    pub fn export_current_full_res(&mut self, format: ExportFormat, ctx: &egui::Context) {
+        let eval_step = self.effective_eval_step();
+        if eval_step.number() >= 10 && self.params.ghs.enabled {
+            self.ensure_auto_ghs_computed();
+        }
+        let Some(full) = &self.full_image else {
+            self.status_message = "No image loaded to export".to_owned();
+            return;
+        };
+        self.export_job = Some(ExportJob::start(
+            full.clone(),
+            self.params.clone(),
+            eval_step,
+            format,
+        ));
+        self.status_message = format!(
+            "Preparing full-resolution {} export...",
+            format.extension().to_uppercase()
+        );
+        ctx.request_repaint();
+    }
+
+    fn record_upload_error(&mut self, filename: String, err_msg: String) {
+        let uerr = UploadError::from_message(filename.clone(), err_msg);
+        let msg = format!("Could not open {filename}: {}", uerr.message);
+        if self.full_image.is_some() {
+            self.upload_banner = Some(UploadBanner::error(msg.clone()));
+        }
+        self.upload_error = Some(uerr);
+        self.status_message = msg;
+    }
+
+    pub fn poll_async_events(&mut self, ctx: &egui::Context) {
+        let max_dng_pixels = if cfg!(target_arch = "wasm32") {
+            Some(if is_compact_viewport() { 6_000_000 } else { 16_000_000 })
+        } else {
+            None
+        };
+        let proxy_edge = if is_compact_viewport() {
+            MOBILE_PROXY_MAX_LONG_EDGE
+        } else {
+            PROXY_MAX_LONG_EDGE
+        };
+
+        let mut received_file = false;
+        while let Ok(msg) = self.file_rx.try_recv() {
+            received_file = true;
+            match msg {
+                PendingFileLoad::ReadProgress { filename, loaded, total } => {
+                    self.upload_error = None;
+                    self.upload_banner = None;
+                    let recreate = self
+                        .upload_job
+                        .as_ref()
+                        .is_none_or(|j| j.filename != filename);
+                    if recreate {
+                        self.upload_job = Some(UploadJob::new_reading(filename, total));
+                    }
+                    if let Some(job) = &mut self.upload_job {
+                        job.update_read_progress(loaded, total);
+                    }
+                }
+                PendingFileLoad::RawBytes { filename, bytes } => {
+                    self.upload_error = None;
+                    self.upload_banner = None;
+                    match &mut self.upload_job {
+                        Some(job) if job.filename == filename || job.filename == "uploaded image" => {
+                            job.filename = filename;
+                            job.transition_to_decoding(bytes, max_dng_pixels);
+                        }
+                        _ => {
+                            self.upload_job =
+                                Some(UploadJob::new_decoding(filename, bytes, max_dng_pixels));
+                        }
+                    }
+                }
+                PendingFileLoad::DecodedRgba {
+                    filename,
+                    width,
+                    height,
+                    rgba8,
+                    format_label,
+                } => {
+                    self.upload_job = None;
+                    self.last_upload_snapshot = None;
+                    match rgba8_to_astro_image(&filename, width, height, &rgba8, format_label) {
+                        Ok(img) => {
+                            let fmt = img.metadata.bit_depth_label.clone();
+                            self.set_loaded_image(img, None, true, true, ctx);
+                            self.status_message =
+                                format!("Loaded {filename} ({width}x{height}, {fmt})");
+                        }
+                        Err(err) => self.record_upload_error(filename, err),
+                    }
+                }
+                PendingFileLoad::Error { filename, message } => {
+                    self.upload_job = None;
+                    self.last_upload_snapshot = None;
+                    self.record_upload_error(filename, message);
+                }
+                PendingFileLoad::ClearLoading => {
+                    if self.upload_job.is_some() {
+                        self.upload_job = None;
+                        self.last_upload_snapshot = None;
+                        self.status_message = "Ready".to_owned();
+                    }
+                }
+            }
+        }
+        if received_file {
+            ctx.request_repaint();
+        }
+
+        if let Some(mut job) = self.upload_job.take() {
+            match job.step_budget(proxy_edge) {
+                UploadTickOutcome::Pending => {
+                    self.last_upload_snapshot = Some(job.snapshot());
+                    if let Some(s) = &self.last_upload_snapshot {
+                        self.status_message = format!(
+                            "{} ({:.0}% — ~{:.1}s left)",
+                            s.stage_label,
+                            s.fraction * 100.0,
+                            s.remaining_sec
+                        );
+                    }
+                    self.upload_job = Some(job);
+                    ctx.request_repaint();
+                }
+                UploadTickOutcome::NeedsBrowserFallback {
+                    filename,
+                    bytes,
+                    orig_err,
+                } => {
+                    job.transition_to_browser_fallback(orig_err.clone());
+                    self.last_upload_snapshot = Some(job.snapshot());
+                    self.upload_job = Some(job);
+                    self.status_message = format!("Trying browser decoder for {filename}...");
+                    trigger_browser_image_fallback(
+                        filename,
+                        bytes,
+                        orig_err,
+                        self.file_tx.clone(),
+                        ctx.clone(),
+                    );
+                    ctx.request_repaint();
+                }
+                UploadTickOutcome::Failed(uerr) => {
+                    self.last_upload_snapshot = None;
+                    self.record_upload_error(uerr.filename, uerr.message);
+                    ctx.request_repaint();
+                }
+                UploadTickOutcome::Completed(prepared) => {
+                    self.set_prepared_image(*prepared, ctx);
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        if let Some(mut export) = self.export_job.take() {
+            if let Some((res, processed)) = export.step_one() {
+                let name = export.filename;
+                if self.opfs.available {
+                    save_checkpoint_async(
+                        format!("export_step{}_{}.fits", self.effective_eval_step().number(), name),
+                        encode_fits_u16(&processed),
+                        self.opfs_tx.clone(),
+                        ctx.clone(),
+                    );
+                }
+                match res {
+                    Ok(msg) => self.status_message = msg,
+                    Err(err) => self.status_message = format!("Export failed: {err}"),
+                }
+            } else {
+                self.export_job = Some(export);
+                ctx.request_repaint();
+            }
+        }
+
+        while let Ok(ev) = self.opfs_rx.try_recv() {
+            self.opfs.total_bytes = ev.total_bytes;
+            self.opfs.last_checkpoint = Some(ev.label);
+        }
+
+        while let Ok(ev) = self.ai_rx.try_recv() {
+            self.ai.starless_onnx_bytes = ev.starless_bytes;
+            self.ai.denoise_onnx_bytes = ev.denoise_bytes;
+            if let Some(msg) = ev.message {
+                self.ai.last_message = Some(msg.clone());
+                self.status_message = msg;
+            }
+        }
+    }
+}
+
+pub(crate) fn consume_staged_upload_if_present_wrap(
+    app: &AstroStudioApp,
+    ctx: &egui::Context,
+) -> bool {
+    consume_staged_upload_if_present(app.file_tx.clone(), ctx.clone())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn is_compact_viewport() -> bool {
+    web_sys::window()
+        .and_then(|w| w.inner_width().ok())
+        .and_then(|v| v.as_f64())
+        .is_some_and(|w| w < 780.0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_compact_viewport() -> bool {
+    false
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn set_body_ready_flag(ready: bool) {
+    if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
+        let _ = body.set_attribute("data-astro-ready", if ready { "1" } else { "0" });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn set_body_ready_flag(_ready: bool) {}
+
+pub(crate) fn initial_sample_from_url() -> Option<SampleTarget> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(search) = window.location().search()
+    {
+        let q = search.to_ascii_lowercase();
+        if q.contains("target=m42") || q.contains("target=orion") {
+            return Some(SampleTarget::OrionM42);
+        }
+        if q.contains("target=m31") || q.contains("target=andromeda") {
+            return Some(SampleTarget::AndromedaM31);
+        }
+        if q.contains("target=rho") {
+            return Some(SampleTarget::RhoOphiuchi);
+        }
+    }
+    None
+}
+
+pub(crate) fn initial_preset_from_url() -> Option<PresetId> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window()
+        && let Ok(search) = window.location().search()
+    {
+        for part in search.trim_start_matches('?').split('&') {
+            if let Some(val) = part.strip_prefix("preset=") {
+                return preset_from_slug(val);
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = preset_from_slug;
+    }
+    None
+}
+
+fn rgba8_to_astro_image(
+    filename: &str,
+    width: u32,
+    height: u32,
+    rgba8: &[u8],
+    format_label: String,
+) -> Result<AstroImage, String> {
+    let n = width as usize * height as usize;
+    if rgba8.len() < n * 4 {
+        return Err("truncated RGBA bitmap from browser decoder".to_owned());
+    }
+    let mut r = Vec::with_capacity(n);
+    let mut g = Vec::with_capacity(n);
+    let mut b = Vec::with_capacity(n);
+    for px in rgba8.as_chunks::<4>().0.iter().take(n) {
+        r.push(f32::from(px[0]) / 255.0);
+        g.push(f32::from(px[1]) / 255.0);
+        b.push(f32::from(px[2]) / 255.0);
+    }
+    let metadata = ImageMetadata {
+        name: filename.to_owned(),
+        bit_depth_label: format_label,
+        ..Default::default()
+    };
+    AstroImage::from_planes(width, height, r, g, b, ColorSpace::NonLinear, metadata)
+        .map_err(|err| err.to_string())
+}

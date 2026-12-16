@@ -1,7 +1,8 @@
 use astro_core::PipelineStep;
 use egui::RichText;
 
-use crate::state::{AstroStudioApp, WorkspaceMode};
+use crate::state::AstroStudioApp;
+use crate::ui_common::render_step_list_rows;
 
 pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
@@ -14,9 +15,14 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.add_space(4.0);
             let mut action: Option<u8> = None;
+            let enabled_n = app.params.enabled_processing_steps().len();
+            let total_n = PipelineStep::ACTIVE_CURRENT
+                .iter()
+                .filter(|s| s.number() >= 4)
+                .count();
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("STAGES")
+                    RichText::new(format!("STAGES ({enabled_n}/{total_n})"))
                         .small()
                         .strong()
                         .color(theme.text_secondary),
@@ -42,119 +48,15 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             });
             ui.separator();
 
-            let mut clicked_step = None;
-            let mut dirty = false;
-
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut last_group = "";
-                for step in PipelineStep::ALL {
-                    let group = match step.number() {
-                        1..=6 => "LINEAR TRUNK",
-                        7 => "DAG STAR FORK",
-                        8..=11 => "STARLESS BRANCH",
-                        12 => "MERGE",
-                        _ => "FINISHING",
-                    };
-                    if group != last_group {
-                        if !last_group.is_empty() {
-                            ui.add_space(6.0);
-                        }
-                        ui.label(
-                            RichText::new(group)
-                                .small()
-                                .strong()
-                                .color(theme.text_muted),
-                        );
-                        last_group = group;
-                    }
-
-                    let selected = app.active_step == step;
-                    let active = step.is_active_current();
-                    let num_color = if selected {
-                        theme.accent
-                    } else if active {
-                        theme.text_muted
-                    } else {
-                        theme.text_muted.linear_multiply(0.7)
-                    };
-
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("{:02}", step.number()))
-                                .small()
-                                .monospace()
-                                .color(num_color),
-                        );
-
-                        let label_text = if active {
-                            step.name().to_owned()
-                        } else {
-                            format!("{} (soon)", step.name())
-                        };
-                        let text = if selected {
-                            RichText::new(label_text).strong().color(theme.text_primary)
-                        } else if active {
-                            RichText::new(label_text).color(theme.text_primary)
-                        } else {
-                            RichText::new(label_text).color(theme.text_muted)
-                        };
-                        let label_resp = ui.selectable_label(selected, text);
-                        app.ui_probe
-                            .record_rect(format!("sidebar_step_{}", step.number()), label_resp.rect);
-                        if label_resp.clicked() {
-                            clicked_step = Some(step);
-                            app.workspace_mode = WorkspaceMode::Studio;
-                        }
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if let Some(flag) = step_enable_mut(&mut app.params, step) {
-                                let chk_resp = ui.checkbox(flag, "");
-                                app.ui_probe.record_rect(
-                                    format!("sidebar_chk_{}", step.number()),
-                                    chk_resp.rect,
-                                );
-                                if chk_resp.changed() {
-                                    dirty = true;
-                                }
-                            }
-                        });
-                    });
-                }
+                render_step_list_rows(app, ui, false);
             });
 
             match action {
                 Some(0) => app.solo_active_step(),
                 Some(1) => app.enable_all_steps(),
                 Some(2) => app.disable_all_steps(),
-                _ => {
-                    if let Some(step) = clicked_step {
-                        app.select_step(step);
-                    } else if dirty {
-                        app.refresh_active_stage(true);
-                    }
-                }
+                _ => {}
             }
         });
-}
-
-pub(crate) fn step_enable_mut(
-    params: &mut astro_core::PipelineParams,
-    step: PipelineStep,
-) -> Option<&mut bool> {
-    match step {
-        PipelineStep::AutoStretch => Some(&mut params.stf.enabled),
-        PipelineStep::BackgroundExtraction => Some(&mut params.background.enabled),
-        PipelineStep::StarCorrection => Some(&mut params.star_correction.enabled),
-        PipelineStep::ColourCalibration => Some(&mut params.color_cal.enabled),
-        PipelineStep::StarRemoval => Some(&mut params.star_removal.enabled),
-        PipelineStep::Deconvolution => Some(&mut params.deconvolution.enabled),
-        PipelineStep::Denoise => Some(&mut params.denoise.enabled),
-        PipelineStep::StretchGhs => Some(&mut params.ghs.enabled),
-        PipelineStep::LocalContrast => Some(&mut params.local_contrast.enabled),
-        PipelineStep::StarRecomposition => Some(&mut params.star_recompose.enabled),
-        PipelineStep::Vibrance => Some(&mut params.vibrance.enabled),
-        PipelineStep::ColourNeutralization => Some(&mut params.scnr.enabled),
-        PipelineStep::FinalAdjustment => Some(&mut params.final_adjust.enabled),
-        _ => None,
-    }
 }

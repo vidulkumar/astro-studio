@@ -3,7 +3,7 @@ mod finishing;
 mod linear;
 mod stretch;
 
-use astro_core::{BayerPattern, DiagnosticSeverity, PipelineStep, step_guide};
+use astro_core::{BayerPattern, DiagnosticSeverity, PipelineStep, PresetId, preset_info, step_guide};
 use egui::{RichText, Stroke};
 
 use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
@@ -56,8 +56,46 @@ pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 }
 
 /// Shared step controls renderer used by desktop inspector and mobile Adjust drawer.
+/// Renders the unified Apply checkbox bar above Steps 3..15 and auto-enables a skipped step when edited.
 pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
-    match app.active_step {
+    let theme = app.theme();
+    let step = app.active_step;
+
+    if !step.is_active_current() {
+        render_upcoming_step_card(app, ui);
+        ui.separator();
+        if linear::render_stf(app, ui) {
+            app.refresh_active_stage(true);
+        }
+        return;
+    }
+
+    if step.number() >= 3 {
+        let mut enabled = app.params.is_step_enabled(step);
+        let mut toggled = false;
+        ui.horizontal(|ui| {
+            let label = format!("Apply Step {} ({})", step.number(), step.short_name());
+            let chk = ui.checkbox(&mut enabled, label);
+            app.ui_probe.record_rect("step_enable_chk", chk.rect);
+            toggled = chk.changed();
+
+            let (badge_txt, badge_col) = if enabled {
+                ("ON", theme.success)
+            } else {
+                ("OFF · skipped", theme.text_muted)
+            };
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.available_width() > 70.0 {
+                    ui.label(RichText::new(badge_txt).small().strong().color(badge_col));
+                }
+            });
+        });
+        if toggled {
+            app.toggle_step_enabled(step);
+        }
+    }
+
+    let dirty = match step {
         PipelineStep::SingleExposure => linear::render_single_exposure(app, ui, ctx),
         PipelineStep::BackgroundExtraction => linear::render_background(app, ui),
         PipelineStep::StarCorrection => linear::render_star_correction(app, ui),
@@ -71,13 +109,12 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
         PipelineStep::Vibrance => finishing::render_vibrance(app, ui),
         PipelineStep::ColourNeutralization => finishing::render_scnr(app, ui),
         PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, ctx),
-        _ => {
-            if !app.active_step.is_active_current() {
-                render_upcoming_step_card(app, ui);
-                ui.separator();
-            }
-            linear::render_stf(app, ui);
-        }
+        _ => linear::render_stf(app, ui),
+    };
+
+    if dirty {
+        app.mark_step_edited(step);
+        app.refresh_active_stage(true);
     }
 }
 
@@ -85,7 +122,7 @@ pub fn render_software_equivalents(app: &AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
     let guide = step_guide(app.active_step);
 
-    egui::CollapsingHeader::new("Software Equivalents & Learn")
+    egui::CollapsingHeader::new("Same Step in Other Apps")
         .default_open(false)
         .show(ui, |ui| {
             egui::Frame::group(ui.style())
@@ -105,7 +142,7 @@ pub fn render_software_equivalents(app: &AstroStudioApp, ui: &mut egui::Ui) {
                             .color(theme.text_secondary),
                     );
                     ui.label(
-                        RichText::new(format!("Watch out: {}", guide.watch_out))
+                        RichText::new(format!("Tip: {}", guide.watch_out))
                             .small()
                             .color(theme.warning),
                     );
@@ -133,15 +170,16 @@ fn software_row(
 pub fn render_diagnostics_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
     let count = app.diagnostics.len();
-    let title = format!("Image Diagnostics (No AI · {count})");
+    let title = format!("Photo Check ({count})");
     let mut jump_to: Option<PipelineStep> = None;
+    let mut apply_preset: Option<PresetId> = None;
 
     egui::CollapsingHeader::new(title)
         .default_open(false)
         .show(ui, |ui| {
             if app.diagnostics.is_empty() {
                 ui.label(
-                    RichText::new("Diagnostics run automatically as soon as an image loads.")
+                    RichText::new("Checks run automatically once an image loads.")
                         .small()
                         .color(theme.text_muted),
                 );
@@ -179,7 +217,7 @@ pub fn render_diagnostics_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                                 .color(theme.text_muted),
                         );
                         ui.label(
-                            RichText::new(format!("Cause: {}", diag.cause))
+                            RichText::new(format!("Why: {}", diag.cause))
                                 .small()
                                 .color(theme.text_secondary),
                         );
@@ -189,28 +227,43 @@ pub fn render_diagnostics_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                                 .color(theme.text_primary),
                         );
                         ui.label(
-                            RichText::new(format!("Capture tip: {}", diag.capture_tip))
+                            RichText::new(format!("Field tip: {}", diag.capture_tip))
                                 .small()
                                 .color(theme.accent),
                         );
-                        if let Some(step) = diag.fix_step
-                            && step != app.active_step
-                            && ui
-                                .small_button(format!(
-                                    "Jump to Step {} ({}) →",
-                                    step.number(),
-                                    step.short_name()
-                                ))
-                                .clicked()
-                        {
-                            jump_to = Some(step);
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if let Some(pid) = diag.recommended_preset {
+                                let label = format!("Apply '{}' Preset", preset_info(pid).short_label);
+                                if ui.small_button(label).clicked() {
+                                    apply_preset = Some(pid);
+                                }
+                            }
+                            if let Some(step) = diag.fix_step
+                                && step != app.active_step
+                                && ui
+                                    .small_button(format!(
+                                        "Open Step {} ({}) →",
+                                        step.number(),
+                                        step.short_name()
+                                    ))
+                                    .clicked()
+                            {
+                                jump_to = Some(step);
+                            }
+                        });
                     });
                 ui.add_space(3.0);
             }
         });
 
-    if let Some(step) = jump_to {
+    if let Some(pid) = apply_preset {
+        app.workspace_mode = WorkspaceMode::Studio;
+        app.mobile_tab = MobileTab::View;
+        app.apply_preset(pid);
+        if let Some(step) = jump_to {
+            app.select_step(step);
+        }
+    } else if let Some(step) = jump_to {
         app.workspace_mode = WorkspaceMode::Studio;
         app.mobile_tab = MobileTab::View;
         app.select_step(step);
@@ -222,7 +275,7 @@ fn render_upcoming_step_card(app: &AstroStudioApp, ui: &mut egui::Ui) {
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label(
             RichText::new(format!(
-                "Step {} ({}) is scheduled next in the stacking release.",
+                "Step {} ({}) is coming next in the multi-frame stacking update.",
                 app.active_step.number(),
                 app.active_step.name()
             ))
@@ -235,7 +288,7 @@ fn render_upcoming_step_card(app: &AstroStudioApp, ui: &mut egui::Ui) {
 fn render_exposure_metadata(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let theme = app.theme();
     ui.label(
-        RichText::new("EXPOSURE & MEMORY")
+        RichText::new("FILE & MEMORY")
             .small()
             .strong()
             .color(theme.text_secondary),
@@ -315,7 +368,7 @@ fn render_exposure_metadata(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     }
 
     ui.add_space(4.0);
-    egui::CollapsingHeader::new("Formats, Guides & Tools")
+    egui::CollapsingHeader::new("Formats & Guides")
         .default_open(false)
         .show(ui, |ui| {
             for info in astro_io::FORMAT_CATALOG {
@@ -327,16 +380,16 @@ fn render_exposure_metadata(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
             }
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Troubleshooter ↗").clicked() {
+                if ui.small_button("Common Issues ↗").clicked() {
                     crate::top_bar::navigate_to_path("/#troubleshoot");
                 }
-                if ui.small_button("Filter Guide ↗").clicked() {
+                if ui.small_button("Filters ↗").clicked() {
                     crate::top_bar::navigate_to_path("/#filters");
                 }
-                if ui.small_button("Free Raw Data ↗").clicked() {
+                if ui.small_button("Practice Files ↗").clicked() {
                     crate::top_bar::navigate_to_path("/#datasets");
                 }
-                if ui.small_button("Plate Solving & Tools ↗").clicked() {
+                if ui.small_button("Sky Tools ↗").clicked() {
                     crate::top_bar::navigate_to_path("/#resources");
                 }
             });

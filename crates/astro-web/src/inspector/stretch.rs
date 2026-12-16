@@ -4,24 +4,20 @@ use egui::RichText;
 use crate::state::AstroStudioApp;
 use crate::widgets::draw_ghs_histogram;
 
-pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
-    ui.horizontal(|ui| {
-        let chk = ui.checkbox(&mut app.params.ghs.enabled, "Enable GHS Stretch");
-        app.ui_probe.record_rect("step_enable_chk", chk.rect);
-        dirty |= chk.changed();
-        if ui.button("Auto Preset").clicked()
-            && let Some(dag) = &app.proxy_dag
-        {
-            let upstream = astro_core::compute_stats(
-                dag.image_for_step_with_params(PipelineStep::Denoise, &app.params),
-            );
-            app.params.ghs = suggest_auto_ghs(&upstream);
-            dirty = true;
-        }
-    });
+    if ui.button("Auto-Compute Stretch (SP)").clicked()
+        && let Some(dag) = &app.proxy_dag
+    {
+        let upstream = astro_core::compute_stats(
+            dag.image_for_step_with_params(PipelineStep::Denoise, &app.params),
+        );
+        app.params.ghs = suggest_auto_ghs(&upstream);
+        app.params.ghs.enabled = true;
+        dirty = true;
+    }
 
     if let Some(stats) = &app.active_stats {
         ui.label(
@@ -34,16 +30,32 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         }
     }
 
+    // Use SliderClamping::Edits so passive render rounding on auto-GHS floats does not fire changed().
     let ghs = &mut app.params.ghs;
     dirty |= ui
-        .add(egui::Slider::new(&mut ghs.stretch_factor, 0.0..=10.0).text("Stretch (D)").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut ghs.stretch_factor, 0.0..=10.0)
+                .clamping(egui::SliderClamping::Edits)
+                .text("Stretch (D)")
+                .fixed_decimals(2),
+        )
         .changed();
     dirty |= ui
-        .add(egui::Slider::new(&mut ghs.local_intensity, -5.0..=12.0).text("Local Intensity (b)").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut ghs.local_intensity, -5.0..=12.0)
+                .clamping(egui::SliderClamping::Edits)
+                .text("Local Intensity (b)")
+                .fixed_decimals(2),
+        )
         .changed();
 
     if ui
-        .add(egui::Slider::new(&mut ghs.symmetry_point, 0.001..=0.80).text("Symmetry Point (SP)").fixed_decimals(3))
+        .add(
+            egui::Slider::new(&mut ghs.symmetry_point, 0.001..=0.80)
+                .clamping(egui::SliderClamping::Edits)
+                .text("Symmetry Point (SP)")
+                .fixed_decimals(3),
+        )
         .changed()
     {
         ghs.shadow_protection = ghs.shadow_protection.min(ghs.symmetry_point);
@@ -51,39 +63,51 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         dirty = true;
     }
     if ui
-        .add(egui::Slider::new(&mut ghs.highlight_protection, 0.15..=1.0).text("Highlight Prot (HP)").fixed_decimals(3))
+        .add(
+            egui::Slider::new(&mut ghs.highlight_protection, 0.15..=1.0)
+                .clamping(egui::SliderClamping::Edits)
+                .text("Highlight Prot (HP)")
+                .fixed_decimals(3),
+        )
         .changed()
     {
         ghs.highlight_protection = ghs.highlight_protection.max(ghs.symmetry_point);
         dirty = true;
     }
     dirty |= ui
-        .add(egui::Slider::new(&mut ghs.black_point, 0.0..=0.15).text("Black Point (BP)").fixed_decimals(4))
+        .add(
+            egui::Slider::new(&mut ghs.black_point, 0.0..=0.15)
+                .clamping(egui::SliderClamping::Edits)
+                .text("Black Point (BP)")
+                .fixed_decimals(4),
+        )
         .changed();
     dirty |= ui
-        .add(egui::Slider::new(&mut ghs.color_blend, 0.0..=1.0).text("Colour Preserve").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut ghs.color_blend, 0.0..=1.0)
+                .clamping(egui::SliderClamping::Edits)
+                .text("Colour Preserve")
+                .fixed_decimals(2),
+        )
         .changed();
 
     if ui.button("Reset GHS").clicked() {
-        *ghs = GhsConfig::default();
+        let enabled = ghs.enabled;
+        *ghs = GhsConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
     }
-    if dirty {
-        app.refresh_active_stage(true);
-    }
+    dirty
 }
 
-pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
     let lc = &mut app.params.local_contrast;
 
-    ui.horizontal(|ui| {
-        let chk = ui.checkbox(&mut lc.enabled, "Enable CIELAB CLAHE");
-        app.ui_probe.record_rect("step_enable_chk", chk.rect);
-        dirty |= chk.changed();
-        dirty |= ui.checkbox(&mut lc.multi_scale, "Multi-Scale").changed();
-    });
+    dirty |= ui.checkbox(&mut lc.multi_scale, "Multi-Scale").changed();
     dirty |= ui
         .add(egui::Slider::new(&mut lc.kernel_radius, 32..=256).text("Kernel Radius px"))
         .changed();
@@ -95,14 +119,16 @@ pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .changed();
 
     if ui.button("Reset CLAHE").clicked() {
-        *lc = LocalContrastConfig::default();
+        let enabled = lc.enabled;
+        *lc = LocalContrastConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
     }
-    if dirty {
-        app.refresh_active_stage(true);
-    }
 
-    if let Some(dag) = &app.proxy_dag
+    if lc.enabled
+        && let Some(dag) = &app.proxy_dag
         && let Some(res) = dag.local_contrast_result()
     {
         let lift = if res.local_contrast_before > 1e-6 {
@@ -118,4 +144,5 @@ pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .color(theme.success),
         );
     }
+    dirty
 }

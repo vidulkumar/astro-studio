@@ -427,7 +427,11 @@ impl ExportJob {
         let steps: Vec<PipelineStep> = PipelineStep::ACTIVE_CURRENT
             .iter()
             .copied()
-            .filter(|s| s.number() >= 4 && s.number() <= target_step.number())
+            .filter(|s| {
+                s.number() >= 4
+                    && s.number() <= target_step.number()
+                    && params.is_step_enabled(*s)
+            })
             .collect();
         let prior = (steps.len() as f64 * 0.25 + 0.4).max(0.5);
         Self {

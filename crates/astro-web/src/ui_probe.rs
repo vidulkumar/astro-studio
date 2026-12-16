@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 
 #[cfg(target_arch = "wasm32")]
 use astro_core::PipelineStep;
+#[cfg(target_arch = "wasm32")]
+use astro_core::preset_info;
 
 use crate::state::AstroStudioApp;
 #[cfg(target_arch = "wasm32")]
-use crate::state::{MobileTab, WorkspaceMode};
+use crate::state::{CompareReference, MobileTab, PipelineViewMode, WorkspaceMode};
 
 /// Read-only layout and state probe exposed on `window.__astroUi` in WASM builds
 /// so automated UI tests can locate real widgets without guessing fixed pixel offsets.
@@ -32,7 +34,7 @@ impl UiProbe {
     pub fn build_snapshot_json(&self, app: &AstroStudioApp, is_compact: bool) -> String {
         use std::fmt::Write;
 
-        let mut out = String::with_capacity(2048);
+        let mut out = String::with_capacity(2240);
         let ws = match app.workspace_mode {
             WorkspaceMode::Studio => "studio",
             WorkspaceMode::JourneyGrid => "journey",
@@ -44,6 +46,20 @@ impl UiProbe {
             MobileTab::Compare => "compare",
             MobileTab::Journey => "journey",
         };
+        let view_mode = match app.view_mode {
+            PipelineViewMode::UpToSelected => "step",
+            PipelineViewMode::FinalOutput => "final",
+        };
+        let compare_ref = match app.compare_ref {
+            CompareReference::Original => "original",
+            CompareReference::PreviousStep => "prev",
+        };
+        let active_preset = app
+            .active_preset
+            .map(|id| preset_info(id).slug)
+            .unwrap_or("");
+        let enabled_count = app.params.enabled_processing_steps().len();
+
         let upload_state = if app.upload_job.is_some() {
             "loading"
         } else if app.upload_error.is_some() && app.full_image.is_none() {
@@ -79,10 +95,14 @@ impl UiProbe {
 
         let _ = write!(
             out,
-            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepName\":\"{}\",\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
+            "{{\"isCompact\":{},\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"viewMode\":\"{}\",\"compareRef\":\"{}\",\"activePreset\":\"{}\",\"enabledCount\":{},\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepName\":\"{}\",\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
             is_compact,
             ws,
             tab,
+            view_mode,
+            compare_ref,
+            json_escape(active_preset),
+            enabled_count,
             app.full_image.is_some(),
             json_escape(loaded_name),
             upload_state,

@@ -2,12 +2,16 @@ use astro_core::PipelineStep;
 use astro_gpu::{AstroViewportCallback, PendingCurveLut, PendingGpuImage};
 use egui::{Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
-use crate::state::{AstroStudioApp, BannerKind};
+use crate::state::{AstroStudioApp, BannerKind, CompareReference, PipelineViewMode};
+use crate::ui_common::render_active_chain_bar;
 use crate::upload_ui::render_empty_or_upload_card;
 
 pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
     egui::CentralPanel::no_frame().show(ui, |ui| {
+        let is_compact = ui.available_width() < 760.0;
+        render_active_chain_bar(app, ui, is_compact);
+
         let avail = ui.available_size();
         let (rect, response) =
             ui.allocate_exact_size(avail.max(Vec2::splat(1.0)), Sense::click_and_drag());
@@ -20,6 +24,7 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         ];
         app.last_canvas_px = canvas_px;
 
+        let eval_step = app.effective_eval_step();
         let tex_dims = app.active_dims;
         if app.full_image.is_some() && tex_dims[0] > 0 && tex_dims[1] > 0 {
             if app.viewport.fit_requested {
@@ -61,7 +66,6 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     .pan_by_screen_delta([delta.x * ppp, delta.y * ppp]);
             }
 
-            // Interactive Step 4 Background Sample placement & removal on click.
             if app.active_step == PipelineStep::BackgroundExtraction {
                 handle_background_sample_clicks(app, &response, rect, canvas_px, tex_dims);
             }
@@ -131,7 +135,7 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     });
 
             let mut compare = app.compare;
-            compare.before_stf_enabled = app.params.stf.enabled;
+            compare.before_stf_enabled = app.before_stf_enabled;
             compare.before_stf_params = app.before_stf_params;
 
             let callback = egui_wgpu::Callback::new_paint_callback(
@@ -153,14 +157,14 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             );
             ui.painter().add(callback);
 
-            // Overlay Step 4 sample grid circles when editing Background Extraction.
-            if app.active_step == PipelineStep::BackgroundExtraction {
+            if app.active_step == PipelineStep::BackgroundExtraction
+                && (app.params.background.enabled || app.params.background.show_model_only)
+            {
                 draw_background_sample_overlay(app, ui.painter_at(rect), rect, canvas_px, tex_dims);
             }
 
-            // Overlay Split-Screen Wipe labels.
             if app.compare.wipe_enabled {
-                draw_wipe_labels(app, ui.painter_at(rect), rect);
+                draw_wipe_labels(app, eval_step, ui.painter_at(rect), rect);
             }
         } else {
             ui.painter().rect_filled(rect, 0.0, theme.bg_app);
@@ -212,7 +216,8 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
         return;
     };
 
-    let max_w = (rect.width() - 24.0).clamp(180.0, 680.0);
+    let max_w = (rect.width() - 28.0).clamp(180.0, 660.0);
+    let label_max_w = (max_w - 42.0).max(120.0);
     let mut dismiss = false;
     egui::Area::new(ui.scope_id().with("viewport_upload_banner"))
         .order(egui::Order::Foreground)
@@ -226,14 +231,17 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                 .show(ui, |ui| {
                     ui.set_max_width(max_w);
                     ui.horizontal(|ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(text)
-                                    .small()
-                                    .color(theme.text_primary),
-                            )
-                            .wrap(),
-                        );
+                        ui.scope(|ui| {
+                            ui.set_max_width(label_max_w);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text)
+                                        .small()
+                                        .color(theme.text_primary),
+                                )
+                                .wrap(),
+                            );
+                        });
                         if ui.small_button("✕").clicked() {
                             dismiss = true;
                         }
@@ -273,6 +281,7 @@ fn handle_background_sample_clicks(
 
     if left_click {
         app.params.background.manual_samples.push([nx, ny]);
+        app.mark_step_edited(PipelineStep::BackgroundExtraction);
         app.refresh_active_stage(true);
         app.status_message = format!("Added manual sky sample at ({nx:.2}, {ny:.2})");
     } else if right_click {
@@ -295,6 +304,7 @@ fn handle_background_sample_clicks(
         } else {
             app.params.background.removed_auto_points.push([nx, ny]);
         }
+        app.mark_step_edited(PipelineStep::BackgroundExtraction);
         app.refresh_active_stage(true);
     }
 }
@@ -341,25 +351,38 @@ fn draw_background_sample_overlay(
     }
 }
 
-fn draw_wipe_labels(app: &AstroStudioApp, painter: egui::Painter, rect: Rect) {
+fn draw_wipe_labels(
+    app: &AstroStudioApp,
+    eval_step: PipelineStep,
+    painter: egui::Painter,
+    rect: Rect,
+) {
     let theme = app.theme();
     let div_x = rect.left() + app.compare.wipe_x_uv * rect.width();
     let label_y = rect.top() + 12.0;
 
+    let before_label = match app.compare_ref {
+        CompareReference::Original => "BEFORE (Original)",
+        CompareReference::PreviousStep => "BEFORE (Previous Step)",
+    };
     let before_pos = Pos2::new((div_x - 10.0).max(rect.left() + 120.0), label_y);
     painter.text(
         before_pos,
         egui::Align2::RIGHT_TOP,
-        "BEFORE (Step 1 + STF)",
+        before_label,
         egui::FontId::proportional(11.5),
         theme.text_primary,
     );
 
+    let after_label = match app.view_mode {
+        PipelineViewMode::UpToSelected => format!("AFTER (Step {}. {})", eval_step.number(), eval_step.name()),
+        PipelineViewMode::FinalOutput => "AFTER (Final Output)".to_owned(),
+    };
     let after_pos = Pos2::new((div_x + 10.0).min(rect.right() - 140.0), label_y);
     painter.text(
         after_pos,
         egui::Align2::LEFT_TOP,
-        format!("AFTER (Step {}. {})", app.active_step.number(), app.active_step.name()),
+        after_label,
         egui::FontId::proportional(11.5),
         theme.accent,
     );

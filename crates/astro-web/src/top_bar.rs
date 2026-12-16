@@ -1,11 +1,11 @@
-use astro_core::SampleTarget;
 use astro_gpu::ChannelViewMode;
 use egui::{RichText, Stroke};
 
-use crate::export::ExportFormat;
+use crate::export::render_export_menu;
 use crate::file_dialog::trigger_open_file_dialog;
 use crate::state::{AstroStudioApp, WorkspaceMode};
 use crate::theme::ThemePreset;
+use crate::ui_common::render_sample_picker_combo;
 
 pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -41,31 +41,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
 
                 ui.separator();
-                let mut chosen_sample: Option<SampleTarget> = None;
-                let doc_label = if app.is_custom_upload {
-                    app.full_image
-                        .as_ref()
-                        .map(|img| compact_filename(&img.metadata.name, 18))
-                        .unwrap_or_else(|| "Custom Upload".to_owned())
-                } else if let Some(t) = app.selected_sample {
-                    t.label().to_owned()
-                } else {
-                    "Samples…".to_owned()
-                };
-                egui::ComboBox::from_id_salt("sample_picker")
-                    .selected_text(doc_label)
-                    .width(122.0)
-                    .show_ui(ui, |ui| {
-                        for t in SampleTarget::ALL {
-                            let selected = !app.is_custom_upload && app.selected_sample == Some(t);
-                            if ui.selectable_label(selected, t.label()).clicked() {
-                                chosen_sample = Some(t);
-                            }
-                        }
-                    });
-                if let Some(target) = chosen_sample {
-                    app.load_sample_target(target, &ctx);
-                }
+                render_sample_picker_combo(app, ui, &ctx, "sample_picker", 122.0, false);
 
                 let upload_btn = egui::Button::new(
                     RichText::new("Upload Image")
@@ -80,24 +56,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
                 }
 
-                ui.menu_button("Export", |ui| {
-                    if ui.button("16-bit TIFF (Full Res)").clicked() {
-                        app.export_current_full_res(ExportFormat::Tiff16, &ctx);
-                        ui.close();
-                    }
-                    if ui.button("16-bit PNG (Full Res)").clicked() {
-                        app.export_current_full_res(ExportFormat::Png16, &ctx);
-                        ui.close();
-                    }
-                    if ui.button("32-bit Float XISF").clicked() {
-                        app.export_current_full_res(ExportFormat::Xisf32, &ctx);
-                        ui.close();
-                    }
-                    if ui.button("8-bit JPEG (95%)").clicked() {
-                        app.export_current_full_res(ExportFormat::Jpeg8, &ctx);
-                        ui.close();
-                    }
-                });
+                render_export_menu(app, ui, &ctx);
 
                 ui.separator();
                 if ui.button("Fit").clicked() {
@@ -175,16 +134,6 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 });
             });
         });
-}
-
-pub fn compact_filename(name: &str, max_chars: usize) -> String {
-    let count = name.chars().count();
-    if count <= max_chars {
-        return name.to_owned();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let prefix: String = name.chars().take(keep).collect();
-    format!("{prefix}…")
 }
 
 pub fn navigate_home() {

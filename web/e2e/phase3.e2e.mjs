@@ -30,7 +30,7 @@ async function main() {
   console.log("/api/health:", healthJson);
   assert(healthJson.phase >= 3, `expected phase >= 3, got ${healthJson.phase}`);
 
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
 
   try {
     await page.mouse.click(684, 395);

@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::color_space::smoothstep;
+use crate::color_space::{rec709_luma, smoothstep};
 use crate::image::AstroImage;
 use crate::parallel::par_for_each_row_mut;
+use crate::stats::{strided_mad, strided_median};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DenoiseEngine {
@@ -32,6 +33,8 @@ pub struct DenoiseConfig {
     pub luma_strength: f32,
     pub chroma_strength: f32,
     pub detail_preserve: f32,
+    pub chroma_coarse_scale: bool,
+    pub shadow_boost: f32,
 }
 
 impl Default for DenoiseConfig {
@@ -43,6 +46,8 @@ impl Default for DenoiseConfig {
             luma_strength: 0.65,
             chroma_strength: 0.85,
             detail_preserve: 0.55,
+            chroma_coarse_scale: true,
+            shadow_boost: 0.35,
         }
     }
 }
@@ -54,43 +59,56 @@ pub struct DenoiseResult {
     pub noise_after: f32,
 }
 
-/// Applies a 4-scale B3-spline À Trous wavelet transform with separate luminance & chrominance shrinkage.
+const SCALE_SIGMAS_4: &[f32] = &[3.2, 2.2, 1.35, 0.75];
+const SCALE_SIGMAS_5: &[f32] = &[3.2, 2.2, 1.45, 0.95, 0.60];
+
+/// Applies a 4/5-scale B3-spline À Trous wavelet transform with separate luminance & chrominance shrinkage.
 pub fn denoise_wavelets(img: &AstroImage, cfg: &DenoiseConfig) -> DenoiseResult {
     let w = img.width as usize;
     let h = img.height as usize;
     let n = img.pixel_count();
 
-    let (y_in, u_in, v_in) = rgb_to_yuv_linear(img);
-    let y_w0 = detail_scale0(&y_in, w, h);
-    let noise_before = robust_mad(&y_w0);
-
     if !cfg.enabled || cfg.strength <= 1e-4 || w < 8 || h < 8 {
         return DenoiseResult {
             image: img.clone(),
-            noise_before,
-            noise_after: noise_before,
+            noise_before: 0.0,
+            noise_after: 0.0,
         };
     }
 
-    let sky_y_med = robust_median(&y_in);
+    let (y_in, u_in, v_in) = rgb_to_yuv_linear(img);
+    let y_w0 = detail_scale0(&y_in, w, h);
+    let noise_before = strided_mad(&y_w0, 16_384);
+
+    let sky_y_med = strided_median(&y_in, 16_384);
     let strength = cfg.strength.clamp(0.0, 1.0);
     let luma_gain = cfg.luma_strength.clamp(0.0, 1.5);
     let chroma_gain = cfg.chroma_strength.clamp(0.0, 1.5);
+    let detail_preserve = cfg.detail_preserve.clamp(0.0, 1.0);
+    let shadow_boost = cfg.shadow_boost.clamp(0.0, 1.0);
 
-    let detail_guard: Vec<f32> = (0..n)
-        .map(|i| {
-            let ex = (y_in[i] - sky_y_med).max(0.0);
-            let hi = smoothstep(noise_before * 2.5, (noise_before * 9.0).max(0.03), ex);
-            1.0 - cfg.detail_preserve.clamp(0.0, 1.0) * 0.80 * hi
-        })
-        .collect();
-    let unit_weights = vec![1.0_f32; n];
+    let mut luma_weights = Vec::with_capacity(n);
+    let mut chroma_weights = Vec::with_capacity(n);
+    for &yv in &y_in {
+        let ex = (yv - sky_y_med).max(0.0);
+        let hi = smoothstep(noise_before * 2.5, (noise_before * 9.0).max(0.03), ex);
+        let dark_t = 1.0 - smoothstep(0.0, (noise_before * 3.0).max(0.015), ex);
+        let shadow_mult = 1.0 + shadow_boost * 0.85 * dark_t;
+        luma_weights.push((shadow_mult * (1.0 - detail_preserve * 0.80 * hi)).max(0.15));
+        chroma_weights.push((1.0 + shadow_boost * 0.70 * dark_t).min(1.85));
+    }
 
-    let y_out = denoise_plane_atrous(&y_in, w, h, strength * luma_gain, &detail_guard);
-    let u_out = denoise_plane_atrous(&u_in, w, h, strength * chroma_gain, &unit_weights);
-    let v_out = denoise_plane_atrous(&v_in, w, h, strength * chroma_gain, &unit_weights);
+    let chroma_sigmas = if cfg.chroma_coarse_scale && w >= 32 && h >= 32 {
+        SCALE_SIGMAS_5
+    } else {
+        SCALE_SIGMAS_4
+    };
 
-    let noise_after = robust_mad(&detail_scale0(&y_out, w, h));
+    let y_out = denoise_plane_atrous(&y_in, w, h, strength * luma_gain, &luma_weights, SCALE_SIGMAS_4);
+    let u_out = denoise_plane_atrous(&u_in, w, h, strength * chroma_gain, &chroma_weights, chroma_sigmas);
+    let v_out = denoise_plane_atrous(&v_in, w, h, strength * chroma_gain, &chroma_weights, chroma_sigmas);
+
+    let noise_after = strided_mad(&detail_scale0(&y_out, w, h), 16_384);
     let image = yuv_linear_to_rgb(img, &y_out, &u_out, &v_out);
 
     DenoiseResult {
@@ -106,8 +124,8 @@ fn denoise_plane_atrous(
     h: usize,
     gain: f32,
     weight_map: &[f32],
+    scale_sigmas: &[f32],
 ) -> Vec<f32> {
-    const SCALE_SIGMAS: [f32; 4] = [3.2, 2.2, 1.35, 0.75];
     let n = plane.len();
     if gain <= 1e-5 {
         return plane.to_vec();
@@ -119,14 +137,14 @@ fn denoise_plane_atrous(
     let mut detail = vec![0.0_f32; n];
     let mut kept_details = vec![0.0_f32; n];
 
-    for (scale, &k_sigma) in SCALE_SIGMAS.iter().enumerate() {
+    for (scale, &k_sigma) in scale_sigmas.iter().enumerate() {
         let stride = 1_usize << scale;
         convolve_b3_separable(&current, &mut tmp, &mut smoothed, w, h, stride);
 
         for i in 0..n {
             detail[i] = current[i] - smoothed[i];
         }
-        let sigma = robust_mad(&detail);
+        let sigma = strided_mad(&detail, 16_384);
         let thr = sigma * k_sigma * gain;
 
         for i in 0..n {
@@ -217,7 +235,7 @@ fn rgb_to_yuv_linear(img: &AstroImage) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
         let rv = img.r[i];
         let gv = img.g[i];
         let bv = img.b[i];
-        let lum = 0.2126 * rv + 0.7152 * gv + 0.0722 * bv;
+        let lum = rec709_luma([rv, gv, bv]);
         y.push(lum);
         u.push(rv - lum);
         v.push(bv - lum);
@@ -249,31 +267,6 @@ fn yuv_linear_to_rgb(img: &AstroImage, y: &[f32], u: &[f32], v: &[f32]) -> Astro
         img.metadata.clone(),
     )
     .expect("denoised dimensions valid")
-}
-
-fn robust_median(vals: &[f32]) -> f32 {
-    let stride = (vals.len() / 16_384).max(1);
-    let mut sample: Vec<f32> = vals.iter().step_by(stride).copied().collect();
-    if sample.is_empty() {
-        return 0.0;
-    }
-    let mid = sample.len() / 2;
-    let (_, med, _) = sample.select_nth_unstable_by(mid, f32::total_cmp);
-    *med
-}
-
-fn robust_mad(vals: &[f32]) -> f32 {
-    let stride = (vals.len() / 16_384).max(1);
-    let mut sample: Vec<f32> = vals.iter().step_by(stride).copied().collect();
-    if sample.is_empty() {
-        return 0.0;
-    }
-    let mid = sample.len() / 2;
-    let (_, med_ref, _) = sample.select_nth_unstable_by(mid, f32::total_cmp);
-    let med = *med_ref;
-    let mut dev: Vec<f32> = sample.into_iter().map(|v| (v - med).abs()).collect();
-    let (_, mad_ref, _) = dev.select_nth_unstable_by(mid, f32::total_cmp);
-    *mad_ref * 1.4826
 }
 
 #[cfg(test)]
@@ -309,15 +302,69 @@ mod tests {
 
         let noisy = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
             .unwrap();
-        let res = denoise_wavelets(&noisy, &DenoiseConfig::default());
-
+    let y_out = denoise_wavelets(&noisy, &DenoiseConfig::default());
         assert!(
-            res.noise_after < res.noise_before * 0.65,
+            y_out.noise_after < y_out.noise_before * 0.65,
             "before={} after={}",
-            res.noise_before,
-            res.noise_after
+            y_out.noise_before,
+            y_out.noise_after
         );
         // Bright nebula center stays bright.
-        assert!(res.image.sample_pixel(64, 64).unwrap()[0] > 0.30);
+        assert!(y_out.image.sample_pixel(64, 64).unwrap()[0] > 0.30);
+
+        let disabled = DenoiseConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let noop = denoise_wavelets(&noisy, &disabled);
+        assert_eq!(noop.image.r, noisy.r);
+        assert_eq!(noop.image.g, noisy.g);
+        assert_eq!(noop.image.b, noisy.b);
+    }
+
+    #[test]
+    fn coarse_chroma_scale_and_shadow_boost_smooth_color_blotches() {
+        let w = 128_u32;
+        let h = 128_u32;
+        let n = (w * h) as usize;
+        let mut r = vec![0.04_f32; n];
+        let mut g = vec![0.04_f32; n];
+        let mut b = vec![0.04_f32; n];
+
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                // Broad ~10px chromatic blotch pattern in shadows + centered nebula.
+                let blotch = (((x as f32 * 0.45).sin()) * ((y as f32 * 0.45).cos())) * 0.025;
+                let dx = x as f32 - 64.0;
+                let dy = y as f32 - 64.0;
+                let neb = 0.35 * (-(dx * dx + dy * dy) / (2.0 * 16.0 * 16.0)).exp();
+                let i = y * w as usize + x;
+                r[i] = (0.04 + neb + blotch).clamp(0.0, 1.0);
+                g[i] = (0.04 + neb - blotch * 0.8).clamp(0.0, 1.0);
+                b[i] = (0.04 + neb + blotch * 1.1).clamp(0.0, 1.0);
+            }
+        }
+        let blotchy = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default()).unwrap();
+        let cfg = DenoiseConfig {
+            enabled: true,
+            strength: 0.80,
+            luma_strength: 0.70,
+            chroma_strength: 1.35,
+            detail_preserve: 0.50,
+            chroma_coarse_scale: true,
+            shadow_boost: 0.75,
+            ..Default::default()
+        };
+        let res = denoise_wavelets(&blotchy, &cfg);
+        assert!(res.noise_after < res.noise_before * 0.55);
+        // Shadow chroma spread shrinks significantly.
+        let spread_in: f32 = (0..32)
+            .map(|x| (blotchy.r[10 * 128 + x] - blotchy.b[10 * 128 + x]).abs())
+            .sum();
+        let spread_out: f32 = (0..32)
+            .map(|x| (res.image.r[10 * 128 + x] - res.image.b[10 * 128 + x]).abs())
+            .sum();
+        assert!(spread_out < spread_in * 0.65, "spread {spread_in} -> {spread_out}");
+        assert!(res.image.sample_pixel(64, 64).unwrap()[0] > 0.32);
     }
 }

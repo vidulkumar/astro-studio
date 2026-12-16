@@ -2,7 +2,7 @@ use crate::image::AstroImage;
 
 const MAX_STAT_SAMPLES: usize = 262_144;
 /// Converts sample median absolute deviation to Gaussian-equivalent sigma.
-const MAD_SCALE: f32 = 1.4826;
+pub const MAD_SCALE: f32 = 1.4826;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ChannelStats {
@@ -17,6 +17,53 @@ pub struct ImageStats {
     pub channels: [ChannelStats; 3],
     pub histogram: [[u32; 256]; 3],
     pub sample_count: usize,
+}
+
+/// Computes the sample median in place via O(n) selection.
+pub fn median_in_place(vals: &mut [f32]) -> f32 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    let mid = vals.len() / 2;
+    let (_, med, _) = vals.select_nth_unstable_by(mid, f32::total_cmp);
+    *med
+}
+
+/// Computes median over finite strided samples capped at `max_samples`.
+pub fn strided_median(vals: &[f32], max_samples: usize) -> f32 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    let stride = (vals.len() / max_samples.max(1)).max(1);
+    let mut sample: Vec<f32> = vals
+        .iter()
+        .step_by(stride)
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
+    median_in_place(&mut sample)
+}
+
+/// Computes Gaussian-scaled MAD (`1.4826 * median(|x - median(x)|)`) over strided finite samples.
+pub fn strided_mad(vals: &[f32], max_samples: usize) -> f32 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    let stride = (vals.len() / max_samples.max(1)).max(1);
+    let mut sample: Vec<f32> = vals
+        .iter()
+        .step_by(stride)
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
+    if sample.is_empty() {
+        return 0.0;
+    }
+    let med = median_in_place(&mut sample);
+    for v in &mut sample {
+        *v = (*v - med).abs();
+    }
+    median_in_place(&mut sample) * MAD_SCALE
 }
 
 fn channel_stats(plane: &[f32], stride: usize) -> (ChannelStats, [u32; 256], usize) {
@@ -46,13 +93,11 @@ fn channel_stats(plane: &[f32], stride: usize) -> (ChannelStats, [u32; 256], usi
     }
 
     let count = samples.len();
-    let mid = count / 2;
-    let (_, median_ref, _) = samples.select_nth_unstable_by(mid, f32::total_cmp);
-    let median = *median_ref;
-
-    let mut deviations: Vec<f32> = samples.iter().map(|&v| (v - median).abs()).collect();
-    let (_, mad_ref, _) = deviations.select_nth_unstable_by(mid, f32::total_cmp);
-    let mad = *mad_ref * MAD_SCALE;
+    let median = median_in_place(&mut samples);
+    for v in &mut samples {
+        *v = (*v - median).abs();
+    }
+    let mad = median_in_place(&mut samples) * MAD_SCALE;
 
     (
         ChannelStats {

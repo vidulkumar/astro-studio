@@ -1,8 +1,11 @@
-use astro_core::{CropRotateConfig, FinalAdjustConfig, ScnrChannel, ScnrConfig, ScnrMethod, VibranceConfig};
+use astro_core::{
+    CropRotateConfig, FinalAdjustConfig, PipelineStep, ScnrChannel, ScnrConfig, ScnrMethod,
+    VibranceConfig,
+};
 use egui::RichText;
 
 use crate::curve_widget::draw_curve_editor;
-use crate::export::ExportFormat;
+use crate::export::render_export_buttons;
 use crate::state::AstroStudioApp;
 
 fn handle_gpu_slider(resp: &egui::Response, live_changed: &mut bool, commit_dag: &mut bool) {
@@ -14,14 +17,11 @@ fn handle_gpu_slider(resp: &egui::Response, live_changed: &mut bool, commit_dag:
     }
 }
 
-pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let mut live_changed = false;
     let mut commit_dag = false;
     let vib = &mut app.params.vibrance;
 
-    let chk = ui.checkbox(&mut vib.enabled, "Enable Adaptive Vibrance");
-    app.ui_probe.record_rect("step_enable_chk", chk.rect);
-    commit_dag |= chk.changed();
     commit_dag |= ui.checkbox(&mut vib.protect_shadows, "Protect Dark Sky Shadows").changed();
 
     handle_gpu_slider(
@@ -46,24 +46,25 @@ pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     );
 
     if ui.button("Reset Vibrance").clicked() {
-        *vib = VibranceConfig::default();
+        let enabled = vib.enabled;
+        *vib = VibranceConfig {
+            enabled,
+            ..Default::default()
+        };
         commit_dag = true;
     }
-    if commit_dag {
-        app.refresh_active_stage(true);
+    if live_changed {
+        app.mark_step_edited(PipelineStep::Vibrance);
     }
-    let _ = live_changed;
+    commit_dag
 }
 
-pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut live_changed = false;
     let mut commit_dag = false;
     let scnr = &mut app.params.scnr;
 
-    let chk = ui.checkbox(&mut scnr.enabled, "Enable SCNR");
-    app.ui_probe.record_rect("step_enable_chk", chk.rect);
-    commit_dag |= chk.changed();
     commit_dag |= ui.checkbox(&mut scnr.preserve_lightness, "Preserve Lightness").changed();
 
     let mut ch = scnr.channel;
@@ -99,14 +100,16 @@ pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     );
 
     if ui.button("Reset SCNR").clicked() {
-        *scnr = ScnrConfig::default();
+        let enabled = scnr.enabled;
+        *scnr = ScnrConfig {
+            enabled,
+            ..Default::default()
+        };
         commit_dag = true;
     }
-    if commit_dag {
-        app.refresh_active_stage(true);
-    }
 
-    if let Some(dag) = &app.proxy_dag
+    if scnr.enabled
+        && let Some(dag) = &app.proxy_dag
         && let Some(res) = dag.scnr_result()
     {
         ui.add_space(6.0);
@@ -120,16 +123,16 @@ pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             .color(theme.success),
         );
     }
+    if live_changed {
+        app.mark_step_edited(PipelineStep::ColourNeutralization);
+    }
+    commit_dag
 }
 
-pub fn render_final_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn render_final_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
     let theme = app.theme();
     let mut lut_dirty = false;
     let mut commit_dag = false;
-
-    let fa_chk = ui.checkbox(&mut app.params.final_adjust.enabled, "Enable Curves & Levels");
-    app.ui_probe.record_rect("step_enable_chk", fa_chk.rect);
-    commit_dag |= fa_chk.changed();
 
     let stats_ref = app.active_stats.as_ref();
     if draw_curve_editor(
@@ -187,7 +190,11 @@ pub fn render_final_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
             commit_dag = true;
         }
         if ui.button("Reset Final").clicked() {
-            *fa = FinalAdjustConfig::default();
+            let enabled = fa.enabled;
+            *fa = FinalAdjustConfig {
+                enabled,
+                ..Default::default()
+            };
             lut_dirty = true;
             commit_dag = true;
         }
@@ -199,26 +206,13 @@ pub fn render_final_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
 
     ui.separator();
     ui.label(RichText::new("Export Full Resolution").small().strong().color(theme.text_secondary));
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("16-bit TIFF").clicked() {
-            app.export_current_full_res(ExportFormat::Tiff16, ctx);
-        }
-        if ui.button("16-bit PNG").clicked() {
-            app.export_current_full_res(ExportFormat::Png16, ctx);
-        }
-        if ui.button("32-bit XISF").clicked() {
-            app.export_current_full_res(ExportFormat::Xisf32, ctx);
-        }
-        if ui.button("JPEG 95%").clicked() {
-            app.export_current_full_res(ExportFormat::Jpeg8, ctx);
-        }
-    });
+    render_export_buttons(app, ui, ctx);
 
+    if lut_dirty || live_levels {
+        app.mark_step_edited(PipelineStep::FinalAdjustment);
+    }
     if lut_dirty {
         app.rebuild_curve_lut();
     }
-    if commit_dag {
-        app.refresh_active_stage(true);
-    }
-    let _ = live_levels;
+    commit_dag
 }

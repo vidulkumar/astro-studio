@@ -1,71 +1,7 @@
-use astro_core::{PipelineStep, SampleTarget};
+use astro_core::{PipelineStep, SampleTarget, step_guide};
 use egui::{RichText, Sense, Vec2};
 
 use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
-
-struct JourneyCardMeta {
-    step: PipelineStep,
-    subtitle: &'static str,
-}
-
-const JOURNEY_CARDS: [JourneyCardMeta; 14] = [
-    JourneyCardMeta {
-        step: PipelineStep::SingleExposure,
-        subtitle: "Unstretched 16/32-bit linear sensor data — mostly near-black except star cores.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::AutoStretch,
-        subtitle: "Non-destructive GPU Screen Transfer Function revealing faint nebula & gradients.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::BackgroundExtraction,
-        subtitle: "Auto-sampled polynomial / Thin-Plate RBF surface flattens sky gradients.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::StarCorrection,
-        subtitle: "2D PSF measurement & masked directional RL correction tightening stars.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::ColourCalibration,
-        subtitle: "Equalizes sky medians and balances unsaturated star colors to natural white.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::StarRemoval,
-        subtitle: "512x512 Hann-feathered AI/wavelet starless fork into starless + stars_only branches.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::Deconvolution,
-        subtitle: "Regularized Richardson-Lucy with Moffat PSF & SNR deringing on the starless branch.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::Denoise,
-        subtitle: "4-scale À Trous wavelet shrinkage & ONNX denoise on starless luminance & chrominance.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::StretchGhs,
-        subtitle: "Generalized Hyperbolic Stretch permanently lifting linear starless data to display space.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::LocalContrast,
-        subtitle: "Multi-scale CIELAB L* CLAHE enhancing nebula filaments while guarding sky.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::StarRecomposition,
-        subtitle: "Independent Arcsinh star stretch & Screen Blend merge back into non-linear canvas.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::Vibrance,
-        subtitle: "Adaptive saturation & blue-reflection / warm-dust hue enhancement in HSL.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::ColourNeutralization,
-        subtitle: "Subtractive Chromatic Noise Reduction clamping excess residual green cast.",
-    },
-    JourneyCardMeta {
-        step: PipelineStep::FinalAdjustment,
-        subtitle: "Monotone cubic-spline RGB/L curves, levels, crop/rotate & 16-bit/JPEG export.",
-    },
-];
 
 pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -75,7 +11,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                ui.heading("Astrophotography Step-by-Step Journey");
+                ui.heading("Step-by-Step Photo Progress");
                 ui.add_space(12.0);
                 for target in SampleTarget::ALL {
                     let selected = !app.is_custom_upload && app.selected_sample == Some(target);
@@ -85,7 +21,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
             });
             ui.label(
-                RichText::new("Follow all active Phase 1-4 branching stages from raw linear FITS exposure to finished cubic-spline curves. Click any card to inspect live.")
+                RichText::new("See what every enabled stage adds from raw image to final export. Click any card to inspect live.")
                     .small()
                     .color(theme.text_secondary),
             );
@@ -93,7 +29,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             if app.full_image.is_none() {
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("No image loaded yet — return to Studio to upload a file, or pick a built-in practice target above.")
+                    RichText::new("No image loaded yet — return to Studio to open a file or pick a sample target above.")
                         .color(theme.warning),
                 );
                 ui.add_space(8.0);
@@ -114,15 +50,15 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .max(260.0);
             let inner_w = (card_outer_w - 24.0).max(220.0);
 
-            for (row_idx, row) in JOURNEY_CARDS.chunks(cols).enumerate() {
+            for (row_idx, row) in PipelineStep::ACTIVE_CURRENT.chunks(cols).enumerate() {
                 if row_idx > 0 {
                     ui.add_space(gap);
                 }
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
-                    for meta in row {
-                        if render_journey_card(app, ui, meta, inner_w) {
-                            open_step = Some(meta.step);
+                    for &step in row {
+                        if render_journey_card(app, ui, step, inner_w) {
+                            open_step = Some(step);
                         }
                     }
                 });
@@ -140,13 +76,14 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 fn render_journey_card(
     app: &AstroStudioApp,
     ui: &mut egui::Ui,
-    meta: &JourneyCardMeta,
+    step: PipelineStep,
     inner_w: f32,
 ) -> bool {
     let theme = app.theme();
-    let step = meta.step;
     let is_selected = app.active_step == step;
+    let enabled = app.params.is_step_enabled(step);
     let stroke_color = if is_selected { theme.border_active } else { theme.border_subtle };
+    let guide = step_guide(step);
 
     let mut opened = false;
     egui::Frame::group(ui.style())
@@ -162,17 +99,20 @@ fn render_journey_card(
                     ui.label(
                         RichText::new(format!("Step {}. {}", step.number(), step.name()))
                             .strong()
-                            .color(theme.text_primary),
+                            .color(if enabled { theme.text_primary } else { theme.text_muted }),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(m) = app.stage_metrics.iter().find(|m| m.step == step) {
-                            ui.label(
-                                RichText::new(&m.badge)
-                                    .small()
-                                    .monospace()
-                                    .color(theme.success),
-                            );
-                        }
+                        let badge_text = if !enabled {
+                            "Off".to_owned()
+                        } else {
+                            app.stage_metrics
+                                .iter()
+                                .find(|m| m.step == step)
+                                .map(|m| m.badge.clone())
+                                .unwrap_or_else(|| "ON".to_owned())
+                        };
+                        let col = if enabled { theme.success } else { theme.text_muted };
+                        ui.label(RichText::new(badge_text).small().monospace().color(col));
                     });
                 });
 
@@ -195,13 +135,13 @@ fn render_journey_card(
                 ui.add_space(4.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(meta.subtitle).small().color(theme.text_secondary),
+                        RichText::new(guide.goal).small().color(theme.text_secondary),
                     )
                     .wrap(),
                 );
 
                 ui.add_space(4.0);
-                if ui.button("Open in Studio ->").clicked() {
+                if ui.button("Open in Studio →").clicked() {
                     opened = true;
                 }
             });

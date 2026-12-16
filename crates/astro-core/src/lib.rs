@@ -14,7 +14,9 @@ pub mod guide;
 pub mod image;
 pub mod local_contrast;
 pub mod parallel;
+pub mod params;
 pub mod pipeline;
+pub mod presets;
 pub mod sample;
 pub mod scnr;
 pub mod star_correction;
@@ -42,6 +44,10 @@ pub use guide::{STEP_GUIDES, StepSoftwareMap, step_guide};
 pub use image::{AstroImage, BayerPattern, ColorSpace, CoreError, ImageMetadata};
 pub use local_contrast::{LocalContrastConfig, LocalContrastResult, apply_local_contrast};
 pub use pipeline::{Branch, PipelinePhase, PipelineStep};
+pub use presets::{
+    PRESETS, PresetId, ProcessingPreset, apply_preset_ghs_profile, build_preset_params,
+    preset_from_slug, preset_info,
+};
 pub use sample::{SampleTarget, generate_sample_target, generate_synthetic_nebula};
 pub use scnr::{ScnrChannel, ScnrConfig, ScnrMethod, ScnrResult, apply_scnr, apply_scnr_pixel};
 pub use star_correction::{
@@ -53,6 +59,8 @@ pub use star_recompose::{
 pub use star_removal::{
     StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,
 };
-pub use stats::{ChannelStats, ImageStats, compute_stats};
+pub use stats::{
+    ChannelStats, ImageStats, compute_stats, median_in_place, strided_mad, strided_median,
+};
 pub use stf::{StfChannelParams, StfConfig, StfParams, apply_stf_cpu, compute_auto_stf, mtf};
 pub use vibrance::{VibranceConfig, apply_vibrance, apply_vibrance_pixel};

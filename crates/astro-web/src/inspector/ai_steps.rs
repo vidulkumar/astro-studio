@@ -7,24 +7,12 @@ use egui::RichText;
 use crate::ai_bridge::{clear_cached_model, pick_and_cache_onnx_model};
 use crate::state::AstroStudioApp;
 
-pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
-    ui.label(
-        RichText::new("STEP 7 — TILED STAR REMOVAL & DAG FORK")
-            .small()
-            .strong()
-            .color(theme.text_secondary),
-    );
-    ui.add_space(4.0);
-
     {
         let cfg = &mut app.params.star_removal;
-        let chk = ui.checkbox(&mut cfg.enabled, "Enable Step 7 Starless Fork");
-        app.ui_probe.record_rect("step_enable_chk", chk.rect);
-        dirty |= chk.changed();
-
         ui.label(RichText::new("Branch View").small().color(theme.text_secondary));
         ui.horizontal_wrapped(|ui| {
             for mode in StarRemovalPreview::ALL {
@@ -66,15 +54,20 @@ pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
             .changed();
 
         if ui.button("Reset Star Removal").clicked() {
-            *cfg = StarRemovalConfig::default();
+            let enabled = cfg.enabled;
+            *cfg = StarRemovalConfig {
+                enabled,
+                ..Default::default()
+            };
             dirty = true;
         }
     }
 
-    if let Some(res) = app
-        .proxy_dag
-        .as_ref()
-        .and_then(|d| d.star_removal_result())
+    if app.params.star_removal.enabled
+        && let Some(res) = app
+            .proxy_dag
+            .as_ref()
+            .and_then(|d| d.star_removal_result())
     {
         ui.add_space(4.0);
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -107,30 +100,15 @@ pub fn render_star_removal(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &eg
         "StarNetv2 / Custom Starless ONNX",
         app.ai.starless_onnx_bytes,
     );
-
-    if dirty {
-        app.refresh_active_stage(true);
-    }
+    dirty
 }
 
-pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
-    ui.label(
-        RichText::new("STEP 9 — STARLESS WAVELET / AI DENOISE")
-            .small()
-            .strong()
-            .color(theme.text_secondary),
-    );
-    ui.add_space(4.0);
-
     {
         let cfg = &mut app.params.denoise;
-        let chk = ui.checkbox(&mut cfg.enabled, "Enable Starless Denoise");
-        app.ui_probe.record_rect("step_enable_chk", chk.rect);
-        dirty |= chk.changed();
-
         egui::ComboBox::from_id_salt("denoise_engine")
             .selected_text(cfg.engine.label())
             .show_ui(ui, |ui| {
@@ -169,14 +147,30 @@ pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::C
                     .fixed_decimals(2),
             )
             .changed();
+        dirty |= ui
+            .checkbox(&mut cfg.chroma_coarse_scale, "5-Scale Color Blotch Pass")
+            .changed();
+        dirty |= ui
+            .add(
+                egui::Slider::new(&mut cfg.shadow_boost, 0.0..=1.0)
+                    .text("Shadow Smoothing")
+                    .fixed_decimals(2),
+            )
+            .changed();
 
         if ui.button("Reset Denoise").clicked() {
-            *cfg = DenoiseConfig::default();
+            let enabled = cfg.enabled;
+            *cfg = DenoiseConfig {
+                enabled,
+                ..Default::default()
+            };
             dirty = true;
         }
     }
 
-    if let Some(res) = app.proxy_dag.as_ref().and_then(|d| d.denoise_result()) {
+    if app.params.denoise.enabled
+        && let Some(res) = app.proxy_dag.as_ref().and_then(|d| d.denoise_result())
+    {
         ui.add_space(4.0);
         let red = if res.noise_before > 1e-6 {
             ((res.noise_before - res.noise_after) / res.noise_before * 100.0).clamp(-99.0, 99.9)
@@ -186,7 +180,7 @@ pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::C
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.label(
                 RichText::new(format!(
-                    "MAD noise sigma: {:.5} -> {:.5} (-{red:.1}%)",
+                    "Noise sigma: {:.5} -> {:.5} (-{red:.1}%)",
                     res.noise_before, res.noise_after
                 ))
                 .small()
@@ -205,29 +199,15 @@ pub fn render_denoise(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::C
         "GraXpert / Custom Denoise ONNX",
         app.ai.denoise_onnx_bytes,
     );
-
-    if dirty {
-        app.refresh_active_stage(true);
-    }
+    dirty
 }
 
-pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
 
-    ui.label(
-        RichText::new("STEP 12 — STAR RECOMPOSITION (MERGE)")
-            .small()
-            .strong()
-            .color(theme.text_secondary),
-    );
-    ui.add_space(4.0);
-
     let star_removal_enabled = app.params.star_removal.enabled;
     let cfg = &mut app.params.star_recompose;
-    let chk = ui.checkbox(&mut cfg.enabled, "Merge Stretched Stars Back");
-    app.ui_probe.record_rect("step_enable_chk", chk.rect);
-    dirty |= chk.changed();
 
     ui.label(RichText::new("Blend Mode").small().color(theme.text_secondary));
     ui.horizontal_wrapped(|ui| {
@@ -277,7 +257,11 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .changed();
 
     if ui.button("Reset Recomposition").clicked() {
-        *cfg = StarRecomposeConfig::default();
+        let enabled = cfg.enabled;
+        *cfg = StarRecomposeConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
     }
 
@@ -289,10 +273,7 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .color(theme.accent),
         );
     }
-
-    if dirty {
-        app.refresh_active_stage(true);
-    }
+    dirty
 }
 
 fn render_onnx_slot_box(

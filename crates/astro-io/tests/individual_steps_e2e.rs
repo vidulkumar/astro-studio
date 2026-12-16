@@ -248,3 +248,51 @@ fn step2_stacking_placeholder_evaluates_safely() {
     assert_eq!(img.width, rho.width);
     assert_eq!(img.height, rho.height);
 }
+
+#[test]
+fn cumulative_enabled_steps_only_apply_selected_stages() {
+    let m31 = generate_sample_target(SampleTarget::AndromedaM31, 144, 96);
+
+    // 1. CleanStart: nothing in Steps 4..15 alters pixels at any step.
+    let clean = PipelineParams::clean_start(true);
+    let mut clean_dag = DagPipelineCache::new(m31.clone(), 1);
+    clean_dag.ensure_up_to(&clean, PipelineStep::FinalAdjustment);
+    for step in PipelineStep::ACTIVE_CURRENT {
+        if step.number() >= 4 {
+            let out = clean_dag.image_for_step_with_params(step, &clean);
+            assert_eq!(out.r, m31.r, "step {} mutated red in CleanStart", step.number());
+            assert_eq!(out.g, m31.g, "step {} mutated green in CleanStart", step.number());
+            assert_eq!(out.b, m31.b, "step {} mutated blue in CleanStart", step.number());
+        }
+    }
+    let metrics = clean_dag.stage_metrics(&clean);
+    for m in metrics {
+        if m.step.number() >= 4 {
+            assert_eq!(m.badge, "Off", "disabled step {} should report Off metric", m.step.number());
+        }
+    }
+
+    // 2. Enabling Step 10 alone vs Step 4 + Step 10 vs disabling Step 4 again.
+    let mut p_10 = clean.clone();
+    p_10.set_step_enabled(PipelineStep::StretchGhs, true);
+    p_10.ghs = suggest_auto_ghs(&compute_stats(&m31));
+    p_10.ghs.enabled = true;
+
+    let mut p_4_10 = p_10.clone();
+    p_4_10.set_step_enabled(PipelineStep::BackgroundExtraction, true);
+
+    let (img_10, _) = render_display_for_step(&m31, &p_10, PipelineStep::StretchGhs);
+    let (img_4_10, _) = render_display_for_step(&m31, &p_4_10, PipelineStep::StretchGhs);
+    let (mean_d, _, changed) = diff_images(&img_10, &img_4_10);
+    assert!(
+        mean_d > 0.01 && changed > 1000,
+        "enabling Step 4 before Step 10 must alter Step 10 output cleanly"
+    );
+
+    let mut p_reverted = p_4_10;
+    p_reverted.set_step_enabled(PipelineStep::BackgroundExtraction, false);
+    let (img_rev, _) = render_display_for_step(&m31, &p_reverted, PipelineStep::StretchGhs);
+    assert_eq!(img_rev.r, img_10.r);
+    assert_eq!(img_rev.g, img_10.g);
+    assert_eq!(img_rev.b, img_10.b);
+}

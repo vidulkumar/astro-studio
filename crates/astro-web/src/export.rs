@@ -1,6 +1,8 @@
 use astro_core::AstroImage;
 use astro_io::{encode_jpeg_u8, encode_png_u16, encode_tiff_u16, encode_xisf_f32};
 
+use crate::state::AstroStudioApp;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
     Tiff16,
@@ -10,6 +12,26 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
+    pub const ALL: [Self; 4] = [Self::Tiff16, Self::Png16, Self::Xisf32, Self::Jpeg8];
+
+    pub const fn menu_label(self) -> &'static str {
+        match self {
+            Self::Tiff16 => "16-bit TIFF (Full Res)",
+            Self::Png16 => "16-bit PNG (Full Res)",
+            Self::Xisf32 => "32-bit Float XISF",
+            Self::Jpeg8 => "8-bit JPEG (95%)",
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Tiff16 => "16-bit TIFF",
+            Self::Png16 => "16-bit PNG",
+            Self::Xisf32 => "32-bit XISF",
+            Self::Jpeg8 => "JPEG 95%",
+        }
+    }
+
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Tiff16 => "tiff",
@@ -27,6 +49,27 @@ impl ExportFormat {
             Self::Jpeg8 => "image/jpeg",
         }
     }
+}
+
+pub fn render_export_menu(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    ui.menu_button("Export", |ui| {
+        for fmt in ExportFormat::ALL {
+            if ui.button(fmt.menu_label()).clicked() {
+                app.export_current_full_res(fmt, ctx);
+                ui.close();
+            }
+        }
+    });
+}
+
+pub fn render_export_buttons(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+    ui.horizontal_wrapped(|ui| {
+        for fmt in ExportFormat::ALL {
+            if ui.button(fmt.short_label()).clicked() {
+                app.export_current_full_res(fmt, ctx);
+            }
+        }
+    });
 }
 
 pub fn export_image(image: &AstroImage, base_name: &str, format: ExportFormat) -> Result<String, String> {

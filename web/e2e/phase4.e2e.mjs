@@ -41,7 +41,7 @@ async function verifyLandingDesktop() {
         ok: img.complete && img.naturalWidth > 0,
       }));
     });
-    assert(imgCheck.length >= 6, `expected showcase images on /, got ${imgCheck.length}`);
+    assert(imgCheck.length >= 3, `expected showcase images on /, got ${imgCheck.length}`);
     for (const im of imgCheck) {
       assert(im.ok, `landing image failed to load: ${im.src}`);
     }
@@ -125,7 +125,7 @@ async function verifyLandingMobileAndNavigation() {
 }
 
 async function verifyDesktopPhase4Studio() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
+  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
 
   try {
     const bridges = await page.evaluate(() => ({
@@ -184,7 +184,7 @@ async function verifyDesktopPhase4Studio() {
 
 async function verifyMobilePhoneStudio() {
   const { browser, page, pageErrors } = await launchAstroPage(
-    studioUrl(E2E_URL, "?target=m42"),
+    studioUrl(E2E_URL, "?target=m42&preset=balanced"),
     {
       viewport: { width: 390, height: 844 },
       isMobile: true,

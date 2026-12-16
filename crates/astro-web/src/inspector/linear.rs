@@ -8,7 +8,7 @@ use crate::file_dialog::trigger_open_file_dialog;
 use crate::state::AstroStudioApp;
 use crate::widgets::draw_histogram;
 
-pub fn render_single_exposure(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
+pub fn render_single_exposure(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) -> bool {
     let theme = app.theme();
     egui::Frame::group(ui.style())
         .fill(theme.bg_card)
@@ -59,26 +59,14 @@ pub fn render_single_exposure(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: 
     }
 
     ui.add_space(6.0);
-    render_stf(app, ui);
+    render_stf(app, ui)
 }
 
-pub fn render_stf(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_stf(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
-    ui.label(
-        RichText::new("STEP 3 — AUTO STRETCH (STF)")
-            .small()
-            .strong()
-            .color(theme.text_secondary),
-    );
-    ui.add_space(4.0);
-
     let mut dirty = false;
-    ui.horizontal(|ui| {
-        let chk = ui.checkbox(&mut app.params.stf.enabled, "Enable STF (View Only)");
-        app.ui_probe.record_rect("step_enable_chk", chk.rect);
-        dirty |= chk.changed();
-        dirty |= ui.checkbox(&mut app.params.stf.linked, "Linked RGB").changed();
-    });
+
+    dirty |= ui.checkbox(&mut app.params.stf.linked, "Linked RGB Channels").changed();
 
     dirty |= ui
         .add(
@@ -96,11 +84,12 @@ pub fn render_stf(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .changed();
 
     if ui.button("Reset STF Defaults").clicked() {
-        app.params.stf = StfConfig::default();
+        let enabled = app.params.stf.enabled;
+        app.params.stf = StfConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
-    }
-    if dirty {
-        app.refresh_active_stage(true);
     }
 
     ui.add_space(6.0);
@@ -133,28 +122,23 @@ pub fn render_stf(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             );
         }
     }
+    dirty
 }
 
-pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
     let bg = &mut app.params.background;
 
-    ui.horizontal(|ui| {
-        let chk = ui.checkbox(&mut bg.enabled, "Enable Extraction");
-        app.ui_probe.record_rect("step_enable_chk", chk.rect);
-        dirty |= chk.changed();
-        dirty |= ui.checkbox(&mut bg.show_model_only, "Show Model").changed();
-    });
-    ui.horizontal(|ui| {
+    dirty |= ui.checkbox(&mut bg.show_model_only, "Show Sky Glow Model Only").changed();
+
+    ui.horizontal_wrapped(|ui| {
         ui.label("Mode:");
-        if ui.selectable_label(bg.mode == BackgroundMode::Subtraction, "Subtract").clicked() {
-            bg.mode = BackgroundMode::Subtraction;
-            dirty = true;
-        }
-        if ui.selectable_label(bg.mode == BackgroundMode::Division, "Divide").clicked() {
-            bg.mode = BackgroundMode::Division;
-            dirty = true;
+        for mode in BackgroundMode::ALL {
+            if ui.selectable_label(bg.mode == mode, mode.label()).clicked() {
+                bg.mode = mode;
+                dirty = true;
+            }
         }
     });
 
@@ -171,6 +155,25 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         dirty = true;
     }
 
+    ui.horizontal(|ui| {
+        dirty |= ui
+            .checkbox(&mut bg.edge_boost, "Edge Ring (Side LP)")
+            .changed();
+    });
+    dirty |= ui
+        .add(
+            egui::Slider::new(&mut bg.center_protect, 0.0..=0.50)
+                .text("Protect Center")
+                .fixed_decimals(2),
+        )
+        .changed();
+    dirty |= ui
+        .add(
+            egui::Slider::new(&mut bg.shadow_headroom, 0.005..=0.06)
+                .text("Shadow Floor")
+                .fixed_decimals(3),
+        )
+        .changed();
     dirty |= ui.add(egui::Slider::new(&mut bg.grid_cols, 4..=14).text("Grid Cols")).changed();
     dirty |= ui.add(egui::Slider::new(&mut bg.grid_rows, 3..=12).text("Grid Rows")).changed();
     dirty |= ui
@@ -187,7 +190,11 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             dirty = true;
         }
         if ui.button("Reset BG").clicked() {
-            *bg = BackgroundConfig::default();
+            let enabled = bg.enabled;
+            *bg = BackgroundConfig {
+                enabled,
+                ..Default::default()
+            };
             dirty = true;
         }
     });
@@ -196,11 +203,9 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             .small()
             .color(theme.accent),
     );
-    if dirty {
-        app.refresh_active_stage(true);
-    }
 
-    if let Some(dag) = &app.proxy_dag
+    if bg.enabled
+        && let Some(dag) = &app.proxy_dag
         && let Some(res) = dag.background_result()
     {
         let active_n = res.samples.iter().filter(|s| !s.rejected).count();
@@ -219,16 +224,14 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .color(theme.success),
         );
     }
+    dirty
 }
 
-pub fn render_star_correction(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_star_correction(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
     let sc = &mut app.params.star_correction;
 
-    let sc_chk = ui.checkbox(&mut sc.enabled, "Enable Star PSF Correction");
-    app.ui_probe.record_rect("step_enable_chk", sc_chk.rect);
-    dirty |= sc_chk.changed();
     dirty |= ui
         .add(egui::Slider::new(&mut sc.threshold_sigma, 3.0..=12.0).text("Detect σ").fixed_decimals(1))
         .changed();
@@ -247,14 +250,16 @@ pub fn render_star_correction(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .changed();
 
     if ui.button("Reset Star PSF").clicked() {
-        *sc = StarCorrectionConfig::default();
+        let enabled = sc.enabled;
+        *sc = StarCorrectionConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
     }
-    if dirty {
-        app.refresh_active_stage(true);
-    }
 
-    if let Some(dag) = &app.proxy_dag
+    if sc.enabled
+        && let Some(dag) = &app.proxy_dag
         && let Some(res) = dag.star_correction_result()
     {
         ui.add_space(6.0);
@@ -272,16 +277,14 @@ pub fn render_star_correction(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .color(theme.accent),
         );
     }
+    dirty
 }
 
-pub fn render_color_cal(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_color_cal(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
     let cc = &mut app.params.color_cal;
 
-    let cc_chk = ui.checkbox(&mut cc.enabled, "Enable Colour Calibration");
-    app.ui_probe.record_rect("step_enable_chk", cc_chk.rect);
-    dirty |= cc_chk.changed();
     dirty |= ui.checkbox(&mut cc.neutralize_background, "Background Neutralization").changed();
     dirty |= ui.checkbox(&mut cc.white_balance_stars, "Star White-Reference Balance").changed();
     dirty |= ui
@@ -297,14 +300,16 @@ pub fn render_color_cal(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             .changed();
     }
     if ui.button("Reset Calibration").clicked() {
-        *cc = ColorCalConfig::default();
+        let enabled = cc.enabled;
+        *cc = ColorCalConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
     }
-    if dirty {
-        app.refresh_active_stage(true);
-    }
 
-    if let Some(dag) = &app.proxy_dag
+    if cc.enabled
+        && let Some(dag) = &app.proxy_dag
         && let Some(res) = dag.color_cal_result()
     {
         ui.add_space(6.0);
@@ -334,19 +339,15 @@ pub fn render_color_cal(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             .small()
             .color(theme.text_muted),
     );
+    dirty
 }
 
-pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
+pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui) -> bool {
     let theme = app.theme();
     let mut dirty = false;
     let dec = &mut app.params.deconvolution;
 
-    ui.horizontal(|ui| {
-        let dec_chk = ui.checkbox(&mut dec.enabled, "Enable RL Deconvolution");
-        app.ui_probe.record_rect("step_enable_chk", dec_chk.rect);
-        dirty |= dec_chk.changed();
-        dirty |= ui.checkbox(&mut dec.luminance_only, "Luminance Only").changed();
-    });
+    dirty |= ui.checkbox(&mut dec.luminance_only, "Luminance Only").changed();
     dirty |= ui
         .add(egui::Slider::new(&mut dec.psf_sigma, 0.6..=3.0).text("PSF Sigma").fixed_decimals(2))
         .changed();
@@ -365,14 +366,16 @@ pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .changed();
 
     if ui.button("Reset Deconvolution").clicked() {
-        *dec = DeconvolutionConfig::default();
+        let enabled = dec.enabled;
+        *dec = DeconvolutionConfig {
+            enabled,
+            ..Default::default()
+        };
         dirty = true;
     }
-    if dirty {
-        app.refresh_active_stage(true);
-    }
 
-    if let Some(dag) = &app.proxy_dag
+    if dec.enabled
+        && let Some(dag) = &app.proxy_dag
         && let Some(res) = dag.deconvolution_result()
     {
         let gain = if res.sharpness_before > 1e-6 {
@@ -388,4 +391,5 @@ pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .color(theme.success),
         );
     }
+    dirty
 }

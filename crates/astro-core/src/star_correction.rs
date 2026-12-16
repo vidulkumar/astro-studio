@@ -56,6 +56,18 @@ pub struct StarCorrectionResult {
 pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrectionResult {
     let w = img.width as usize;
     let h = img.height as usize;
+    if !cfg.enabled || (cfg.strength <= 1e-4 && cfg.star_reduction <= 1e-4) || w < 8 || h < 8 {
+        return StarCorrectionResult {
+            image: img.clone(),
+            stars_detected: 0,
+            fwhm_before: 0.0,
+            fwhm_after: 0.0,
+            elongation_before: 1.0,
+            elongation_after: 1.0,
+            stars: Vec::new(),
+        };
+    }
+
     let lum: Vec<f32> = (0..img.pixel_count())
         .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
         .collect();
@@ -77,10 +89,10 @@ pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrec
     let stars_before = detect_stars(&lum, w, h, thresh, 80);
     let (fwhm_before, elongation_before) = mean_psf_metrics(&stars_before);
 
-    if !cfg.enabled || stars_before.is_empty() || (cfg.strength <= 1e-4 && cfg.star_reduction <= 1e-4) {
+    if stars_before.is_empty() {
         return StarCorrectionResult {
             image: img.clone(),
-            stars_detected: stars_before.len(),
+            stars_detected: 0,
             fwhm_before,
             fwhm_after: fwhm_before,
             elongation_before,

@@ -111,14 +111,17 @@ async function verifyLandingAndGuidesDesktop() {
     // Community Troubleshooter filters + Toolkit resources.
     await page.locator("#troubleshoot").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
+    const popularIssues = await page.locator(".issue-card:not(.is-hidden)").count();
+    assert(popularIssues === 4, `expected 4 default popular issues, got ${popularIssues}`);
+    await page.click('.issue-filter[data-issue-cat="all"]');
     const totalIssues = await page.locator(".issue-card:not(.is-hidden)").count();
-    assert(totalIssues === 11, `expected 11 community issues, got ${totalIssues}`);
+    assert(totalIssues === 11, `expected 11 total issues, got ${totalIssues}`);
 
     saveShot(OUT_DIR, "ux_03a_home_troubleshoot.png", await page.screenshot());
     await page.click('.issue-filter[data-issue-cat="gradient"]');
     const gradIssues = await page.locator(".issue-card:not(.is-hidden)").count();
     assert(gradIssues === 2, `expected 2 gradient issues, got ${gradIssues}`);
-    await page.click('.issue-filter[data-issue-cat="all"]');
+    await page.click('.issue-filter[data-issue-cat="popular"]');
 
     await page.locator("#resources").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);

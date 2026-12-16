@@ -127,7 +127,11 @@ fn draw_filmstrip_card(app: &AstroStudioApp, ui: &mut egui::Ui, step: PipelineSt
         .find(|m| m.step == step)
         .map(|m| m.badge.as_str())
         .unwrap_or(if step.is_active_current() { "Ready" } else { "Planned" });
-    let metric_color = if step.is_active_current() { theme.success } else { theme.text_muted };
+    let metric_color = if !step.is_active_current() || metric == "Off" {
+        theme.text_muted
+    } else {
+        theme.success
+    };
     painter.text(
         egui::Pos2::new(rect.left() + 5.0, rect.top() + 70.0),
         egui::Align2::LEFT_TOP,

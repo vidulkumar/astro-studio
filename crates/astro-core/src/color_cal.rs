@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use crate::color_space::rec709_luma;
 use crate::image::AstroImage;
-use crate::stats::compute_stats;
+use crate::stats::{compute_stats, median_in_place};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColorCalConfig {
@@ -59,11 +60,11 @@ fn roi_medians(img: &AstroImage, roi: [f32; 4]) -> [f32; 3] {
     if rs.is_empty() {
         return [0.0; 3];
     }
-    let mid = rs.len() / 2;
-    let mr = *rs.select_nth_unstable_by(mid, f32::total_cmp).1;
-    let mg = *gs.select_nth_unstable_by(mid, f32::total_cmp).1;
-    let mb = *bs.select_nth_unstable_by(mid, f32::total_cmp).1;
-    [mr, mg, mb]
+    [
+        median_in_place(&mut rs),
+        median_in_place(&mut gs),
+        median_in_place(&mut bs),
+    ]
 }
 
 /// Runs Step 6 Colour Calibration: sky median neutralization + unsaturated star white balancing.
@@ -112,7 +113,7 @@ pub fn calibrate_colors(img: &AstroImage, cfg: &ColorCalConfig) -> ColorCalResul
             let rv = (img.r[i] + bg_offsets[0]).max(0.0);
             let gv = (img.g[i] + bg_offsets[1]).max(0.0);
             let bv = (img.b[i] + bg_offsets[2]).max(0.0);
-            let luma = 0.2126 * rv + 0.7152 * gv + 0.0722 * bv;
+            let luma = rec709_luma([rv, gv, bv]);
             let peak = rv.max(gv).max(bv);
             if luma > star_thresh && peak < cfg.saturation_ceiling {
                 star_sums[0] += (rv - target_bg).max(0.0) as f64;

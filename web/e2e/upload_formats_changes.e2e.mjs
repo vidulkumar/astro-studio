@@ -595,7 +595,13 @@ async function verifyDesktopMultiFormatUploadsAndEdits() {
     const largeDng = buildTiled12BitLjpegDng(1024, 768, 128, 128);
     const ljpegObs = await dropAndWaitReady(page, "tiled_12bit_ljpeg.dng", largeDng);
     const loadingTicks = ljpegObs.filter((o) => o.state === "loading");
-    console.log(`tiled_12bit_ljpeg.dng (${(largeDng.length / 1024).toFixed(0)} KB): loadingTicks=${loadingTicks.length}`);
+    const cleanInit = await page.evaluate(() => ({
+      enabledCount: window.__astroUi?.enabledCount,
+      s4: window.__astroUi?.enabled?.["4"],
+      s10: window.__astroUi?.enabled?.["10"],
+    }));
+    console.log(`tiled_12bit_ljpeg.dng (${(largeDng.length / 1024).toFixed(0)} KB): loadingTicks=${loadingTicks.length}, cleanInit=${JSON.stringify(cleanInit)}`);
+    assert(cleanInit.enabledCount === 0 && !cleanInit.s4 && !cleanInit.s10, `Expected Clean Start on upload: ${JSON.stringify(cleanInit)}`);
 
     const shotDngLoaded = await page.screenshot();
     saveShot(OUT_DIR, "upload_05_dng_ljpeg_loaded.png", shotDngLoaded);
@@ -639,13 +645,14 @@ async function verifyDesktopMultiFormatUploadsAndEdits() {
       );
       await clickRect(page, "sidebar_step_15");
       await page.waitForTimeout(300);
-      const shotOn = await page.screenshot();
-      await clickRect(page, "sidebar_chk_10");
-      await page.waitForTimeout(300);
       const shotOff = await page.screenshot();
-      const editDiff = cropMeanAbsDiff(shotOn, shotOff, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
-      console.log(`Format ${name}: topR-B=${(top.meanR - top.meanB).toFixed(1)}, botB-R=${(bot.meanB - bot.meanR).toFixed(1)}, ghsToggleDiff=${editDiff.toFixed(2)}`);
-      assert(editDiff > 2.5, `${name}: toggling Step 10 GHS did not visibly update canvas (diff=${editDiff})`);
+      await clickRect(page, "sidebar_chk_10");
+      await page.waitForTimeout(350);
+      const ghsEnabled = await page.evaluate(() => window.__astroUi?.enabled?.["10"]);
+      const shotOn = await page.screenshot();
+      const editDiff = cropMeanAbsDiff(shotOff, shotOn, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
+      console.log(`Format ${name}: topR-B=${(top.meanR - top.meanB).toFixed(1)}, botB-R=${(bot.meanB - bot.meanR).toFixed(1)}, ghs=${ghsEnabled}, ghsToggleDiff=${editDiff.toFixed(2)}`);
+      assert(ghsEnabled === true && editDiff > 2.5, `${name}: enabling Step 10 GHS did not visibly update canvas (diff=${editDiff})`);
     }
     assert(pageErrors.length === 0, `Desktop multi-format pageErrors: ${pageErrors.join("; ")}`);
   } finally {
@@ -707,7 +714,23 @@ async function verifyMobileDngAndEdits() {
     );
     await tapRect(page, "mobile_step_4");
     await tapRect(page, "mobile_chk_4");
-    for (let guard = 0; guard < 15; guard++) {
+    for (let guard = 0; guard < 10; guard++) {
+      const curStep = await page.evaluate(() => window.__astroUi?.activeStep);
+      if (curStep === 10) break;
+      await tapRect(page, "mobile_next");
+    }
+    await page.waitForFunction(
+      () => Array.isArray(window.__astroUi?.rects?.mobile_step_toggle),
+      undefined,
+      { timeout: 5000 },
+    );
+    await tapRect(page, "mobile_step_toggle");
+    await page.waitForFunction(
+      () => window.__astroUi?.enabled?.["10"] === true,
+      undefined,
+      { timeout: 6000 },
+    );
+    for (let guard = 0; guard < 10; guard++) {
       const curStep = await page.evaluate(() => window.__astroUi?.activeStep);
       if (curStep === 15) break;
       await tapRect(page, "mobile_next");

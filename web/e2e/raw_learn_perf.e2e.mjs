@@ -54,6 +54,7 @@ async function verifyLandingDesktop() {
     // Restore default OSC Emission City showcase state for clean screenshot
     await page.click('[data-adv-group="cam"][data-adv-val="osc"]');
     await page.click('[data-adv-group="sky"][data-adv-val="city"]');
+    await page.click("#filter_details summary");
     await page.waitForTimeout(450);
 
     const svgBox = await page.locator(".spectrum-svg").boundingBox();

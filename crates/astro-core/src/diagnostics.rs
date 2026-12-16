@@ -1,9 +1,11 @@
 //! Deterministic, non-AI image diagnostics built purely from planar pixel statistics,
 //! spatial sky quartiles, clipping fractions, and neighborhood residuals.
 
+use crate::color_space::rec709_luma;
 use crate::image::{AstroImage, BayerPattern, ColorSpace};
 use crate::pipeline::PipelineStep;
-use crate::stats::ImageStats;
+use crate::presets::PresetId;
+use crate::stats::{ImageStats, median_in_place};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticSeverity {
@@ -32,9 +34,10 @@ pub struct ImageDiagnostic {
     pub fix_step: Option<PipelineStep>,
     pub fix_action: &'static str,
     pub capture_tip: &'static str,
+    pub recommended_preset: Option<PresetId>,
 }
 
-/// Inspects linear/non-linear image statistics using deterministic math only (no AI).
+/// Inspects pixel statistics across the frame to highlight sky glow, color casts, clipping, and noise.
 pub fn diagnose_image(image: &AstroImage, stats: &ImageStats) -> Vec<ImageDiagnostic> {
     let mut findings = Vec::new();
     let n = image.pixel_count();
@@ -58,13 +61,14 @@ pub fn diagnose_image(image: &AstroImage, stats: &ImageStats) -> Vec<ImageDiagno
     if findings.is_empty() {
         findings.push(ImageDiagnostic {
             id: "clean-baseline",
-            title: "Balanced linear baseline".to_owned(),
+            title: "Even linear starting frame".to_owned(),
             severity: DiagnosticSeverity::Info,
             measured: format!("Med R/G/B [{r_med:.4}, {g_med:.4}, {b_med:.4}], MAD {avg_mad:.4}"),
-            cause: "Background medians are balanced, clipping is minimal, and corners are even.",
+            cause: "Background sky is fairly even, highlights are safe, and channels are close.",
             fix_step: Some(PipelineStep::BackgroundExtraction),
-            fix_action: "Proceed sequentially from Step 4 Background Extraction to Step 15 Curves.",
-            capture_tip: "Calibration frames and exposure dynamic range look well-matched.",
+            fix_action: "Try turning on Step 04 Background Extraction or apply the Dark Sky preset.",
+            capture_tip: "Exposure dynamic range and calibration frames look healthy.",
+            recommended_preset: Some(PresetId::BalancedDeepSky),
         });
     }
 
@@ -116,10 +120,11 @@ fn check_un_debayered_mosaic(image: &AstroImage, findings: &mut Vec<ImageDiagnos
             title: "Possible un-debayered Bayer mosaic (checkerboard)".to_owned(),
             severity: DiagnosticSeverity::Action,
             measured: format!("1-px checkerboard delta {d1:.4} vs 2-px delta {d2:.4}"),
-            cause: "A 2D FITS/TIFF frame looks monochrome because no BAYERPAT header was embedded.",
+            cause: "A single-channel FITS/TIFF file was opened without a Bayer pattern tag.",
             fix_step: Some(PipelineStep::SingleExposure),
-            fix_action: "Select RGGB, BGGR, GRBG, or GBRG in the Step 1 Bayer CFA dropdown.",
-            capture_tip: "Ensure your capture software writes the BAYERPAT keyword into FITS headers.",
+            fix_action: "Choose RGGB, BGGR, GRBG, or GBRG under Bayer CFA in Step 1.",
+            capture_tip: "Turn on BAYERPAT header writing in your capture app if available.",
+            recommended_preset: None,
         });
     }
 }
@@ -130,13 +135,14 @@ fn check_green_cast(r_med: f32, g_med: f32, b_med: f32, findings: &mut Vec<Image
     if excess > 0.004 && g_med > rb_avg * 1.07 {
         findings.push(ImageDiagnostic {
             id: "green-cast",
-            title: "Green Bayer cast in background sky".to_owned(),
+            title: "Green tint in the sky background".to_owned(),
             severity: DiagnosticSeverity::Warning,
             measured: format!("G med {g_med:.4} vs R/B avg {rb_avg:.4} (+{excess:.4})"),
-            cause: "One-shot color RGGB sensors have 2x green photosites, shifting uncalibrated sky green.",
-            fix_step: Some(PipelineStep::ColourNeutralization),
-            fix_action: "Run Step 6 Colour Calibration in linear space, then finish with Step 14 SCNR (Green).",
-            capture_tip: "Normal for raw OSC frames; keep STF 'Linked RGB' disabled during linear inspection.",
+            cause: "Color camera sensors have twice as many green pixels as red or blue.",
+            fix_step: Some(PipelineStep::ColourCalibration),
+            fix_action: "Enable Step 6 Color Calibration, and turn on Step 14 SCNR if any green remains.",
+            capture_tip: "Normal on raw color camera frames; keep STF Linked RGB off while inspecting.",
+            recommended_preset: Some(PresetId::BalancedDeepSky),
         });
     }
 }
@@ -149,20 +155,25 @@ fn check_sky_tint(r_med: f32, b_med: f32, avg_med: f32, findings: &mut Vec<Image
         findings.push(ImageDiagnostic {
             id: "sky-tint",
             title: if warmer {
-                "Warm light-pollution / sky color cast".to_owned()
+                "Warm streetlight / sky glow tint".to_owned()
             } else {
                 "Cool blue sky / moonlight tint".to_owned()
             },
             severity: DiagnosticSeverity::Warning,
             measured: format!("R med {r_med:.4} vs B med {b_med:.4} (delta {spread:.4})"),
             cause: if warmer {
-                "Artificial streetlight glow or dual-band H-alpha bias raised red background."
+                "Streetlight haze or city sky glow lifted the red background."
             } else {
-                "Twilight scatter, moonlight, or filter bandpass shifted blue background."
+                "Moonlight, twilight, or a filter shift tinted the sky blue."
             },
             fix_step: Some(PipelineStep::ColourCalibration),
-            fix_action: "Run Step 4 Background Extraction, then enable Background Neutralization in Step 6.",
-            capture_tip: "Use a dual-band H-alpha/OIII filter under city skies on emission targets.",
+            fix_action: "Turn on Step 4 Background Extraction, then Step 6 Color Calibration.",
+            capture_tip: "On emission nebulae under city lights, a dual-band filter cuts sky glow sharply.",
+            recommended_preset: Some(if warmer {
+                PresetId::HeavyLightPollution
+            } else {
+                PresetId::BalancedDeepSky
+            }),
         });
     }
 }
@@ -192,7 +203,7 @@ fn check_spatial_sky_gradient(
                 let row = y * w;
                 for x in (x0..x1).step_by(stride_x) {
                     let i = row + x;
-                    let lum = 0.2126 * image.r[i] + 0.7152 * image.g[i] + 0.0722 * image.b[i];
+                    let lum = rec709_luma([image.r[i], image.g[i], image.b[i]]);
                     if lum.is_finite() {
                         lums.push(lum);
                     }
@@ -217,7 +228,15 @@ fn check_spatial_sky_gradient(
     let corner_max = corners.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let corner_spread = corner_max - corner_min;
 
-    // Inner ring average skips exact center pixel patch[2][2] in case a bright target core sits there.
+    // Edge-strip medians catch heavy side light pollution entering from left, right, top, or bottom.
+    let mut left_edge = [patch_sky[0][0], patch_sky[1][0], patch_sky[2][0], patch_sky[3][0], patch_sky[4][0]];
+    let mut right_edge = [patch_sky[0][4], patch_sky[1][4], patch_sky[2][4], patch_sky[3][4], patch_sky[4][4]];
+    let mut top_edge = [patch_sky[0][0], patch_sky[0][1], patch_sky[0][2], patch_sky[0][3], patch_sky[0][4]];
+    let mut bot_edge = [patch_sky[4][0], patch_sky[4][1], patch_sky[4][2], patch_sky[4][3], patch_sky[4][4]];
+    let lr_delta = (median_in_place(&mut left_edge) - median_in_place(&mut right_edge)).abs();
+    let tb_delta = (median_in_place(&mut top_edge) - median_in_place(&mut bot_edge)).abs();
+    let side_delta = lr_delta.max(tb_delta);
+
     let inner_ring = [
         patch_sky[1][1],
         patch_sky[1][2],
@@ -232,29 +251,43 @@ fn check_spatial_sky_gradient(
     let radial_thresh = (avg_med * 0.14).max(0.010);
     let linear_thresh = (avg_med * 0.18).max(0.012);
 
-    if inner_avg - corner_avg > radial_thresh && corner_spread < (inner_avg - corner_avg) * 1.4 {
+    if side_delta > (linear_thresh * 1.4).max(0.025) {
+        findings.push(ImageDiagnostic {
+            id: "side-light-pollution",
+            title: "Strong side / edge light pollution glow".to_owned(),
+            severity: DiagnosticSeverity::Action,
+            measured: format!("Edge sky difference: L/R {lr_delta:.4}, T/B {tb_delta:.4}"),
+            cause: "Horizon streetlights, nearby lamps, or the Moon lit one side of the frame.",
+            fix_step: Some(PipelineStep::BackgroundExtraction),
+            fix_action: "Use the 'Heavy Side Light Pollution' preset or Step 4 Vignette + Glow with Edge Ring ON.",
+            capture_tip: "Wait until your target rises higher from the horizon or add a lens dew shield to block stray side light.",
+            recommended_preset: Some(PresetId::HeavyLightPollution),
+        });
+    } else if inner_avg - corner_avg > radial_thresh && corner_spread < (inner_avg - corner_avg) * 1.4 {
         findings.push(ImageDiagnostic {
             id: "vignetting-dark-corners",
-            title: "Optical vignetting / under-corrected corners".to_owned(),
+            title: "Dark corners (lens vignetting)".to_owned(),
             severity: DiagnosticSeverity::Warning,
             measured: format!("Center ring sky {inner_avg:.4} vs corners avg {corner_avg:.4}"),
-            cause: "Lens/telescope edges transmit less light when Flat frames are missing or under-applied.",
+            cause: "The lens or scope illuminates the center brighter than the corners when Flats are missing.",
             fix_step: Some(PipelineStep::BackgroundExtraction),
-            fix_action: "Open Step 4 Background Extraction, switch Mode to 'Divide' with Thin-Plate RBF.",
-            capture_tip: "Shoot 20-30 properly exposed Flat frames after imaging without rotating the camera.",
+            fix_action: "In Step 4, switch Mode to 'Divide' or 'Vignette + Glow' with Thin-Plate RBF.",
+            capture_tip: "Shoot 20-30 Flat frames at the end of your session without rotating the camera.",
+            recommended_preset: Some(PresetId::HeavyLightPollution),
         });
     } else if corner_avg - inner_avg > radial_thresh
         && corner_spread < (corner_avg - inner_avg) * 1.4
     {
         findings.push(ImageDiagnostic {
             id: "overcorrected-flats",
-            title: "Overcorrected flats (bright corners / dark center)".to_owned(),
+            title: "Bright corners from over-corrected Flats".to_owned(),
             severity: DiagnosticSeverity::Warning,
             measured: format!("Corners avg {corner_avg:.4} vs inner ring sky {inner_avg:.4}"),
-            cause: "Dividing flats without matching Bias / Dark-Flat subtraction boosts dark corners too high.",
+            cause: "Flat frames divided without matching Bias/Dark-Flats left the corners too bright.",
             fix_step: Some(PipelineStep::BackgroundExtraction),
-            fix_action: "Use Step 4 Background Extraction (Thin-Plate RBF) and prune samples over bright targets.",
-            capture_tip: "Calibrate master Flats with Bias or Dark-Flats and guard the optical train from light leaks.",
+            fix_action: "Enable Step 4 Background Extraction (RBF) and remove samples sitting on the nebula.",
+            capture_tip: "Calibrate master Flats with Bias or Dark-Flats and check for stray light leaks.",
+            recommended_preset: Some(PresetId::HeavyLightPollution),
         });
     } else if corner_spread > linear_thresh {
         findings.push(ImageDiagnostic {
@@ -262,10 +295,11 @@ fn check_spatial_sky_gradient(
             title: "Uneven sky / light-pollution gradient".to_owned(),
             severity: DiagnosticSeverity::Warning,
             measured: format!("Corner sky span {corner_min:.4}..{corner_max:.4} (delta {corner_spread:.4})"),
-            cause: "Moonlight scatter, horizon light domes, or twilight creates a directional ramp across the field.",
+            cause: "Moonlight scatter or city glow created a slope across the sky.",
             fix_step: Some(PipelineStep::BackgroundExtraction),
-            fix_action: "Run Step 4 Background Extraction (Subtract + RBF); right-click any sample resting on nebula.",
-            capture_tip: "Point higher above horizon light domes and match sub-exposures to darker meridian windows.",
+            fix_action: "Turn on Step 4 Background Extraction (Subtract + RBF).",
+            capture_tip: "Imaging higher above horizon light domes helps keep backgrounds flatter.",
+            recommended_preset: Some(PresetId::HeavyLightPollution),
         });
     }
 }
@@ -300,13 +334,14 @@ fn check_clipping_and_noise(
         if black_frac > 0.03 {
             findings.push(ImageDiagnostic {
                 id: "clipped-blacks",
-                title: "Clipped black background shadows".to_owned(),
+                title: "Pure-black clipped shadows".to_owned(),
                 severity: DiagnosticSeverity::Warning,
-                measured: format!("{:.1}% of sampled pixels at zero pedestal", black_frac * 100.0),
-                cause: "Excessive Black Point clipping or aggressive subtraction zeroed faint dust signal.",
+                measured: format!("{:.1}% of sampled pixels at zero", black_frac * 100.0),
+                cause: "Shadows were pushed to zero, erasing subtle outer dust.",
                 fix_step: Some(PipelineStep::StretchGhs),
-                fix_action: "Lower Black Point (BP) in Step 10 GHS or press 'C' to monitor blue zero-black clipping.",
-                capture_tip: "Keep camera offset/pedestal high enough so sky background histogram clears the left wall.",
+                fix_action: "Lower Black Point (BP) in Step 10 or raise Shadow Floor in Step 4.",
+                capture_tip: "Keep camera Offset high enough that the sky peak sits clear of the left wall.",
+                recommended_preset: Some(PresetId::NoisyShortExposure),
             });
         }
 
@@ -314,13 +349,14 @@ fn check_clipping_and_noise(
         if white_frac > 0.004 {
             findings.push(ImageDiagnostic {
                 id: "blown-highlights",
-                title: "Blown-out highlights / saturated cores".to_owned(),
+                title: "Clipped bright cores / highlights".to_owned(),
                 severity: DiagnosticSeverity::Warning,
                 measured: format!("{:.2}% of sampled pixels >= 0.985", white_frac * 100.0),
-                cause: "Bright nebulae (e.g. M42 core) or star cores saturated the sensor well or stretch white point.",
+                cause: "Bright cores (like Orion or Andromeda) hit the top of the histogram.",
                 fix_step: Some(PipelineStep::StretchGhs),
-                fix_action: "Raise Highlight Protection (HP) and lower Stretch (D) in Step 10; keep 'C' clip view handy.",
-                capture_tip: "Blend short 5-15s HDR exposures for bright cores alongside your long 120-300s subs.",
+                fix_action: "Raise Highlight Protection (HP) in Step 10 or try the 'Bright Core HDR' preset.",
+                capture_tip: "Mix in a few short 10s exposures for bright nebula cores alongside longer subs.",
+                recommended_preset: Some(PresetId::BrightCoreHdr),
             });
         }
     }
@@ -339,9 +375,9 @@ fn check_clipping_and_noise(
         for x in (0..w.saturating_sub(1)).step_by(step_x) {
             let i0 = row + x;
             let i1 = i0 + 1;
-            let l0 = 0.2126 * image.r[i0] + 0.7152 * image.g[i0] + 0.0722 * image.b[i0];
+            let l0 = rec709_luma([image.r[i0], image.g[i0], image.b[i0]]);
             if l0 <= sky_cap {
-                let l1 = 0.2126 * image.r[i1] + 0.7152 * image.g[i1] + 0.0722 * image.b[i1];
+                let l1 = rec709_luma([image.r[i1], image.g[i1], image.b[i1]]);
                 let dg_r = ((image.r[i0] - image.g[i0]) - (image.r[i1] - image.g[i1])).abs();
                 let dg_b = ((image.b[i0] - image.g[i0]) - (image.b[i1] - image.g[i1])).abs();
                 lum_diffs.push((l0 - l1).abs());
@@ -354,19 +390,19 @@ fn check_clipping_and_noise(
         let mid = lum_diffs.len() / 2;
         let (_, l_med, _) = lum_diffs.select_nth_unstable_by(mid, f32::total_cmp);
         let (_, c_med, _) = chroma_diffs.select_nth_unstable_by(mid, f32::total_cmp);
-        // Scale 1-step neighbor median difference to approx Gaussian sigma (sigma ~= med / (sqrt(2) * 0.6745) ~= 1.048 * med).
         let luma_sigma = *l_med * 1.048;
         let chroma_sigma = *c_med * 1.048;
         if luma_sigma > 0.012 || chroma_sigma > 0.012 {
             findings.push(ImageDiagnostic {
                 id: "background-noise",
-                title: "Elevated background shot / chroma noise".to_owned(),
+                title: "Noticeable sky grain / color speckle".to_owned(),
                 severity: DiagnosticSeverity::Warning,
-                measured: format!("Bg luma sigma {luma_sigma:.4}, chroma sigma {chroma_sigma:.4}"),
-                cause: "Short total integration time, high sensor gain/temp, or stretching before denoising.",
+                measured: format!("Sky luma sigma {luma_sigma:.4}, chroma sigma {chroma_sigma:.4}"),
+                cause: "Short total exposure time, warm sensor night, or high ISO.",
                 fix_step: Some(PipelineStep::Denoise),
-                fix_action: "Increase Step 9 Wavelet Denoise (push Chrominance UV higher than Luminance Y).",
-                capture_tip: "Add more stacked sub-exposures, dither every 2-3 frames, and shoot dark frames.",
+                fix_action: "Turn on Step 9 Denoise (5-Scale Color Blotch ON) or try the 'Noisy / Short Exposure' preset.",
+                capture_tip: "Stack more total exposure time and dither every few frames if guiding.",
+                recommended_preset: Some(PresetId::NoisyShortExposure),
             });
         }
     }
@@ -380,13 +416,14 @@ fn check_pre_stretched_source(
     if image.color_space == ColorSpace::NonLinear || avg_med > 0.14 {
         findings.push(ImageDiagnostic {
             id: "pre-stretched-input",
-            title: "Pre-stretched or high-pedestal input detected".to_owned(),
+            title: "Already-stretched photo detected".to_owned(),
             severity: DiagnosticSeverity::Info,
             measured: format!("Source {} | Mean channel median {avg_med:.3}", image.color_space.label()),
-            cause: "Image already has a bright midtone pedestal (typical of PNG, JPEG, or processed TIFF).",
+            cause: "This file already looks bright (typical of JPEGs, PNGs, or phone Night Mode shots).",
             fix_step: Some(PipelineStep::Vibrance),
-            fix_action: "Leave Auto-STF (A) off to avoid washout and start with Step 4, Step 13 Vibrance, or Step 15 Curves.",
-            capture_tip: "For maximum dynamic range, export linear 16-bit/32-bit FITS or XISF directly from your stacker.",
+            fix_action: "Keep Auto-STF (A) off and try Step 4 Background, Step 13 Vibrance, or the 'Already-Stretched' preset.",
+            capture_tip: "When available, shooting RAW (DNG) or 16-bit FITS gives much more room to stretch.",
+            recommended_preset: Some(PresetId::PreStretchedPhoto),
         });
     }
 }
@@ -467,8 +504,10 @@ mod tests {
         }
         let g_diags = diagnose_image(&grad, &compute_stats(&grad));
         assert!(
-            g_diags.iter().any(|d| d.id == "sky-gradient"),
-            "expected sky-gradient finding, got {:?}",
+            g_diags
+                .iter()
+                .any(|d| d.id == "side-light-pollution" || d.id == "sky-gradient"),
+            "expected gradient or side-LP finding, got {:?}",
             g_diags.iter().map(|d| d.id).collect::<Vec<_>>()
         );
     }
