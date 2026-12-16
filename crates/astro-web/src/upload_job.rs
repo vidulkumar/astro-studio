@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use astro_core::{
-    AstroImage, DagPipelineCache, ImageDiagnostic, ImageStats, PipelineParams, PipelineStep,
-    compute_stats, diagnose_image,
+    AstroImage, ImageDiagnostic, ImageStats, PipelineParams, PipelineStep, StreamingPipelineExport,
+    compute_stats, diagnose_image, measure_effective_patch_noise,
 };
 use astro_io::{DecodeStepOutcome, IncrementalDecodeJob, IoError, LoadedImage};
 
@@ -77,6 +77,7 @@ pub struct PreparedUpload {
     pub before_rgba: Arc<Vec<f32>>,
     pub before_stats: ImageStats,
     pub diagnostics: Vec<ImageDiagnostic>,
+    pub native_patch_noise: (f32, f32),
     pub elapsed_sec: f64,
 }
 
@@ -389,6 +390,7 @@ impl UploadJob {
                     raw_mono: None,
                 };
                 let owned_loaded = std::mem::replace(loaded.as_mut(), dummy);
+                let native_patch_noise = measure_effective_patch_noise(&owned_loaded.image);
                 let elapsed_sec = (now_sec() - self.started_sec).max(0.01);
                 UploadTickOutcome::Completed(Box::new(PreparedUpload {
                     full_image: owned_loaded.image,
@@ -397,6 +399,7 @@ impl UploadJob {
                     before_rgba,
                     before_stats,
                     diagnostics,
+                    native_patch_noise,
                     elapsed_sec,
                 }))
             }
@@ -407,11 +410,10 @@ impl UploadJob {
 pub struct ExportJob {
     pub filename: String,
     pub format: ExportFormat,
-    full_dag: Box<DagPipelineCache>,
-    params: PipelineParams,
-    steps: Vec<PipelineStep>,
-    next_idx: usize,
-    target_step: PipelineStep,
+    pub target_step: PipelineStep,
+    streamer: Option<StreamingPipelineExport>,
+    total_steps: usize,
+    completed_steps: usize,
     started_sec: f64,
     smoothed_expected_sec: f64,
 }
@@ -422,41 +424,36 @@ impl ExportJob {
         params: PipelineParams,
         target_step: PipelineStep,
         format: ExportFormat,
+        proxy_long_edge: u32,
     ) -> Self {
         let filename = full.metadata.name.clone();
-        let steps: Vec<PipelineStep> = PipelineStep::ACTIVE_CURRENT
-            .iter()
-            .copied()
-            .filter(|s| {
-                s.is_processing_stage()
-                    && s.number() <= target_step.number()
-                    && params.is_step_enabled(*s)
-            })
-            .collect();
-        let prior = (steps.len() as f64 * 0.25 + 0.4).max(0.5);
+        let full_long_edge = full.width.max(full.height);
+        let scaled_params = params.scaled_for_dimensions(proxy_long_edge, full_long_edge);
+        let streamer = StreamingPipelineExport::new(full, scaled_params, target_step);
+        let total_steps = streamer.total_steps();
+        let prior = (total_steps as f64 * 0.25 + 0.4).max(0.5);
         Self {
             filename,
             format,
-            full_dag: Box::new(DagPipelineCache::new(full, 1)),
-            params,
-            steps,
-            next_idx: 0,
             target_step,
+            streamer: Some(streamer),
+            total_steps,
+            completed_steps: 0,
             started_sec: now_sec(),
             smoothed_expected_sec: prior,
         }
     }
 
     pub fn progress_info(&mut self) -> (f32, String, f64, f64) {
-        let total = (self.steps.len() + 1).max(1);
-        let frac = (self.next_idx as f32 / total as f32).clamp(0.05, 0.96);
+        let total = (self.total_steps + 1).max(1);
+        let frac = (self.completed_steps as f32 / total as f32).clamp(0.05, 0.96);
         let elapsed = (now_sec() - self.started_sec).max(0.0);
         let obs = elapsed / f64::from(frac);
-        let w = (f64::from(frac)).clamp(0.0, 1.0);
+        let w = f64::from(frac).clamp(0.0, 1.0);
         let exp = (self.smoothed_expected_sec * (1.0 - w * 0.4) + obs * (w * 0.4)).max(elapsed + 0.1);
         self.smoothed_expected_sec = exp;
         let rem = (exp - elapsed).max(0.0);
-        let label = if let Some(s) = self.steps.get(self.next_idx) {
+        let label = if let Some(s) = self.streamer.as_ref().and_then(|st| st.next_step()) {
             format!("Rendering Step {} ({})...", s.number(), s.short_name())
         } else {
             format!("Encoding {}...", self.format.extension().to_uppercase())
@@ -465,15 +462,14 @@ impl ExportJob {
     }
 
     pub fn step_one(&mut self) -> Option<(Result<String, String>, AstroImage)> {
-        if let Some(&step) = self.steps.get(self.next_idx) {
-            self.full_dag.ensure_up_to(&self.params, step);
-            self.next_idx += 1;
+        let streamer = self.streamer.as_mut()?;
+        if streamer.next_step().is_some() {
+            streamer.step_one();
+            self.completed_steps += 1;
             return None;
         }
-        let processed = self
-            .full_dag
-            .image_for_step_with_params(self.target_step, &self.params)
-            .clone();
+        let streamer = self.streamer.take()?;
+        let processed = streamer.finish();
         let res = export_image(&processed, &self.filename, self.format);
         Some((res, processed))
     }

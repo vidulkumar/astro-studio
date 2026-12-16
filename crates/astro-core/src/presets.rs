@@ -3,17 +3,18 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::auto_tune::measure_patch_noise;
-use crate::background::pollution::build_pollution_mask;
+use crate::auto_tune::measure_effective_patch_noise;
+use crate::background::pollution::{PollutionMask, build_pollution_mask};
 use crate::background::{BackgroundMode, SurfaceModel};
 use crate::color_space::rec709_luma;
 use crate::final_adjust::SplineCurve;
 use crate::ghs::{GhsConfig, bisect_ghs_stretch_to_target, suggest_auto_ghs_with_target};
 use crate::image::{AstroImage, ColorSpace};
+use crate::linear_crop::{apply_linear_crop, detect_black_borders};
 use crate::params::PipelineParams;
 use crate::pipeline::PipelineStep;
 use crate::scnr::{ScnrChannel, ScnrMethod};
-use crate::stats::{ImageStats, median_in_place};
+use crate::stats::{ImageStats, compute_stats, median_in_place};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PresetId {
@@ -106,7 +107,7 @@ pub struct PresetProfile {
 
     pub ghs_target_bg: f32,
     pub ghs_local_intensity_bias: f32,
-    pub ghs_min_hp: f32,
+    pub ghs_max_hp: f32,
     pub ghs_bp_scale: f32,
     pub ghs_min_pollution_rolloff: f32,
     pub ghs_color_blend: f32,
@@ -160,7 +161,7 @@ impl PresetProfile {
 
         ghs_target_bg: 0.225,
         ghs_local_intensity_bias: 0.0,
-        ghs_min_hp: 0.90,
+        ghs_max_hp: 0.92,
         ghs_bp_scale: 1.0,
         ghs_min_pollution_rolloff: 0.0,
         ghs_color_blend: 0.75,
@@ -218,7 +219,7 @@ pub const fn preset_profile(id: PresetId) -> PresetProfile {
             denoise_shadow_bias: 0.20,
             denoise_pollution_bias: 0.28,
             ghs_target_bg: 0.18,
-            ghs_min_hp: 0.90,
+            ghs_max_hp: 0.90,
             ghs_bp_scale: 0.55,
             ghs_min_pollution_rolloff: 0.45,
             chroma_strength_scale: 1.18,
@@ -262,7 +263,7 @@ pub const fn preset_profile(id: PresetId) -> PresetProfile {
             deconv_scale: 0.85,
             ghs_target_bg: 0.20,
             ghs_local_intensity_bias: 0.65,
-            ghs_min_hp: 0.95,
+            ghs_max_hp: 0.72,
             lc_amount_scale: 1.28,
             lc_limit_bias: 0.35,
             final_curve: AutoCurveStyle::HdrProtect,
@@ -465,14 +466,31 @@ pub struct PresetRecommendation {
     pub reason: String,
 }
 
-/// Inspects spatial gradients, native-pitch noise, highlight clipping, and linearity
-/// to suggest the best starting preset for the uploaded or sample image.
-pub fn recommend_preset(img: &AstroImage, stats: &ImageStats) -> PresetRecommendation {
+/// Returns `true` when an uploaded frame already sits in a stretched/bright tone space.
+pub fn is_likely_pre_stretched(img: &AstroImage, stats: &ImageStats) -> bool {
+    if img.color_space == ColorSpace::NonLinear {
+        return true;
+    }
     let avg_med =
         (stats.channels[0].median + stats.channels[1].median + stats.channels[2].median) / 3.0;
     let avg_mad = (stats.channels[0].mad + stats.channels[1].mad + stats.channels[2].mad) / 3.0;
+    avg_med > 0.28 || (avg_med > 0.20 && avg_mad > 0.08)
+}
 
-    if img.color_space == ColorSpace::NonLinear || avg_med > 0.14 {
+/// Inspects spatial gradients, native-pitch noise, highlight clipping, and linearity
+/// to suggest the best starting preset for the uploaded or sample image.
+pub fn recommend_preset(img: &AstroImage, stats: &ImageStats) -> PresetRecommendation {
+    recommend_preset_with_noise(img, stats, None)
+}
+
+/// Variant of `recommend_preset` that accepts pre-downscale native `(luma, chroma)` noise
+/// measured before proxy resampling.
+pub fn recommend_preset_with_noise(
+    img: &AstroImage,
+    stats: &ImageStats,
+    native_noise: Option<(f32, f32)>,
+) -> PresetRecommendation {
+    if is_likely_pre_stretched(img, stats) {
         return PresetRecommendation {
             preset: PresetId::PreStretchedPhoto,
             reason: "Already bright / non-linear photo — keeps raw stretch off and polishes color + chroma."
@@ -480,23 +498,53 @@ pub fn recommend_preset(img: &AstroImage, stats: &ImageStats) -> PresetRecommend
         };
     }
 
-    let mask = build_pollution_mask(img, 0.18);
+    let crop = detect_black_borders(img);
+    let cropped;
+    let (work, work_stats_owned);
+    let work_stats = if crop.enabled {
+        cropped = apply_linear_crop(img, &crop).image;
+        work_stats_owned = compute_stats(&cropped);
+        work = &cropped;
+        &work_stats_owned
+    } else {
+        work = img;
+        stats
+    };
+
+    if is_likely_pre_stretched(work, work_stats) {
+        return PresetRecommendation {
+            preset: PresetId::PreStretchedPhoto,
+            reason: "Already bright / non-linear photo — keeps raw stretch off and polishes color + chroma."
+                .to_owned(),
+        };
+    }
+
+    let avg_med = (work_stats.channels[0].median
+        + work_stats.channels[1].median
+        + work_stats.channels[2].median)
+        / 3.0;
+    let avg_mad = (work_stats.channels[0].mad
+        + work_stats.channels[1].mad
+        + work_stats.channels[2].mad)
+        / 3.0;
+
+    let mask = build_pollution_mask(work, 0.18);
     let prot_frac = mask
         .protected
         .iter()
         .filter(|&&p| p > 0.45)
         .count() as f32
         / mask.protected.len().max(1) as f32;
-    let (side_delta, radial_vig, corner_spread) = measure_sky_asymmetry(img);
+    let (side_delta, radial_vig, corner_spread) = measure_sky_asymmetry(work, &mask);
     let edge_poll = measure_border_pollution(&mask);
-    let (l_sig, c_sig) = measure_patch_noise(img);
+    let (l_sig, c_sig) = native_noise.unwrap_or_else(|| measure_effective_patch_noise(work));
 
-    let stride = (img.pixel_count() / 64_000).max(1);
+    let stride = (work.pixel_count() / 64_000).max(1);
     let mut bright_72 = 0_usize;
     let mut blown_96 = 0_usize;
     let mut sampled = 0_usize;
-    for i in (0..img.pixel_count()).step_by(stride) {
-        let peak = img.r[i].max(img.g[i]).max(img.b[i]);
+    for i in (0..work.pixel_count()).step_by(stride) {
+        let peak = work.r[i].max(work.g[i]).max(work.b[i]);
         if peak > 0.72 {
             bright_72 += 1;
         }
@@ -511,15 +559,25 @@ pub fn recommend_preset(img: &AstroImage, stats: &ImageStats) -> PresetRecommend
     let has_strong_lp = side_delta > (avg_med * 0.30).max(0.022)
         || (corner_spread > (avg_med * 0.30).max(0.018) && edge_poll > 0.38)
         || radial_vig > (avg_med * 0.25).max(0.020);
+    let has_extreme_lp = side_delta > (avg_med * 0.65).max(0.06) || edge_poll > 0.68;
+
+    if (bright_frac > 0.012 || blown_frac > 0.002) && !has_extreme_lp {
+        return PresetRecommendation {
+            preset: PresetId::BrightCoreHdr,
+            reason: "Bright core near highlight saturation — lowers the Highlight Protection threshold and uses HDR local contrast."
+                .to_owned(),
+        };
+    }
+
+    if prot_frac > 0.44 {
+        return PresetRecommendation {
+            preset: PresetId::WidefieldMilkyWay,
+            reason: "Dense starfield / wide Milky Way structure — protects dust lanes and tones down star intensity."
+                .to_owned(),
+        };
+    }
 
     if has_strong_lp {
-        if prot_frac > 0.44 {
-            return PresetRecommendation {
-                preset: PresetId::WidefieldMilkyWay,
-                reason: "Wide starfield structure with horizon glow — protects dust lanes while flattening the sky."
-                    .to_owned(),
-            };
-        }
         return PresetRecommendation {
             preset: PresetId::HeavyLightPollution,
             reason: "Noticeable side glow or corner vignetting — uses Vignette+RBF, 6-scale chroma NR & edge roll-off."
@@ -531,14 +589,6 @@ pub fn recommend_preset(img: &AstroImage, stats: &ImageStats) -> PresetRecommend
         return PresetRecommendation {
             preset: PresetId::NoisyShortExposure,
             reason: "Elevated background grain or color speckle — boosts 6-scale denoising and skips sharpening."
-                .to_owned(),
-        };
-    }
-
-    if bright_frac > 0.012 || blown_frac > 0.002 {
-        return PresetRecommendation {
-            preset: PresetId::BrightCoreHdr,
-            reason: "Bright core near highlight saturation — raises Highlight Protection (HP) and local HDR contrast."
                 .to_owned(),
         };
     }
@@ -577,7 +627,7 @@ fn measure_border_pollution(mask: &crate::background::PollutionMask) -> f32 {
     avg_rim.max(top_m).max(bot_m).max(left_m).max(right_m)
 }
 
-fn measure_sky_asymmetry(img: &AstroImage) -> (f32, f32, f32) {
+fn measure_sky_asymmetry(img: &AstroImage, mask: &PollutionMask) -> (f32, f32, f32) {
     let w = img.width as usize;
     let h = img.height as usize;
     if w < 20 || h < 20 {
@@ -586,6 +636,8 @@ fn measure_sky_asymmetry(img: &AstroImage) -> (f32, f32, f32) {
     let grid = 5_usize;
     let cw = (w / grid).max(1);
     let ch = (h / grid).max(1);
+    let w_norm = (w.saturating_sub(1)).max(1) as f32;
+    let h_norm = (h.saturating_sub(1)).max(1) as f32;
     let mut patch = [[0.0_f32; 5]; 5];
     for (gy, row_cells) in patch.iter_mut().enumerate() {
         let y0 = gy * ch;
@@ -596,15 +648,23 @@ fn measure_sky_asymmetry(img: &AstroImage) -> (f32, f32, f32) {
             let sy = ((y1 - y0) / 10).max(1);
             let sx = ((x1 - x0) / 10).max(1);
             let mut lums = Vec::with_capacity(100);
+            let mut all_lums = Vec::with_capacity(100);
             for y in (y0..y1).step_by(sy) {
+                let ny = y as f32 / h_norm;
                 for x in (x0..x1).step_by(sx) {
                     let i = y * w + x;
-                    lums.push(rec709_luma([img.r[i], img.g[i], img.b[i]]));
+                    let lum = rec709_luma([img.r[i], img.g[i], img.b[i]]);
+                    all_lums.push(lum);
+                    let nx = x as f32 / w_norm;
+                    if mask.sample_protected(nx, ny) <= 0.45 {
+                        lums.push(lum);
+                    }
                 }
             }
-            if !lums.is_empty() {
-                let q = lums.len() / 4;
-                let (_, v, _) = lums.select_nth_unstable_by(q, f32::total_cmp);
+            let active = if lums.len() >= 4 { &mut lums } else { &mut all_lums };
+            if !active.is_empty() {
+                let q = active.len() / 4;
+                let (_, v, _) = active.select_nth_unstable_by(q, f32::total_cmp);
                 *slot = *v;
             }
         }
@@ -626,7 +686,7 @@ fn measure_sky_asymmetry(img: &AstroImage) -> (f32, f32, f32) {
     let inner_max = inner_pts.iter().copied().fold(0.0_f32, f32::max);
     let inner_spread = inner_max - inner_min;
     let radial_diff = (inner_avg - corner_avg).abs();
-    let symmetric_vig = if (inner_min > corner_max || corner_min > inner_avg)
+    let symmetric_vig = if (inner_min > corner_max || corner_min > inner_max)
         && corner_spread < radial_diff * 1.15
         && inner_spread < radial_diff * 1.15
     {
@@ -649,9 +709,9 @@ pub(crate) fn apply_profile_to_ghs(
 ) {
     ghs.highlight_protection = ghs
         .highlight_protection
-        .max(profile.ghs_min_hp)
+        .min(profile.ghs_max_hp)
         .max(ghs.symmetry_point + 0.02)
-        .min(1.0);
+        .clamp(0.05, 1.0);
     ghs.local_intensity = (ghs.local_intensity + profile.ghs_local_intensity_bias).clamp(-4.0, 8.0);
     ghs.black_point = (ghs.black_point * profile.ghs_bp_scale).clamp(0.0, 0.05);
     ghs.color_blend = profile.ghs_color_blend;

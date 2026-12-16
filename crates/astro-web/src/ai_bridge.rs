@@ -10,7 +10,6 @@ pub struct AiEvent {
 #[derive(Debug, Clone, Default)]
 pub struct AiStatus {
     pub available: bool,
-    pub webgpu_available: bool,
     pub starless_onnx_bytes: u64,
     pub denoise_onnx_bytes: u64,
     pub last_message: Option<String>,
@@ -26,32 +25,6 @@ pub fn is_ai_available() -> bool {
             return false;
         };
         let Ok(func_val) = js_sys::Reflect::get(&bridge, &"isAvailable".into()) else {
-            return false;
-        };
-        if let Some(func) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&func_val)
-            && let Ok(res) = func.call0(&bridge)
-        {
-            return res.as_bool().unwrap_or(false);
-        }
-        false
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        true
-    }
-}
-
-pub fn has_webgpu() -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let Some(window) = web_sys::window() else {
-            return false;
-        };
-        let Ok(bridge) = js_sys::Reflect::get(&window, &"__astroAi".into()) else {
-            return false;
-        };
-        let Ok(func_val) = js_sys::Reflect::get(&bridge, &"hasWebGpu".into()) else {
             return false;
         };
         if let Some(func) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&func_val)

@@ -7,12 +7,12 @@ use flate2::read::GzDecoder;
 
 use crate::dng::{DngSession, DngStepOutcome, has_dng_version_tag};
 use crate::error::IoError;
-use crate::fits::decode_fits;
+use crate::fits::decode_fits_with_limit;
 use crate::format::{ImageFormat, detect_format};
-use crate::jpeg_io::decode_jpeg;
-use crate::png_io::decode_png;
-use crate::tiff_io::decode_tiff;
-use crate::xisf::decode_xisf;
+use crate::jpeg_io::decode_jpeg_with_limit;
+use crate::png_io::decode_png_with_limit;
+use crate::tiff_io::decode_tiff_with_limit;
+use crate::xisf::decode_xisf_with_limit;
 use crate::{LoadedImage, MAX_DECOMPRESSED_BYTES, decode_camera_raw_non_dng};
 
 const GZ_CHUNK_BYTES: usize = 512 * 1024;
@@ -58,11 +58,11 @@ enum DecodePhase {
 pub struct IncrementalDecodeJob {
     display_name: String,
     phase: DecodePhase,
-    max_dng_pixels: Option<usize>,
+    max_pixels: Option<usize>,
 }
 
 impl IncrementalDecodeJob {
-    pub fn start(filename: String, bytes: Vec<u8>, max_dng_pixels: Option<usize>) -> Self {
+    pub fn start(filename: String, bytes: Vec<u8>, max_pixels: Option<usize>) -> Self {
         let display_name = filename.clone();
         let phase = if bytes.starts_with(&[0x1F, 0x8B]) {
             let inner_name = filename
@@ -84,7 +84,7 @@ impl IncrementalDecodeJob {
         Self {
             display_name,
             phase,
-            max_dng_pixels,
+            max_pixels,
         }
     }
 
@@ -155,7 +155,7 @@ impl IncrementalDecodeJob {
                     let session = DngSession::start(
                         Arc::new(bytes),
                         &filename,
-                        self.max_dng_pixels,
+                        self.max_pixels,
                     )?;
                     self.phase = DecodePhase::SteppingDng {
                         session: Box::new(session),
@@ -211,12 +211,22 @@ impl IncrementalDecodeJob {
                 bytes,
             } => {
                 let mut loaded = match format {
-                    ImageFormat::Fits => decode_fits(&bytes, &inner_name)?,
-                    ImageFormat::Xisf => decode_xisf(&bytes, &inner_name)?,
+                    ImageFormat::Fits => {
+                        decode_fits_with_limit(&bytes, &inner_name, self.max_pixels)?
+                    }
+                    ImageFormat::Xisf => {
+                        decode_xisf_with_limit(&bytes, &inner_name, self.max_pixels)?
+                    }
                     ImageFormat::CameraRaw => decode_camera_raw_non_dng(&bytes, &inner_name)?,
-                    ImageFormat::Tiff => decode_tiff(&bytes, &inner_name)?.into(),
-                    ImageFormat::Png => decode_png(&bytes, &inner_name)?.into(),
-                    ImageFormat::Jpeg => decode_jpeg(&bytes, &inner_name)?.into(),
+                    ImageFormat::Tiff => {
+                        decode_tiff_with_limit(&bytes, &inner_name, self.max_pixels)?.into()
+                    }
+                    ImageFormat::Png => {
+                        decode_png_with_limit(&bytes, &inner_name, self.max_pixels)?.into()
+                    }
+                    ImageFormat::Jpeg => {
+                        decode_jpeg_with_limit(&bytes, &inner_name, self.max_pixels)?.into()
+                    }
                 };
                 loaded.image.metadata.name = self.display_name.clone();
                 Ok(DecodeStepOutcome::Finished(loaded))

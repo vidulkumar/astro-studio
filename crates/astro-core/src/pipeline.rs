@@ -177,7 +177,7 @@ impl PipelineStep {
             Self::LinearCrop => "Linear Border Trim",
             Self::BackgroundExtraction => "Background Extraction",
             Self::StarCorrection => "Star Correction",
-            Self::ColourCalibration => "Colour Calibration",
+            Self::ColourCalibration => "Color Calibration",
             Self::StarRemoval => "Star Removal (Fork)",
             Self::Deconvolution => "Deconvolution",
             Self::Denoise => "Linear Denoise",
@@ -297,7 +297,7 @@ impl PipelineStep {
                 "Sigma-clipped grid, pollution & SNR map, per-channel vignetting division, and TPS RBF glow subtraction."
             }
             Self::StarCorrection => {
-                "Fit 2D Moffat PSF to unsaturated stars and tighten star profiles."
+                "Estimate 2D second-moment star PSF across unsaturated stars and gently tighten star profiles."
             }
             Self::ColourCalibration => {
                 "Background sky neutralization and white-reference star channel balancing."

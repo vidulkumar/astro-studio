@@ -8,12 +8,12 @@ use crate::color_cal::ColorCalConfig;
 use crate::color_space::{rec709_luma, rgb_to_hsl};
 use crate::deconvolution::DeconvolutionConfig;
 use crate::denoise::DenoiseConfig;
-use crate::final_adjust::FinalAdjustConfig;
+use crate::final_adjust::{FinalAdjustConfig, SplineCurve};
 use crate::ghs::{GhsConfig, suggest_auto_ghs_with_target};
 use crate::image::{AstroImage, ColorSpace};
 use crate::linear_crop::{LinearCropConfig, detect_black_borders};
 use crate::local_contrast::LocalContrastConfig;
-use crate::presets::{AutoCurveStyle, PresetProfile, apply_profile_to_ghs};
+use crate::presets::{AutoCurveStyle, PresetProfile, apply_profile_to_ghs, is_likely_pre_stretched};
 use crate::scnr::{ScnrChannel, ScnrConfig, ScnrMethod};
 use crate::star_correction::{StarCorrectionConfig, measure_star_psf};
 use crate::star_recompose::StarRecomposeConfig;
@@ -22,7 +22,7 @@ use crate::stats::{compute_stats, median_in_place};
 use crate::stf::StfConfig;
 use crate::vibrance::VibranceConfig;
 
-use super::{measure_lab_chroma_noise, measure_patch_noise};
+use super::{measure_effective_patch_noise, measure_lab_chroma_noise, measure_patch_noise};
 
 #[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -41,7 +41,7 @@ pub fn auto_stf_with_profile(img: &AstroImage, _profile: PresetProfile) -> (StfC
     let b = st.channels[2].median;
     let avg = (r + g + b) / 3.0;
     let spread = r.max(g).max(b) - r.min(g).min(b);
-    let is_linear = img.color_space == ColorSpace::Linear && avg < 0.16;
+    let is_linear = !is_likely_pre_stretched(img, &st);
     let linked = spread <= (avg * 0.12).max(0.006);
     let cfg = StfConfig {
         enabled: is_linear,
@@ -87,32 +87,59 @@ pub fn auto_background_with_profile(
     profile: PresetProfile,
     cfg: &mut BackgroundConfig,
 ) -> String {
-    let mask = build_pollution_mask(img, profile.bg_center_protect);
     let w = img.width as usize;
     let h = img.height as usize;
+    if w < 4 || h < 4 {
+        cfg.enabled = true;
+        cfg.mode = if profile.bg_force_subtraction || img.color_space == ColorSpace::NonLinear {
+            BackgroundMode::Subtraction
+        } else if profile.bg_prefer_vignette {
+            BackgroundMode::VignetteAndGlow
+        } else {
+            BackgroundMode::Subtraction
+        };
+        cfg.model_kind = SurfaceModel::RbfThinPlate;
+        cfg.edge_boost = true;
+        cfg.center_protect = profile.bg_center_protect;
+        cfg.tolerance_sigma = profile.bg_tolerance_sigma;
+        cfg.shadow_headroom = profile.bg_shadow_headroom;
+        cfg.smoothing = profile.bg_smoothing.clamp(0.18, 0.55);
+        return "Auto BG: image too small for gradient sampling; using baseline RBF.".to_owned();
+    }
 
-    let corner_val = |x0: usize, y0: usize, x1: usize, y1: usize| -> f32 {
+    let mask = build_pollution_mask(img, profile.bg_center_protect);
+    let w_norm = (w - 1).max(1) as f32;
+    let h_norm = (h - 1).max(1) as f32;
+
+    let sample_median = |x0: usize, y0: usize, x1: usize, y1: usize, skip_protected: bool| -> f32 {
         let mut vals = Vec::with_capacity(64);
+        let mut fallback = Vec::with_capacity(64);
         let sx = ((x1 - x0) / 8).max(1);
         let sy = ((y1 - y0) / 8).max(1);
         for y in (y0..y1).step_by(sy) {
+            let ny = y as f32 / h_norm;
             for x in (x0..x1).step_by(sx) {
                 let i = y * w + x;
-                vals.push(rec709_luma([img.r[i], img.g[i], img.b[i]]));
+                let lum = rec709_luma([img.r[i], img.g[i], img.b[i]]);
+                fallback.push(lum);
+                if !skip_protected || mask.sample_protected(x as f32 / w_norm, ny) < 0.45 {
+                    vals.push(lum);
+                }
             }
         }
-        median_in_place(&mut vals)
+        let chosen = if vals.len() >= 4 { &mut vals } else { &mut fallback };
+        median_in_place(chosen)
     };
-    let cw = (w / 6).max(2);
-    let ch = (h / 6).max(2);
+    let cw = (w / 6).max(2).min(w);
+    let ch = (h / 6).max(2).min(h);
     let corners = [
-        corner_val(0, 0, cw, ch),
-        corner_val(w - cw, 0, w, ch),
-        corner_val(0, h - ch, cw, h),
-        corner_val(w - cw, h - ch, w, h),
+        sample_median(0, 0, cw, ch, false),
+        sample_median(w - cw, 0, w, ch, false),
+        sample_median(0, h - ch, cw, h, false),
+        sample_median(w - cw, h - ch, w, h, false),
     ];
     let corner_avg = corners.iter().sum::<f32>() / 4.0;
-    let center_sky = corner_val(w / 4, h / 4, (w * 3) / 4, (h * 3) / 4);
+    let center_sky = sample_median(w / 4, h / 4, (w * 3) / 4, (h * 3) / 4, true);
     let corner_spread = corners.iter().copied().fold(0.0_f32, f32::max)
         - corners.iter().copied().fold(f32::INFINITY, f32::min);
     let has_vignetting = center_sky - corner_avg > (center_sky * 0.08).max(0.008)
@@ -258,18 +285,25 @@ pub fn auto_deconvolution_with_profile(
     profile: PresetProfile,
     cfg: &mut DeconvolutionConfig,
 ) -> String {
-    let (l_sig, _) = measure_patch_noise(img);
+    let (l_sig, _) = measure_effective_patch_noise(img);
     let clean_t = 1.0 - ramp(l_sig, 0.004, 0.020);
     let scale = profile.deconv_scale.clamp(0.5, 1.25);
+    let (stars, fwhm, _) = measure_star_psf(img, 5.5);
+    let psf_sigma = if stars >= 3 && fwhm > 0.5 {
+        (fwhm / 2.3548).clamp(0.8, 2.8)
+    } else {
+        1.4
+    };
 
     cfg.enabled = true;
     cfg.luminance_only = true;
+    cfg.psf_sigma = psf_sigma;
     cfg.iterations = lerp(3.0, 10.0, clean_t).round().clamp(2.0, 14.0) as u32;
     cfg.dering_threshold = lerp(3.2, 1.5, clean_t);
     cfg.regularization = lerp(0.32, 0.14, clean_t);
     cfg.amount = (lerp(0.35, 0.72, clean_t) * scale).clamp(0.20, 0.85);
     format!(
-        "Auto Deconv: {} iters, dering {:.1}σ, blend {:.0}%.",
+        "Auto Deconv: PSF {psf_sigma:.2}px, {} iters, dering {:.1}σ, blend {:.0}%.",
         cfg.iterations,
         cfg.dering_threshold,
         cfg.amount * 100.0
@@ -286,7 +320,7 @@ pub fn auto_denoise_with_profile(
     profile: PresetProfile,
     cfg: &mut DenoiseConfig,
 ) -> String {
-    let (l_sig, c_sig) = measure_patch_noise(img);
+    let (l_sig, c_sig) = measure_effective_patch_noise(img);
     let poll = mask.map(|m| m.max_score).unwrap_or(0.0);
     let l_t = ramp(l_sig, 0.003, 0.020);
     let c_t = ramp(c_sig, 0.003, 0.018);
@@ -335,7 +369,7 @@ pub fn auto_ghs_with_profile(
         (st.channels[0].median + st.channels[1].median + st.channels[2].median) / 3.0;
     let poll = mask.map(|m| m.max_score).unwrap_or(0.0);
 
-    if img.color_space == ColorSpace::NonLinear || avg_med > 0.16 {
+    if is_likely_pre_stretched(img, &st) {
         let rolloff = (poll * 0.45).max(profile.ghs_min_pollution_rolloff).clamp(0.0, 0.75);
         let cfg = GhsConfig {
             enabled: true,
@@ -361,8 +395,13 @@ pub fn auto_ghs_with_profile(
         .filter(|&i| img.r[i].max(img.g[i]).max(img.b[i]) > 0.65)
         .count();
     let sample_n = (img.pixel_count() / stride).max(1);
-    if bright_hits as f32 / sample_n as f32 > 0.012 {
-        cfg.highlight_protection = cfg.highlight_protection.max(0.88);
+    let bright_frac = bright_hits as f32 / sample_n as f32;
+    if bright_frac > 0.012 {
+        let target_hp = lerp(0.84, 0.68, ramp(bright_frac, 0.012, 0.08));
+        cfg.highlight_protection = cfg
+            .highlight_protection
+            .min(target_hp)
+            .max(cfg.symmetry_point + 0.02);
     }
     let measured_rolloff = if poll > 0.30 {
         (poll * 0.68).clamp(0.20, 0.55)
@@ -465,8 +504,19 @@ pub fn auto_star_recompose_with_profile(
     profile: PresetProfile,
     cfg: &mut StarRecomposeConfig,
 ) -> String {
-    let st = compute_stats(stars_only);
-    let peak = st.channels[0].max.max(st.channels[1].max).max(st.channels[2].max);
+    let n = stars_only.pixel_count();
+    let peak = if n > 0 {
+        let stride = (n / 16_384).max(1);
+        let mut peaks: Vec<f32> = (0..n)
+            .step_by(stride)
+            .map(|i| stars_only.r[i].max(stars_only.g[i]).max(stars_only.b[i]))
+            .collect();
+        let idx = ((peaks.len() * 199) / 200).min(peaks.len().saturating_sub(1));
+        let (_, val, _) = peaks.select_nth_unstable_by(idx, f32::total_cmp);
+        *val
+    } else {
+        0.0
+    };
     let base_stretch = lerp(3.8, 2.4, ramp(peak, 0.35, 0.90));
     cfg.enabled = true;
     cfg.star_stretch = (base_stretch * profile.recompose_stretch_scale).clamp(1.2, 6.0);
@@ -512,10 +562,22 @@ pub fn auto_scnr_with_profile(img: &AstroImage, profile: PresetProfile) -> (Scnr
         )
     };
     let rb = 0.5 * (mr + mb);
+    let avg_med = (mr + mg + mb) / 3.0;
+    let is_linear = img.color_space == ColorSpace::Linear;
+    let mag_thresh = if is_linear {
+        (avg_med * 0.04).clamp(0.001, 0.007)
+    } else {
+        0.007
+    };
+    let green_thresh = if is_linear {
+        (avg_med * 0.025).clamp(0.0008, 0.003)
+    } else {
+        0.003
+    };
     let green_ex = mg - rb;
     let magenta_ex = rb - mg;
 
-    if magenta_ex > green_ex && magenta_ex > 0.007 {
+    if magenta_ex > green_ex && magenta_ex > mag_thresh {
         let amt = ((0.45 + magenta_ex * 4.5) * profile.scnr_amount_scale).clamp(0.40, 0.90);
         let sh = (0.42 + profile.scnr_shadow_bias).clamp(0.20, 0.85);
         (
@@ -529,7 +591,7 @@ pub fn auto_scnr_with_profile(img: &AstroImage, profile: PresetProfile) -> (Scnr
             },
             format!("Auto Cast Cleanup: Magenta detected ({:.0}%).", amt * 100.0),
         )
-    } else if green_ex > 0.003 {
+    } else if green_ex > green_thresh {
         let amt = ((0.52 + green_ex * 5.0) * profile.scnr_amount_scale).clamp(0.45, 0.90);
         let sh = (0.35 + profile.scnr_shadow_bias).clamp(0.18, 0.85);
         (
@@ -544,7 +606,7 @@ pub fn auto_scnr_with_profile(img: &AstroImage, profile: PresetProfile) -> (Scnr
             format!("Auto Cast Cleanup: Green SCNR ({:.0}%).", amt * 100.0),
         )
     } else {
-        let amt = (0.36 * profile.scnr_amount_scale).clamp(0.22, 0.52);
+        let amt = (0.18 * profile.scnr_amount_scale).clamp(0.10, 0.30);
         let sh = (0.55 + profile.scnr_shadow_bias).clamp(0.35, 0.85);
         (
             ScnrConfig {
@@ -570,16 +632,30 @@ pub fn auto_vibrance_with_profile(
     profile: PresetProfile,
 ) -> (VibranceConfig, String) {
     let stride = (img.pixel_count() / 24_000).max(1);
+    let lum_thresh = if img.color_space == ColorSpace::Linear {
+        0.025
+    } else {
+        0.14
+    };
     let mut sum_s = 0.0_f32;
     let mut cnt = 0_usize;
+    let mut all_s = 0.0_f32;
+    let mut all_cnt = 0_usize;
     for i in (0..img.pixel_count()).step_by(stride) {
         let px = [img.r[i], img.g[i], img.b[i]];
-        if rec709_luma(px) > 0.14 {
-            sum_s += rgb_to_hsl(px)[1];
+        let sat = rgb_to_hsl(px)[1];
+        all_s += sat;
+        all_cnt += 1;
+        if rec709_luma(px) > lum_thresh {
+            sum_s += sat;
             cnt += 1;
         }
     }
-    let mean_s = sum_s / cnt.max(1) as f32;
+    let mean_s = if cnt >= 16 {
+        sum_s / cnt as f32
+    } else {
+        all_s / all_cnt.max(1) as f32
+    };
     let vib = (0.28 - mean_s * 0.25 + profile.vibrance_bias).clamp(0.08, 0.36);
     let poll = mask.map(|m| m.max_score).unwrap_or(0.0);
     let guard = (0.42 + poll * 0.55).max(profile.pollution_guard_min).clamp(0.35, 0.92);
@@ -623,7 +699,7 @@ pub fn auto_final_adjust_with_profile(
     let black_clip = if p02 <= 0.045 {
         0.0
     } else {
-        ((p02 - 0.035) * 0.40 * profile.final_black_clip_scale).clamp(0.0, 0.015)
+        ((p02 - 0.035) * 0.55 * profile.final_black_clip_scale).clamp(0.0, 0.06)
     };
     let curve_style = if profile.final_curve == AutoCurveStyle::GentleS && (p95 - p02) > 0.72 {
         AutoCurveStyle::Subtle
@@ -633,9 +709,16 @@ pub fn auto_final_adjust_with_profile(
 
     cfg.enabled = true;
     cfg.black_clip = black_clip;
-    cfg.white_clip = p99.clamp(0.975, 1.0);
+    cfg.white_clip = if img.color_space == ColorSpace::Linear {
+        1.0
+    } else {
+        p99.clamp(0.975, 1.0)
+    };
     cfg.gamma = 1.0;
     cfg.master_curve = curve_style.to_spline();
+    cfg.red_curve = SplineCurve::identity();
+    cfg.green_curve = SplineCurve::identity();
+    cfg.blue_curve = SplineCurve::identity();
 
     format!(
         "Auto Final: black clip {:.3}, {} curve.",

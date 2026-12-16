@@ -5,7 +5,8 @@ use std::sync::Arc;
 use astro_core::{
     AstroImage, ColorSpace, CurveChannel, DagPipelineCache, ImageMetadata, PipelineParams,
     PipelineStep, PresetId, SampleTarget, compute_auto_stf, compute_stats, diagnose_image,
-    preset_from_slug, recommend_preset,
+    is_likely_pre_stretched, measure_effective_patch_noise, preset_from_slug,
+    recommend_preset_with_noise,
 };
 use astro_io::encode_fits_u16;
 
@@ -38,6 +39,7 @@ impl AstroStudioApp {
         let before_rgba = Arc::new(proxy.to_rgba32f_interleaved());
         let before_stats = compute_stats(&proxy);
         let diagnostics = diagnose_image(&proxy, &before_stats);
+        let native_patch_noise = measure_effective_patch_noise(&image);
         let prepared = PreparedUpload {
             full_image: image,
             proxy_image: proxy,
@@ -45,6 +47,7 @@ impl AstroStudioApp {
             before_rgba,
             before_stats,
             diagnostics,
+            native_patch_noise,
             elapsed_sec: 0.0,
         };
         self.apply_prepared_image(prepared, reset_fit, is_custom_upload, ctx);
@@ -81,13 +84,13 @@ impl AstroStudioApp {
         self.raw_mono_bayer = prepared.raw_mono;
         self.proxy_source_gen = self.proxy_source_gen.saturating_add(1);
         self.diagnostics = prepared.diagnostics;
-        self.recommended_preset = Some(recommend_preset(&proxy, &before_stats));
+        self.recommended_preset = Some(recommend_preset_with_noise(
+            &proxy,
+            &before_stats,
+            Some(prepared.native_patch_noise),
+        ));
 
-        let avg_med = (before_stats.channels[0].median
-            + before_stats.channels[1].median
-            + before_stats.channels[2].median)
-            / 3.0;
-        let is_linear_dark = image.color_space == ColorSpace::Linear && avg_med < 0.14;
+        let is_linear_dark = !is_likely_pre_stretched(&image, &before_stats);
         self.is_source_linear_dark = is_linear_dark;
 
         if reset_fit {
@@ -107,12 +110,11 @@ impl AstroStudioApp {
             self.pending_edit_label = None;
             self.recipe_autosave_dirty = false;
             self.recipe_saved_label = None;
-            self.available_saved_recipe = if is_custom_upload {
-                crate::storage::load_recipe(&image.metadata.name)
-                    .filter(|r| !r.params.enabled_processing_steps().is_empty())
-            } else {
-                None
-            };
+            self.available_saved_recipe =
+                crate::storage::load_recipe(&image.metadata.name).filter(|r| {
+                    !r.params.enabled_processing_steps().is_empty()
+                        && (r.image_dims == [0, 0] || r.image_dims == [image.width, image.height])
+                });
             self.view_mode = PipelineViewMode::UpToSelected;
             self.compare_ref = CompareReference::Original;
             self.active_curve_channel = CurveChannel::Master;
@@ -157,6 +159,9 @@ impl AstroStudioApp {
         }
 
         self.pending_auto_ghs = false;
+        if reset_fit {
+            self.ghs_initialized = false;
+        }
         // Keep auto-OPFS checkpoints within ~32 MB so large 24MP+ DSLR uploads never risk browser OOM.
         self.pending_opfs_checkpoint = self.opfs.available && image.pixel_count() <= 4_000_000;
         self.warmup_frames_seen = 0;
@@ -172,10 +177,16 @@ impl AstroStudioApp {
     }
 
     pub fn export_current_full_res(&mut self, format: ExportFormat, ctx: &egui::Context) {
+        self.flush_pending_downstream_resync(ctx);
         let eval_step = self.effective_eval_step();
         if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();
         }
+        let proxy_edge = if is_compact_viewport() {
+            MOBILE_PROXY_MAX_LONG_EDGE
+        } else {
+            PROXY_MAX_LONG_EDGE
+        };
         let Some(full) = &self.full_image else {
             self.status_message = "No image loaded to export".to_owned();
             return;
@@ -185,6 +196,7 @@ impl AstroStudioApp {
             self.params.clone(),
             eval_step,
             format,
+            proxy_edge,
         ));
         self.status_message = format!(
             "Preparing full-resolution {} export...",
@@ -198,14 +210,17 @@ impl AstroStudioApp {
         let msg = format!("Could not open {filename}: {}", uerr.message);
         if self.full_image.is_some() {
             self.upload_banner = Some(UploadBanner::error(msg.clone()));
+        } else {
+            self.ready_notified = true;
+            set_body_ready_flag(true);
         }
         self.upload_error = Some(uerr);
         self.status_message = msg;
     }
 
     pub fn poll_async_events(&mut self, ctx: &egui::Context) {
-        let max_dng_pixels = if cfg!(target_arch = "wasm32") {
-            Some(if is_compact_viewport() { 6_000_000 } else { 16_000_000 })
+        let max_decode_pixels = if cfg!(target_arch = "wasm32") {
+            Some(if is_compact_viewport() { 8_000_000 } else { 24_000_000 })
         } else {
             None
         };
@@ -217,9 +232,12 @@ impl AstroStudioApp {
 
         let mut received_file = false;
         while let Ok(msg) = self.file_rx.try_recv() {
+            if msg.load_id() != self.active_load_id {
+                continue;
+            }
             received_file = true;
             match msg {
-                PendingFileLoad::ReadProgress { filename, loaded, total } => {
+                PendingFileLoad::ReadProgress { filename, loaded, total, .. } => {
                     self.upload_error = None;
                     self.upload_banner = None;
                     let recreate = self
@@ -233,17 +251,17 @@ impl AstroStudioApp {
                         job.update_read_progress(loaded, total);
                     }
                 }
-                PendingFileLoad::RawBytes { filename, bytes } => {
+                PendingFileLoad::RawBytes { filename, bytes, .. } => {
                     self.upload_error = None;
                     self.upload_banner = None;
                     match &mut self.upload_job {
                         Some(job) if job.filename == filename || job.filename == "uploaded image" => {
                             job.filename = filename;
-                            job.transition_to_decoding(bytes, max_dng_pixels);
+                            job.transition_to_decoding(bytes, max_decode_pixels);
                         }
                         _ => {
                             self.upload_job =
-                                Some(UploadJob::new_decoding(filename, bytes, max_dng_pixels));
+                                Some(UploadJob::new_decoding(filename, bytes, max_decode_pixels));
                         }
                     }
                 }
@@ -253,28 +271,45 @@ impl AstroStudioApp {
                     height,
                     rgba8,
                     format_label,
+                    ..
                 } => {
                     self.upload_job = None;
                     self.last_upload_snapshot = None;
-                    match rgba8_to_astro_image(&filename, width, height, &rgba8, format_label) {
-                        Ok(img) => {
-                            let fmt = img.metadata.bit_depth_label.clone();
-                            self.set_loaded_image(img, None, true, true, ctx);
-                            self.status_message =
-                                format!("Loaded {filename} ({width}x{height}, {fmt})");
+                    if let Some(cap) = max_decode_pixels
+                        && (width as usize).saturating_mul(height as usize) > cap
+                    {
+                        self.record_upload_error(
+                            filename,
+                            format!(
+                                "Image {width}x{height} exceeds browser cap ({:.1} MP) — use desktop/CLI or resize first",
+                                cap as f64 / 1_000_000.0
+                            ),
+                        );
+                    } else {
+                        match rgba8_to_astro_image(&filename, width, height, &rgba8, format_label) {
+                            Ok(img) => {
+                                let fmt = img.metadata.bit_depth_label.clone();
+                                self.set_loaded_image(img, None, true, true, ctx);
+                                self.status_message =
+                                    format!("Loaded {filename} ({width}x{height}, {fmt})");
+                            }
+                            Err(err) => self.record_upload_error(filename, err),
                         }
-                        Err(err) => self.record_upload_error(filename, err),
                     }
                 }
-                PendingFileLoad::Error { filename, message } => {
+                PendingFileLoad::Error { filename, message, .. } => {
                     self.upload_job = None;
                     self.last_upload_snapshot = None;
                     self.record_upload_error(filename, message);
                 }
-                PendingFileLoad::ClearLoading => {
+                PendingFileLoad::ClearLoading { .. } => {
                     if self.upload_job.is_some() {
                         self.upload_job = None;
                         self.last_upload_snapshot = None;
+                        if self.full_image.is_none() {
+                            self.ready_notified = true;
+                            set_body_ready_flag(true);
+                        }
                         self.status_message = "Ready".to_owned();
                     }
                 }
@@ -309,6 +344,7 @@ impl AstroStudioApp {
                     self.upload_job = Some(job);
                     self.status_message = format!("Trying browser decoder for {filename}...");
                     trigger_browser_image_fallback(
+                        self.active_load_id,
                         filename,
                         bytes,
                         orig_err,
@@ -332,9 +368,9 @@ impl AstroStudioApp {
         if let Some(mut export) = self.export_job.take() {
             if let Some((res, processed)) = export.step_one() {
                 let name = export.filename;
-                if self.opfs.available {
+                if self.opfs.available && processed.pixel_count() <= 4_000_000 {
                     save_checkpoint_async(
-                        format!("export_step{}_{}.fits", self.effective_eval_step().number(), name),
+                        format!("export_step{}_{}.fits", export.target_step.number(), name),
                         encode_fits_u16(&processed),
                         self.opfs_tx.clone(),
                         ctx.clone(),
@@ -368,9 +404,10 @@ impl AstroStudioApp {
 
 pub(crate) fn consume_staged_upload_if_present_wrap(
     app: &AstroStudioApp,
+    load_id: u64,
     ctx: &egui::Context,
 ) -> bool {
-    consume_staged_upload_if_present(app.file_tx.clone(), ctx.clone())
+    consume_staged_upload_if_present(load_id, app.file_tx.clone(), ctx.clone())
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -2,10 +2,13 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
+  cropStats,
   launchAstroPage,
   saveShot,
   studioUrl,
+  waitForFrames,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
@@ -27,10 +30,11 @@ async function tapRect(page, key) {
 
 async function verifyHomepageLearnAndDeepLinks() {
   // 1. Desktop Homepage
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const session = await launchAstroPage(E2E_URL, {
     viewport: { width: 1440, height: 900 },
     waitForWasm: false,
   });
+  const { browser, page } = session;
 
   try {
     const wasmReqs = [];
@@ -73,18 +77,19 @@ async function verifyHomepageLearnAndDeepLinks() {
       { timeout: 60000 },
     );
 
-    assert(pageErrors.length === 0, `home/learn desktop pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "redesign home/learn desktop");
   } finally {
     await browser.close();
   }
 
   // 2. Mobile Homepage + /learn overflow check (390x844)
-  const { browser: mb, page: mp, pageErrors: mErr } = await launchAstroPage(E2E_URL, {
+  const mSession = await launchAstroPage(E2E_URL, {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
     waitForWasm: false,
   });
+  const { browser: mb, page: mp } = mSession;
 
   try {
     await mp.waitForTimeout(250);
@@ -95,17 +100,18 @@ async function verifyHomepageLearnAndDeepLinks() {
     await mp.goto(new URL("/learn", E2E_URL).toString(), { waitUntil: "networkidle" });
     const learnOverflow = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert(learnOverflow <= 2, `mobile /learn overflow: ${learnOverflow}px`);
-    assert(mErr.length === 0, `mobile home/learn pageErrors: ${mErr.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "redesign home/learn mobile");
   } finally {
     await mb.close();
   }
 }
 
 async function verifyDesktopStudioRedesign() {
-  const { browser, page, pageErrors } = await launchAstroPage(
+  const session = await launchAstroPage(
     studioUrl(E2E_URL, "?mode=beginner&target=rho"),
     { viewport: { width: 1440, height: 900 } },
   );
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -123,9 +129,40 @@ async function verifyDesktopStudioRedesign() {
       undefined,
       { timeout: 10000 },
     );
-    await page.waitForTimeout(400);
+    await waitForFrames(page, 2);
     const begCount = await page.evaluate(() => window.__astroUi.enabledCount);
     saveShot(OUT_DIR, "redesign_04_studio_beginner.png", await page.screenshot());
+
+    // Verify Protect Cores slider polarity in Beginner Mode (dragging right lowers highlightProtection).
+    const [bvx, bvy, bvw, bvh] = (await page.evaluate(() => window.__astroUi.rects.viewport)).map(Math.round);
+    const hpBefore = await page.evaluate(() => window.__astroUi?.ghsHighlightProtection);
+    const protectRect = await page.evaluate(() => window.__astroUi?.rects?.beginner_protect_cores);
+    assert(Array.isArray(protectRect), "Missing beginner_protect_cores UI rect");
+    const pCy = protectRect[1] + protectRect[3] * 0.5;
+    await page.mouse.move(protectRect[0] + protectRect[2] * 0.12, pCy);
+    await page.mouse.down();
+    await page.mouse.move(protectRect[0] + protectRect[2] * 0.75, pCy, { steps: 8 });
+    await page.mouse.up();
+    await waitForFrames(page, 2);
+    const hpAfter = await page.evaluate(() => window.__astroUi?.ghsHighlightProtection);
+    console.log("Beginner Protect Cores HP:", hpBefore, "->", hpAfter);
+    assert(
+      typeof hpBefore === "number" && typeof hpAfter === "number" && hpAfter < hpBefore,
+      `Expected increasing Protect Cores to lower highlight_protection (${hpBefore} -> ${hpAfter})`,
+    );
+
+    // Toggle Beginner Light Pollution Map overlay ON/OFF and verify visible viewport change.
+    const shotBeforeMap = await page.screenshot();
+    await clickRect(page, "beginner_pollution_map");
+    await page.waitForFunction(() => window.__astroUi?.pollutionMapOn === true, undefined, { timeout: 6000 });
+    await waitForFrames(page, 2);
+    const shotAfterMap = await page.screenshot();
+    const begMapDiff = cropMeanAbsDiff(shotBeforeMap, shotAfterMap, bvx + 20, bvy + 20, bvx + bvw - 20, bvy + bvh - 20);
+    console.log("Beginner Pollution Map diff:", begMapDiff.toFixed(2));
+    assert(begMapDiff > 3.0, `Expected Beginner Pollution Map visible overlay, diff=${begMapDiff}`);
+    await clickRect(page, "beginner_pollution_map");
+    await page.waitForFunction(() => window.__astroUi?.pollutionMapOn === false, undefined, { timeout: 6000 });
+    await waitForFrames(page, 2);
 
     // Switch Beginner -> Advanced seamlessly and verify edits preserved.
     await clickRect(page, "mode_advanced_btn");
@@ -137,11 +174,14 @@ async function verifyDesktopStudioRedesign() {
       begCount,
       { timeout: 8000 },
     );
-    await page.waitForTimeout(350);
+    await waitForFrames(page, 2);
     saveShot(OUT_DIR, "redesign_05_studio_advanced.png", await page.screenshot());
 
-    // Test Undo / Redo using Ctrl+Z / Ctrl+Shift+Z on Step 16 toggle.
+    // Test Undo / Redo using Ctrl+Z / Ctrl+Shift+Z on Step 16 toggle with pixel checks.
+    const [vx, vy, vw, vh] = (await page.evaluate(() => window.__astroUi.rects.viewport)).map(Math.round);
+    const cropBox = [vx + 20, vy + 20, vx + vw - 20, vy + vh - 60];
     const before16 = await page.evaluate(() => Boolean(window.__astroUi?.enabled?.["16"]));
+    const shotBeforeToggle = await page.screenshot();
     await clickRect(page, "sidebar_chk_16");
     await page.waitForFunction(
       (prev) =>
@@ -149,6 +189,11 @@ async function verifyDesktopStudioRedesign() {
       before16,
       { timeout: 6000 },
     );
+    await waitForFrames(page, 2);
+    const shotAfterToggle = await page.screenshot();
+    const togglePxDiff = cropMeanAbsDiff(shotBeforeToggle, shotAfterToggle, ...cropBox);
+    console.log("Step 16 toggle viewport diff:", togglePxDiff.toFixed(2));
+    assert(togglePxDiff > 0.5, `Expected Step 16 toggle to change canvas pixels, diff=${togglePxDiff}`);
 
     await page.keyboard.press("Control+z");
     await page.waitForFunction(
@@ -157,6 +202,11 @@ async function verifyDesktopStudioRedesign() {
       before16,
       { timeout: 6000 },
     );
+    await waitForFrames(page, 2);
+    const shotUndone = await page.screenshot();
+    const undoPxDiff = cropMeanAbsDiff(shotBeforeToggle, shotUndone, ...cropBox);
+    console.log("Undo diff vs pre-toggle:", undoPxDiff.toFixed(2));
+    assert(undoPxDiff < 1.0, `Expected Ctrl+Z to restore pre-toggle pixels, diff=${undoPxDiff}`);
 
     await page.keyboard.press("Control+Shift+z");
     await page.waitForFunction(
@@ -164,42 +214,75 @@ async function verifyDesktopStudioRedesign() {
       before16,
       { timeout: 6000 },
     );
+    await waitForFrames(page, 2);
+    const shotRedone = await page.screenshot();
+    const redoPxDiff = cropMeanAbsDiff(shotAfterToggle, shotRedone, ...cropBox);
+    console.log("Redo diff vs toggled:", redoPxDiff.toFixed(2));
+    assert(redoPxDiff < 1.0, `Expected Ctrl+Shift+Z to restore toggled pixels, diff=${redoPxDiff}`);
 
     // Test Side-by-Side synchronized comparison via floating canvas HUD button.
-    const [vx, vy, vw, vh] = (await page.evaluate(() => window.__astroUi.rects.viewport)).map(Math.round);
     const shotSingle = await page.screenshot();
     await clickRect(page, "hud_sbs_btn");
     await page.waitForFunction(() => window.__astroUi?.sideBySide === true, undefined, { timeout: 6000 });
-    await page.waitForTimeout(400);
+    await waitForFrames(page, 2);
     const shotSbs = await page.screenshot();
     saveShot(OUT_DIR, "redesign_06_studio_side_by_side.png", shotSbs);
-    const sbsDiff = cropMeanAbsDiff(shotSingle, shotSbs, vx + 20, vy + 20, vx + vw - 20, vy + vh - 60);
+    const sbsDiff = cropMeanAbsDiff(shotSingle, shotSbs, ...cropBox);
     console.log("Side-by-Side split diff vs single view:", sbsDiff.toFixed(2));
     assert(sbsDiff > 5.0, `Expected visible Side-by-Side dual view, diff=${sbsDiff}`);
 
-    // Toggle Side-by-Side back off cleanly and check recipe autosave persisted to localStorage.
+    // Toggle Side-by-Side back off cleanly and check schema v2 recipe autosave + full reload restore.
     await page.keyboard.press("KeyS");
     await page.waitForFunction(
       () => window.__astroUi?.sideBySide === false && window.__astroUi?.saved === true,
       undefined,
       { timeout: 6000 },
     );
-    const savedKeys = await page.evaluate(() =>
-      Object.keys(localStorage).filter((k) => k.startsWith("astro_studio_recipe_v1:")),
+    await waitForFrames(page, 2);
+    const savedEnabledCount = await page.evaluate(() => window.__astroUi.enabledCount);
+    const shotPreReload = await page.screenshot();
+    const savedRecipes = await page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("astro_studio_recipe_v1:"))
+        .map((k) => ({ key: k, raw: localStorage.getItem(k) })),
     );
-    assert(savedKeys.length >= 1, `Expected autosaved recipe in localStorage, got ${JSON.stringify(savedKeys)}`);
+    assert(savedRecipes.length >= 1, `Expected autosaved recipe in localStorage, got ${JSON.stringify(savedRecipes)}`);
+    const parsedRecipe = JSON.parse(savedRecipes[0].raw);
+    assert(parsedRecipe.schema_version === 2, `Expected schema_version===2, got ${parsedRecipe.schema_version}`);
 
-    assert(pageErrors.length === 0, `desktop studio redesign pageErrors: ${pageErrors.join("; ")}`);
+    await page.goto(studioUrl(E2E_URL, "?target=rho"), { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.waitForFunction(
+      () =>
+        document.getElementById("loading_overlay")?.style?.display === "none" &&
+        document.body.dataset.astroReady === "1" &&
+        Array.isArray(window.__astroUi?.rects?.top_restore_edits_btn),
+      undefined,
+      { timeout: 60000 },
+    );
+    await clickRect(page, "top_restore_edits_btn");
+    await page.waitForFunction(
+      (c) => window.__astroUi?.enabledCount === c,
+      savedEnabledCount,
+      { timeout: 10000 },
+    );
+    await waitForFrames(page, 2);
+    const shotRestored = await page.screenshot();
+    const restoreDiff = cropMeanAbsDiff(shotPreReload, shotRestored, ...cropBox);
+    console.log("Reload Restore Edits viewport diff:", restoreDiff.toFixed(2));
+    assert(restoreDiff < 2.0, `Expected Restore Edits after reload to match pre-reload pixels, diff=${restoreDiff}`);
+
+    assertNoRuntimeErrors(session, "redesign desktop studio");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyMobileStudioRedesign() {
-  const { browser, page, pageErrors } = await launchAstroPage(
+  const mSession = await launchAstroPage(
     studioUrl(E2E_URL, "?mode=beginner&target=m42"),
     { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
   );
+  const { browser, page } = mSession;
 
   try {
     await page.waitForFunction(
@@ -234,7 +317,7 @@ async function verifyMobileStudioRedesign() {
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert(overflow <= 2, `mobile studio overflow: ${overflow}px`);
-    assert(pageErrors.length === 0, `mobile studio redesign pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "redesign mobile studio");
   } finally {
     await browser.close();
   }

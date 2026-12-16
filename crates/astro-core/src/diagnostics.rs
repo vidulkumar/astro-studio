@@ -2,10 +2,10 @@
 //! border scans, spatial sky quartiles, clipping fractions, and neighborhood residuals.
 
 use crate::color_space::rec709_luma;
-use crate::image::{AstroImage, BayerPattern, ColorSpace};
+use crate::image::{AstroImage, BayerPattern};
 use crate::linear_crop::detect_black_borders;
 use crate::pipeline::PipelineStep;
-use crate::presets::PresetId;
+use crate::presets::{PresetId, is_likely_pre_stretched};
 use crate::stats::{ImageStats, median_in_place};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ pub fn diagnose_image(image: &AstroImage, stats: &ImageStats) -> Vec<ImageDiagno
     check_sky_tint(r_med, b_med, avg_med, &mut findings);
     check_spatial_sky_gradient(image, avg_med, &mut findings);
     check_clipping_and_noise(image, avg_med, avg_mad, &mut findings);
-    check_pre_stretched_source(image, avg_med, &mut findings);
+    check_pre_stretched_source(image, stats, avg_med, &mut findings);
 
     if findings.is_empty() {
         findings.push(ImageDiagnostic {
@@ -451,10 +451,11 @@ fn check_clipping_and_noise(
 
 fn check_pre_stretched_source(
     image: &AstroImage,
+    stats: &ImageStats,
     avg_med: f32,
     findings: &mut Vec<ImageDiagnostic>,
 ) {
-    if image.color_space == ColorSpace::NonLinear || avg_med > 0.14 {
+    if is_likely_pre_stretched(image, stats) {
         findings.push(ImageDiagnostic {
             id: "pre-stretched-input",
             title: "Already-stretched photo detected".to_owned(),
@@ -472,7 +473,7 @@ fn check_pre_stretched_source(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image::ImageMetadata;
+    use crate::image::{ColorSpace, ImageMetadata};
     use crate::stats::compute_stats;
 
     fn solid_img(w: u32, h: u32, rgb: [f32; 3], space: ColorSpace) -> AstroImage {

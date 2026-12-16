@@ -161,6 +161,13 @@ fn trigger_browser_download(filename: &str, mime: &str, bytes: &[u8]) -> Result<
     anchor.set_href(&url);
     anchor.set_download(filename);
     anchor.click();
-    let _ = web_sys::Url::revoke_object_url(&url);
+    let url_to_revoke = url.clone();
+    let cb = wasm_bindgen::closure::Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url_to_revoke);
+    });
+    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+        cb.unchecked_ref(),
+        10_000,
+    );
     Ok(())
 }

@@ -19,13 +19,13 @@ use flate2::read::GzDecoder;
 
 pub use dng::decode_dng;
 pub use error::IoError;
-pub use fits::{decode_fits, encode_fits_u16};
+pub use fits::{decode_fits, decode_fits_with_limit, encode_fits_u16};
 pub use format::{FORMAT_CATALOG, FormatInfo, ImageFormat, detect_format, supported_extensions};
 pub use incremental::{DecodeProgress, DecodeStepOutcome, IncrementalDecodeJob};
-pub use jpeg_io::{decode_jpeg, encode_jpeg_u8};
-pub use png_io::{decode_png, encode_png_u16};
-pub use tiff_io::{decode_tiff, encode_tiff_u16};
-pub use xisf::{decode_xisf, encode_xisf_f32};
+pub use jpeg_io::{decode_jpeg, decode_jpeg_with_limit, encode_jpeg_u8};
+pub use png_io::{decode_png, decode_png_with_limit, encode_png_u16};
+pub use tiff_io::{decode_tiff, decode_tiff_with_limit, encode_tiff_u16};
+pub use xisf::{decode_xisf, decode_xisf_with_limit, encode_xisf_f32};
 
 #[derive(Debug, Clone)]
 pub struct LoadedImage {
@@ -45,10 +45,43 @@ impl From<AstroImage> for LoadedImage {
 
 pub(crate) const MAX_DECOMPRESSED_BYTES: usize = 512 * 1024 * 1024;
 
+/// Validates image pixel dimensions before decoding allocates large pixel buffers.
+pub fn check_pixel_limit(
+    width: u32,
+    height: u32,
+    max_pixels: Option<usize>,
+    format_label: &str,
+) -> Result<usize, IoError> {
+    let count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| {
+            IoError::UnsupportedPixelLayout(format!("{format_label} dimensions overflow"))
+        })?;
+    if let Some(cap) = max_pixels
+        && count > cap
+    {
+        return Err(IoError::UnsupportedPixelLayout(format!(
+            "{format_label} {width}x{height} ({:.1} MP) exceeds browser cap ({:.1} MP) — use desktop/CLI or crop first",
+            count as f64 / 1_000_000.0,
+            cap as f64 / 1_000_000.0,
+        )));
+    }
+    Ok(count)
+}
+
 /// Decodes any supported format (including `.fits.gz` / gzipped images) into a normalized
 /// `[0.0, 1.0]` planar `AstroImage`.
 pub fn load_image_from_bytes(filename: &str, bytes: &[u8]) -> Result<LoadedImage, IoError> {
-    let mut loaded = load_image_from_bytes_inner(filename, bytes, 0)?;
+    load_image_from_bytes_with_limit(filename, bytes, None)
+}
+
+/// Variant of `load_image_from_bytes` that enforces an optional pixel count ceiling.
+pub fn load_image_from_bytes_with_limit(
+    filename: &str,
+    bytes: &[u8],
+    max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
+    let mut loaded = load_image_from_bytes_inner(filename, bytes, 0, max_pixels)?;
     loaded.image.metadata.name = filename.to_owned();
     Ok(loaded)
 }
@@ -57,6 +90,7 @@ fn load_image_from_bytes_inner(
     filename: &str,
     bytes: &[u8],
     depth: u8,
+    max_pixels: Option<usize>,
 ) -> Result<LoadedImage, IoError> {
     if depth == 0 && bytes.starts_with(&[0x1F, 0x8B]) {
         let mut decoder = GzDecoder::new(bytes).take(MAX_DECOMPRESSED_BYTES as u64 + 1);
@@ -73,22 +107,22 @@ fn load_image_from_bytes_inner(
             .strip_suffix(".gz")
             .or_else(|| filename.strip_suffix(".GZ"))
             .unwrap_or(filename);
-        return load_image_from_bytes_inner(inner_name, &inner, depth + 1);
+        return load_image_from_bytes_inner(inner_name, &inner, depth + 1, max_pixels);
     }
 
     match detect_format(filename, bytes)? {
-        ImageFormat::Fits => decode_fits(bytes, filename),
-        ImageFormat::Xisf => decode_xisf(bytes, filename),
-        ImageFormat::CameraRaw => decode_camera_raw(bytes, filename),
+        ImageFormat::Fits => decode_fits_with_limit(bytes, filename, max_pixels),
+        ImageFormat::Xisf => decode_xisf_with_limit(bytes, filename, max_pixels),
+        ImageFormat::CameraRaw => decode_camera_raw_with_limit(bytes, filename, max_pixels),
         ImageFormat::Tiff => {
             if dng::has_dng_version_tag(bytes) {
-                decode_dng(bytes, filename, None)
+                decode_dng(bytes, filename, max_pixels)
             } else {
-                Ok(decode_tiff(bytes, filename)?.into())
+                Ok(decode_tiff_with_limit(bytes, filename, max_pixels)?.into())
             }
         }
-        ImageFormat::Png => Ok(decode_png(bytes, filename)?.into()),
-        ImageFormat::Jpeg => Ok(decode_jpeg(bytes, filename)?.into()),
+        ImageFormat::Png => Ok(decode_png_with_limit(bytes, filename, max_pixels)?.into()),
+        ImageFormat::Jpeg => Ok(decode_jpeg_with_limit(bytes, filename, max_pixels)?.into()),
     }
 }
 
@@ -104,19 +138,17 @@ pub(crate) fn decode_camera_raw_non_dng(_bytes: &[u8], filename: &str) -> Result
     )))
 }
 
-#[cfg(feature = "camera-raw")]
-fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
-    camera_raw::decode_camera_raw(bytes, filename)
-}
-
-#[cfg(not(feature = "camera-raw"))]
-fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+fn decode_camera_raw_with_limit(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
     if filename
         .rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("dng"))
         || dng::has_dng_version_tag(bytes)
     {
-        return decode_dng(bytes, filename, None);
+        return decode_dng(bytes, filename, max_pixels);
     }
     decode_camera_raw_non_dng(bytes, filename)
 }

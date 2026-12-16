@@ -31,7 +31,7 @@ export default {
         status: "ok",
         app: "astro-studio",
         phase: 4,
-        version: "0.7.0",
+        version: "0.8.0",
         headers: {
           coop: "same-origin",
           coep: "require-corp",
@@ -42,18 +42,6 @@ export default {
 
     if (url.pathname === "/app" || url.pathname === "/app/") {
       return Response.redirect(new URL(`/studio${url.search}`, url).toString(), 302);
-    }
-
-    if (url.pathname === "/studio" || url.pathname === "/studio/") {
-      const studioUrl = new URL("/studio.html", url);
-      studioUrl.search = url.search;
-      return env.ASSETS.fetch(new Request(studioUrl.toString(), request));
-    }
-
-    if (url.pathname === "/learn" || url.pathname === "/learn/") {
-      const learnUrl = new URL("/learn.html", url);
-      learnUrl.search = url.search;
-      return env.ASSETS.fetch(new Request(learnUrl.toString(), request));
     }
 
     if (url.pathname.startsWith("/api/")) {

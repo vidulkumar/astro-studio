@@ -81,8 +81,19 @@ struct Compression {
 
 /// Decodes the first `<Image>` of a monolithic XISF file into normalized planar `f32`.
 pub fn decode_xisf(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    decode_xisf_with_limit(bytes, filename, None)
+}
+
+/// Variant of `decode_xisf` enforcing an optional pixel ceiling before allocating buffers.
+pub fn decode_xisf_with_limit(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
     let xml = header_xml(bytes)?;
     let header = parse_image_header(xml)?;
+    let (w, h) = (to_u32(header.width)?, to_u32(header.height)?);
+    let _ = crate::check_pixel_limit(w, h, max_pixels, "XISF")?;
     let payload = read_payload(bytes, &header)?;
     let samples = decode_samples(&payload, &header)?;
     let planes = split_planes(&samples, &header);
@@ -94,7 +105,6 @@ pub fn decode_xisf(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError>
         fits_headers: header.keywords.clone(),
         ..Default::default()
     };
-    let (w, h) = (to_u32(header.width)?, to_u32(header.height)?);
 
     if header.channels == 1 {
         let mono = planes.into_iter().next().unwrap_or_default();

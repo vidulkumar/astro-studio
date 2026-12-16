@@ -8,7 +8,7 @@ use crate::file_dialog::trigger_open_file_dialog;
 use crate::state::AstroStudioApp;
 use crate::widgets::draw_histogram;
 
-use super::{TipContext, control_hint_line};
+use super::{ControlChange, TipContext, control_hint_line};
 
 pub fn render_single_exposure(
     app: &mut AstroStudioApp,
@@ -29,14 +29,16 @@ pub fn render_single_exposure(
             );
             ui.add_space(4.0);
             let btn = egui::Button::new(
-                RichText::new("Open Image from Device")
+                RichText::new("Open Photo from Device")
                     .strong()
                     .color(theme.text_primary),
             )
             .fill(theme.accent_fill)
             .stroke(Stroke::new(1.0, theme.border_active));
             if ui.add_sized([ui.available_width(), 30.0], btn).clicked() {
-                trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+                let load_id = app.next_file_load_id();
+                let tx = app.file_tx.clone();
+                trigger_open_file_dialog(load_id, tx, ctx.clone());
             }
             ui.add_space(3.0);
             ui.label(
@@ -50,13 +52,16 @@ pub fn render_single_exposure(
     if app.raw_mono_bayer.is_some() {
         ui.add_space(4.0);
         let mut next_bayer = app.selected_bayer;
-        egui::ComboBox::from_id_salt("step1_bayer_cfa")
-            .selected_text(next_bayer.label())
-            .show_ui(ui, |ui| {
-                for pattern in BayerPattern::ALL {
-                    ui.selectable_value(&mut next_bayer, pattern, pattern.label());
-                }
-            });
+        ui.horizontal(|ui| {
+            ui.label("Bayer CFA:");
+            egui::ComboBox::from_id_salt("step1_bayer_cfa")
+                .selected_text(next_bayer.label())
+                .show_ui(ui, |ui| {
+                    for pattern in BayerPattern::ALL {
+                        ui.selectable_value(&mut next_bayer, pattern, pattern.label());
+                    }
+                });
+        });
         if next_bayer != app.selected_bayer {
             bayer_to_apply = Some(next_bayer);
         }
@@ -158,9 +163,10 @@ pub fn render_linear_crop(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: Tip
     dirty
 }
 
-pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
+pub(super) fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> ControlChange {
     let theme = app.theme();
     let mut dirty = false;
+    let mut view_only = false;
     let bg = &mut app.params.background;
 
     let map_chk = tips.checkbox(
@@ -170,9 +176,9 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipC
         "bg_pollution_map",
     );
     app.ui_probe.record_rect("bg_pollution_map_chk", map_chk.rect);
-    dirty |= map_chk.changed();
+    view_only |= map_chk.changed();
 
-    dirty |= tips
+    view_only |= tips
         .checkbox(ui, &mut bg.show_model_only, "Show Sky Glow Model Only", "bg_model_only")
         .changed();
 
@@ -260,14 +266,23 @@ pub fn render_background(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipC
             .small()
             .monospace(),
         );
+        let red_lbl = if reduction >= 0.0 {
+            format!("-{reduction:.0}%")
+        } else {
+            format!("+{:.0}%", -reduction)
+        };
         ui.label(
-            RichText::new(format!("Sky Gradient: {:.4} -> {:.4} (-{reduction:.0}%)", res.gradient_before, res.gradient_after))
+            RichText::new(format!("Sky Gradient: {:.4} -> {:.4} ({red_lbl})", res.gradient_before, res.gradient_after))
                 .small()
                 .monospace()
                 .color(theme.success),
         );
     }
-    dirty
+    ControlChange::from(dirty).combine(if view_only {
+        ControlChange::ViewOnly
+    } else {
+        ControlChange::None
+    })
 }
 
 pub fn render_star_correction(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
@@ -405,8 +420,13 @@ pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: T
             0.0
         };
         ui.add_space(6.0);
+        let sharp_lbl = if gain >= 0.0 {
+            format!("Nebula Sharpness: +{gain:.1}% ({} RL iters)", res.iterations_run)
+        } else {
+            format!("Nebula Sharpness: {gain:.1}% ({} RL iters)", res.iterations_run)
+        };
         ui.label(
-            RichText::new(format!("Nebula Sharpness: +{gain:.1}% ({} RL iters)", res.iterations_run))
+            RichText::new(sharp_lbl)
                 .small()
                 .monospace()
                 .color(theme.success),

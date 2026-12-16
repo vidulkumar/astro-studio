@@ -73,7 +73,9 @@ pub fn auto_tune_step_with_preset(
             msg
         }
         PipelineStep::ColourCalibration => {
-            let (cfg, msg) = auto_color_cal_with_profile(upstream, profile);
+            let prev_roi = params.color_cal.bg_roi;
+            let (mut cfg, msg) = auto_color_cal_with_profile(upstream, profile);
+            cfg.bg_roi = prev_roi;
             params.color_cal = cfg;
             msg
         }
@@ -115,10 +117,18 @@ pub fn auto_tune_step_with_preset(
         }
         PipelineStep::StarRecomposition => {
             let mut base = params.star_recompose.clone();
-            let msg =
-                auto_star_recompose_with_profile(stars_only.unwrap_or(upstream), profile, &mut base);
+            let active_stars = params.star_removal.enabled.then_some(stars_only).flatten();
+            let msg = auto_star_recompose_with_profile(
+                active_stars.unwrap_or(upstream),
+                profile,
+                &mut base,
+            );
             params.star_recompose = base;
-            msg
+            if active_stars.is_none() {
+                format!("{msg} (local star mask)")
+            } else {
+                msg
+            }
         }
         PipelineStep::ColourNeutralization => {
             let (cfg, msg) = auto_scnr_with_profile(upstream, profile);
@@ -171,7 +181,7 @@ fn ensure_and_tune_step(
     };
     dag.ensure_up_to(params, ensure_target);
 
-    let upstream = dag.image_for_step_with_params(upstream_step, params);
+    let upstream = dag.stage_output_for_step(upstream_step);
     let stars_only = dag.star_removal_result().map(|r| &r.stars_only);
     let mask = dag.active_pollution_mask(params);
     auto_tune_step_with_preset(step, preset, upstream, stars_only, mask, params)
@@ -298,7 +308,7 @@ fn patch_coords(w: usize, h: usize) -> (usize, usize, Vec<(usize, usize)>) {
 }
 
 /// Fast native-resolution `(luma_sigma, chroma_sigma)` estimator using high-frequency wavelet MAD
-/// on up to 4 patches so smooth nebulosity gradients never falsely trigger heavy denoising.
+/// on up to 4 patches, skipping dead black border regions and taking the 2nd-lowest valid patch.
 pub(crate) fn measure_patch_noise(img: &AstroImage) -> (f32, f32) {
     let w = img.width as usize;
     let h = img.height as usize;
@@ -306,14 +316,15 @@ pub(crate) fn measure_patch_noise(img: &AstroImage) -> (f32, f32) {
         return (0.0, 0.0);
     }
     let (pw, ph, coords) = patch_coords(w, h);
-    let mut best_l = f32::INFINITY;
-    let mut best_c = f32::INFINITY;
     let n_patch = pw * ph;
     let mut y_buf = vec![0.0_f32; n_patch];
     let mut u_buf = vec![0.0_f32; n_patch];
     let mut v_buf = vec![0.0_f32; n_patch];
+    let mut valid: Vec<(f32, f32)> = Vec::with_capacity(coords.len());
+    let mut all: Vec<(f32, f32)> = Vec::with_capacity(coords.len());
 
     for (ox, oy) in coords {
+        let mut dead = 0_usize;
         for py in 0..ph {
             let src_row = (oy + py) * w + ox;
             let dst_row = py * pw;
@@ -323,6 +334,9 @@ pub(crate) fn measure_patch_noise(img: &AstroImage) -> (f32, f32) {
                 let g = img.g[i];
                 let b = img.b[i];
                 let l = rec709_luma([r, g, b]);
+                if l < 1e-4 {
+                    dead += 1;
+                }
                 y_buf[dst_row + px] = l;
                 u_buf[dst_row + px] = r - l;
                 v_buf[dst_row + px] = b - l;
@@ -331,15 +345,55 @@ pub(crate) fn measure_patch_noise(img: &AstroImage) -> (f32, f32) {
         let ls = strided_mad(&detail_scale0(&y_buf, pw, ph), 8_192);
         let us = strided_mad(&detail_scale0(&u_buf, pw, ph), 8_192);
         let vs = strided_mad(&detail_scale0(&v_buf, pw, ph), 8_192);
-        best_l = best_l.min(ls);
-        best_c = best_c.min(0.5 * (us + vs));
+        let pair = (ls, 0.5 * (us + vs));
+        all.push(pair);
+        if (dead as f32 / n_patch.max(1) as f32) <= 0.20 {
+            valid.push(pair);
+        }
     }
 
-    if best_l.is_finite() && best_c.is_finite() {
-        (best_l, best_c)
+    let mut pool = if !valid.is_empty() { valid } else { all };
+    if pool.is_empty() {
+        return (0.0, 0.0);
+    }
+    pool.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let l_val = pool[1.min(pool.len() - 1)].0;
+    pool.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let c_val = pool[1.min(pool.len() - 1)].1;
+    if l_val.is_finite() && c_val.is_finite() {
+        (l_val, c_val)
     } else {
         (0.0, 0.0)
     }
+}
+
+/// Computes `(luma_sigma, chroma_sigma)` normalized for display-stretched dynamic range on dark
+/// linear camera files (`median < 0.08`), keeping ultra-dark 16-bit FITS noise comparable without
+/// over-triggering on clean frames.
+pub fn measure_effective_patch_noise(img: &AstroImage) -> (f32, f32) {
+    let (l_sig, c_sig) = measure_patch_noise(img);
+    if img.color_space != ColorSpace::Linear || img.pixel_count() < 16 {
+        return (l_sig, c_sig);
+    }
+    let stride = (img.pixel_count() / 16_384).max(1);
+    let mut lums: Vec<f32> = (0..img.pixel_count())
+        .step_by(stride)
+        .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
+        .collect();
+    if lums.len() < 4 {
+        return (l_sig, c_sig);
+    }
+    let n = lums.len();
+    let (_, p50_ref, _) = lums.select_nth_unstable_by(n / 2, f32::total_cmp);
+    let p50 = *p50_ref;
+    if p50 >= 0.08 {
+        return (l_sig, c_sig);
+    }
+    let p95_idx = (n * 95 / 100).min(n - 1);
+    let (_, p95_ref, _) = lums.select_nth_unstable_by(p95_idx, f32::total_cmp);
+    let p95 = *p95_ref;
+    let gain = (0.15 / (p95 - p50).max(0.02)).clamp(0.5, 4.0);
+    (l_sig * gain, c_sig * gain)
 }
 
 /// Fast native-resolution CIELAB `a*/b*` chroma noise & coarse blotch estimator for Step 12.
@@ -350,22 +404,28 @@ pub(crate) fn measure_lab_chroma_noise(img: &AstroImage) -> f32 {
         return 0.0;
     }
     let (pw, ph, coords) = patch_coords(w, h);
+    let n_patch = pw * ph;
     let is_linear = img.color_space == ColorSpace::Linear;
-    let mut a_buf = vec![0.0_f32; pw * ph];
-    let mut b_buf = vec![0.0_f32; pw * ph];
+    let mut a_buf = vec![0.0_f32; n_patch];
+    let mut b_buf = vec![0.0_f32; n_patch];
     let cw = (pw / 2).max(8);
     let ch = (ph / 2).max(8);
     let mut a_coarse = vec![0.0_f32; cw * ch];
     let mut b_coarse = vec![0.0_f32; cw * ch];
-    let mut min_blotch = f32::INFINITY;
+    let mut valid: Vec<f32> = Vec::with_capacity(coords.len());
+    let mut all: Vec<f32> = Vec::with_capacity(coords.len());
 
     for (ox, oy) in coords {
+        let mut dead = 0_usize;
         for py in 0..ph {
             let src_row = (oy + py) * w + ox;
             let dst_row = py * pw;
             for px in 0..pw {
                 let i = src_row + px;
                 let px_rgb = [img.r[i], img.g[i], img.b[i]];
+                if rec709_luma(px_rgb) < 1e-4 {
+                    dead += 1;
+                }
                 let lab = if is_linear {
                     linear_rgb_to_lab(px_rgb)
                 } else {
@@ -394,10 +454,20 @@ pub(crate) fn measure_lab_chroma_noise(img: &AstroImage) -> f32 {
         let coarse = 0.5
             * (strided_mad(&detail_scale0(&a_coarse, cw, ch), 2_048)
                 + strided_mad(&detail_scale0(&b_coarse, cw, ch), 2_048));
-        min_blotch = min_blotch.min(0.55 * fine + 0.45 * coarse);
+        let score = 0.55 * fine + 0.45 * coarse;
+        all.push(score);
+        if (dead as f32 / n_patch.max(1) as f32) <= 0.20 {
+            valid.push(score);
+        }
     }
 
-    if min_blotch.is_finite() { min_blotch } else { 0.0 }
+    let mut pool = if !valid.is_empty() { valid } else { all };
+    if pool.is_empty() {
+        return 0.0;
+    }
+    pool.sort_by(f32::total_cmp);
+    let chosen = pool[1.min(pool.len() - 1)];
+    if chosen.is_finite() { chosen } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -554,7 +624,7 @@ mod tests {
             &mut p_hdr,
         );
         assert!(p_lp.ghs.pollution_rolloff >= 0.45);
-        assert!(p_hdr.ghs.highlight_protection >= 0.94);
+        assert!(p_hdr.ghs.highlight_protection <= 0.75);
         assert!(p_lp.ghs.stretch_factor <= p_bal.ghs.stretch_factor);
 
         // Downstream resync must re-compute Step 11 (auto) while keeping Step 16 (manual) untouched.

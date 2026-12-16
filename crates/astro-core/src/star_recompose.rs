@@ -48,6 +48,7 @@ impl RecomposePreview {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StarRecomposeConfig {
     pub enabled: bool,
     pub blend_mode: RecomposeBlendMode,

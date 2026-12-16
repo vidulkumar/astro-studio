@@ -12,6 +12,7 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LocalContrastConfig {
     pub enabled: bool,
     pub kernel_radius: u32,
@@ -80,7 +81,7 @@ pub fn apply_local_contrast_masked(
         };
     }
 
-    let coarse_tile = (cfg.kernel_radius * 2).clamp(32, 256) as usize;
+    let coarse_tile = (cfg.kernel_radius * 2).clamp(32, 1024) as usize;
     let coarse = clahe_l_star(&l_in, w, h, coarse_tile, cfg.contrast_limit);
     let combined = if cfg.multi_scale {
         let fine_tile = (coarse_tile / 2).max(20);

@@ -10,6 +10,7 @@ use crate::image::{AstroImage, ColorSpace};
 use crate::stats::strided_mad;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ChromaCleanupConfig {
     pub enabled: bool,
     pub strength: f32,

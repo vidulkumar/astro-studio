@@ -3,6 +3,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
@@ -48,7 +49,8 @@ async function main() {
     "missing COEP header on /api/health",
   );
 
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const { browser, page } = session;
 
   try {
     // 1. Verify OPFS checkpoint cache persisted raw Step 1 FITS automatically
@@ -217,10 +219,7 @@ async function main() {
       `expected Journey Grid Column 3 card rendered, meanL=${col3Card.meanL.toFixed(1)} stdL=${col3Card.stdL.toFixed(1)}`,
     );
 
-    assert(
-      pageErrors.length === 0,
-      `unexpected page errors: ${pageErrors.join("; ")}`,
-    );
+    assertNoRuntimeErrors(session, "phase2 desktop");
     console.log(`ALL PHASE 2 LIVE E2E CHECKS PASSED! Screenshots saved to ${OUT_DIR}`);
   } finally {
     await browser.close();

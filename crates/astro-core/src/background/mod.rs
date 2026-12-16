@@ -64,6 +64,7 @@ pub struct BgSample {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BackgroundConfig {
     pub enabled: bool,
     pub mode: BackgroundMode,

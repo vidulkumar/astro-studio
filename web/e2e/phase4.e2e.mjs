@@ -2,6 +2,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
   findBrowserExecutable,
@@ -16,10 +17,11 @@ const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
 async function verifyLandingDesktop() {
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const session = await launchAstroPage(E2E_URL, {
     viewport: { width: 1440, height: 900 },
     waitForWasm: false,
   });
+  const { browser, page } = session;
 
   try {
     const wasmRequests = [];
@@ -76,19 +78,20 @@ async function verifyLandingDesktop() {
     const shotLandingDesktop = await page.screenshot();
     saveShot(OUT_DIR, "p4_01_landing_desktop.png", shotLandingDesktop);
 
-    assert(pageErrors.length === 0, `landing desktop pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "phase4 landing desktop");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyLandingMobileAndNavigation() {
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const session = await launchAstroPage(E2E_URL, {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
     waitForWasm: false,
   });
+  const { browser, page } = session;
 
   try {
     const dims = await page.evaluate(() => ({
@@ -118,14 +121,15 @@ async function verifyLandingMobileAndNavigation() {
       { timeout: 60000 },
     );
     await page.waitForTimeout(600);
-    assert(pageErrors.length === 0, `mobile nav pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "phase4 mobile landing nav");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyDesktopPhase4Studio() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const { browser, page } = session;
 
   try {
     const bridges = await page.evaluate(() => ({
@@ -176,14 +180,14 @@ async function verifyDesktopPhase4Studio() {
     console.log("Step 14 Recompose:", s12, "diff vs Step 8:", diff12vs7.toFixed(2));
     assert(s12.meanL > 36 && s12.stdL > 18 && diff12vs7 > 4.0, "expected stars recomposed cleanly");
 
-    assert(pageErrors.length === 0, `desktop studio pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "phase4 desktop studio");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyMobilePhoneStudio() {
-  const { browser, page, pageErrors } = await launchAstroPage(
+  const session = await launchAstroPage(
     studioUrl(E2E_URL, "?target=m42&preset=balanced"),
     {
       viewport: { width: 390, height: 844 },
@@ -191,6 +195,7 @@ async function verifyMobilePhoneStudio() {
       hasTouch: true,
     },
   );
+  const { browser, page } = session;
 
   try {
     const shotView = await page.screenshot();
@@ -231,7 +236,7 @@ async function verifyMobilePhoneStudio() {
     console.log("Mobile Journey Grid diff:", journeyDiff.toFixed(2));
     assert(journeyDiff > 10.0, "expected mobile Journey 1-column cards rendered");
 
-    assert(pageErrors.length === 0, `mobile studio pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "phase4 mobile studio");
   } finally {
     await browser.close();
   }

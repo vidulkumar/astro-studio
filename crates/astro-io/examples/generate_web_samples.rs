@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 
 use astro_core::{
-    AstroImage, ColorSpace, DagPipelineCache, PipelineParams, PipelineStep, SampleTarget,
-    StfConfig, apply_stf_cpu, compute_auto_stf, compute_stats, generate_sample_target,
-    suggest_auto_ghs,
+    AstroImage, ColorSpace, DagPipelineCache, LinearCropConfig, PipelineParams, PipelineStep,
+    SampleTarget, StfConfig, apply_linear_crop, apply_stf_cpu, compute_auto_stf, compute_stats,
+    generate_sample_target, suggest_auto_ghs,
 };
 use astro_io::encode_jpeg_u8;
 
@@ -102,7 +102,7 @@ fn main() {
         }
     }
 
-    // Generate 00..=15 progression steps for Rho Ophiuchi at 480x320.
+    // Generate 00..=17 progression steps for Rho Ophiuchi at 480x320.
     let raw_small = generate_sample_target(SampleTarget::RhoOphiuchi, 480, 320);
     let noisy_raw = add_deterministic_shot_noise(&raw_small, 0.014);
     let noisy_sub_stf = render_stf_image(&noisy_raw, &StfConfig::default());
@@ -110,7 +110,7 @@ fn main() {
     let mut params = PipelineParams::default();
     let mut dag = DagPipelineCache::new(raw_small.clone(), 1);
     dag.ensure_up_to(&params, PipelineStep::Denoise);
-    let dn_stats = compute_stats(dag.image_for_step_with_params(PipelineStep::Denoise, &params));
+    let dn_stats = compute_stats(dag.stage_output_for_step(PipelineStep::Denoise));
     params.ghs = suggest_auto_ghs(&dn_stats);
     dag.ensure_up_to(&params, PipelineStep::FinalAdjustment);
 
@@ -127,8 +127,24 @@ fn main() {
         if num <= 2 {
             continue;
         }
-        let img = dag.image_for_step_with_params(step, &params);
-        let out_img = if DagPipelineCache::should_apply_stf_view(step, &params) || num < 10 {
+        if step == PipelineStep::LinearCrop {
+            let trimmed = apply_linear_crop(
+                dag.stage_output_for_step(PipelineStep::AutoStretch),
+                &LinearCropConfig {
+                    enabled: true,
+                    left: 0.04,
+                    top: 0.04,
+                    right: 0.96,
+                    bottom: 0.96,
+                },
+            )
+            .image;
+            let trimmed_stf = render_stf_image(&trimmed, &params.stf);
+            write_jpg(&steps_dir.join("s04.jpg"), &trimmed_stf, 86);
+            continue;
+        }
+        let img = dag.stage_output_for_step(step);
+        let out_img = if DagPipelineCache::should_apply_stf_view(step, &params) || num < 11 {
             render_stf_image(img, &params.stf)
         } else {
             img.clone()

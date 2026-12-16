@@ -20,7 +20,7 @@ impl StarRemovalEngine {
     pub const fn label(self) -> &'static str {
         match self {
             Self::BuiltInTiledWavelet => "Built-in Tiled Wavelet",
-            Self::CustomOnnx => "Custom ONNX (WebGPU/OPFS)",
+            Self::CustomOnnx => "Custom ONNX Slot (Local OPFS Cache)",
         }
     }
 }
@@ -46,6 +46,7 @@ impl StarRemovalPreview {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StarRemovalConfig {
     pub enabled: bool,
     pub engine: StarRemovalEngine,
@@ -220,7 +221,7 @@ fn process_tile(
         }
     }
 
-    let rad = cfg.star_radius.clamp(3, 9) as usize;
+    let rad = cfg.star_radius.clamp(3, 24) as usize;
     let bg_r = morph_open_1d(&r, tw, th, rad);
     let bg_g = morph_open_1d(&g, tw, th, rad);
     let bg_b = morph_open_1d(&b, tw, th, rad);
@@ -231,7 +232,7 @@ fn process_tile(
     let thresh = (exc_mad * cfg.sensitivity.clamp(1.5, 8.0)).max(0.012);
 
     // Compactness check prevents broad bright nebula cores from being eroded as stars.
-    let broad_rad = (rad * 2 + 2).min(18);
+    let broad_rad = (rad * 2 + 2).min(48);
     let broad_lum = morph_open_1d(&lum, tw, th, broad_rad);
     let mut seed_mask = vec![0.0_f32; tn];
     for i in 0..tn {

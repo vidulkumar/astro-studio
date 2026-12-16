@@ -5,6 +5,7 @@ use crate::image::AstroImage;
 use crate::stats::{compute_stats, median_in_place};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ColorCalConfig {
     pub enabled: bool,
     pub neutralize_background: bool,

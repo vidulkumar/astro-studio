@@ -1,4 +1,4 @@
-const CACHE_NAME = "astro-studio-v2";
+const CACHE_NAME = "astro-studio-v3";
 const PRECACHE_URLS = [
   "/",
   "/learn",
@@ -6,10 +6,16 @@ const PRECACHE_URLS = [
   "/landing.css",
   "/landing.js",
   "/file_bridge.js",
+  "/opfs.js",
+  "/ai_onnx.js",
   "/manifest.webmanifest",
   "/assets/icons/icon-192.png",
   "/assets/icons/icon-512.png",
 ];
+
+function isCacheableResponse(res) {
+  return Boolean(res && res.ok && res.status === 200 && !res.redirected);
+}
 
 function ensureIsolationHeaders(response) {
   if (!response || response.type === "opaque") return response;
@@ -31,7 +37,7 @@ self.addEventListener("install", (event) => {
       Promise.allSettled(
         PRECACHE_URLS.map((url) =>
           fetch(url).then((res) => {
-            if (res && res.ok) return cache.put(url, res);
+            if (isCacheableResponse(res)) return cache.put(url, res);
           }),
         ),
       ),
@@ -66,8 +72,19 @@ self.addEventListener("fetch", (event) => {
         const hit = await cache.match(req);
         if (hit) return ensureIsolationHeaders(hit);
         const net = await fetch(req);
-        if (net && net.ok) {
-          cache.put(req, net.clone());
+        if (isCacheableResponse(net)) {
+          const extMatch = url.pathname.match(/\.(\w+)$/);
+          const ext = extMatch ? extMatch[1] : "";
+          const keys = await cache.keys();
+          await Promise.all(
+            keys
+              .filter((k) => {
+                const kp = new URL(k.url).pathname;
+                return kp !== url.pathname && /^\/astro-web-.*\.(wasm|js)$/.test(kp) && kp.endsWith("." + ext);
+              })
+              .map((k) => cache.delete(k)),
+          );
+          await cache.put(req, net.clone());
         }
         return ensureIsolationHeaders(net);
       }),
@@ -89,7 +106,7 @@ self.addEventListener("fetch", (event) => {
       caches.open(CACHE_NAME).then(async (cache) => {
         try {
           const net = await fetch(req);
-          if (net && net.ok) {
+          if (isCacheableResponse(net)) {
             cache.put(req, net.clone());
           }
           return ensureIsolationHeaders(net);
@@ -115,7 +132,7 @@ self.addEventListener("fetch", (event) => {
         const hit = await cache.match(req);
         const networkPromise = fetch(req)
           .then((net) => {
-            if (net && net.ok) cache.put(req, net.clone());
+            if (isCacheableResponse(net)) cache.put(req, net.clone());
             return net;
           })
           .catch(() => null);

@@ -5,6 +5,7 @@ use tiff::ColorType as TiffColorType;
 use tiff::decoder::{Decoder, DecodingResult, Limits};
 use tiff::encoder::{TiffEncoder, colortype};
 
+use crate::check_pixel_limit;
 use crate::error::IoError;
 
 fn decoding_result_to_f32(res: DecodingResult) -> Result<(Vec<f32>, &'static str), IoError> {
@@ -69,13 +70,26 @@ fn decoding_result_to_f32(res: DecodingResult) -> Result<(Vec<f32>, &'static str
 
 /// Decodes 8/16/32-bit Gray, RGB, or RGBA TIFF bytes into normalized planar `f32`.
 pub fn decode_tiff(bytes: &[u8], filename: &str) -> Result<AstroImage, IoError> {
-    let mut decoder = Decoder::new(Cursor::new(bytes))?.with_limits(Limits::unlimited());
+    decode_tiff_with_limit(bytes, filename, None)
+}
+
+/// Variant of `decode_tiff` enforcing an optional pixel ceiling before image allocation.
+pub fn decode_tiff_with_limit(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<AstroImage, IoError> {
+    let mut limits = Limits::default();
+    limits.decoding_buffer_size = 512 * 1024 * 1024;
+    limits.intermediate_buffer_size = 256 * 1024 * 1024;
+    limits.ifd_value_size = 64 * 1024 * 1024;
+    let mut decoder = Decoder::new(Cursor::new(bytes))?.with_limits(limits);
     let (width, height) = decoder.dimensions()?;
+    let pixel_count = check_pixel_limit(width, height, max_pixels, "TIFF")?;
     let color_type = decoder.colortype()?;
     let decoded = decoder.read_image()?;
     let (samples, bit_label) = decoding_result_to_f32(decoded)?;
 
-    let pixel_count = width as usize * height as usize;
     let mut r = vec![0.0_f32; pixel_count];
     let mut g = vec![0.0_f32; pixel_count];
     let mut b = vec![0.0_f32; pixel_count];

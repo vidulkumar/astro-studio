@@ -1,7 +1,7 @@
 //! Beginner Darkroom Mode UI: guided 4-step workflow backed directly by `PipelineParams`
 //! and synced Auto-tuning so switching to Advanced preserves every adjustment losslessly.
 
-use astro_core::{PipelineStep, PresetId, auto_tune_step_with_preset, preset_info, step_guide};
+use astro_core::{PipelineStep, PresetId, auto_tune_step_with_preset, preset_info};
 use egui::{RichText, Stroke, Vec2};
 
 use crate::export::render_export_buttons;
@@ -71,7 +71,6 @@ pub fn render_beginner_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
 pub fn render_beginner_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
-    let guide = step_guide(app.active_step);
     let mut switch_to_adv = false;
 
     egui::Panel::right("beginner_inspector")
@@ -113,6 +112,11 @@ pub fn render_beginner_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         ui.add_space(6.0);
                     }
 
+                    let active_preset_name = app
+                        .active_preset
+                        .map(|p| preset_info(p).name)
+                        .unwrap_or("Custom Guided Recipe");
+                    let active_n = app.params.enabled_processing_steps().len();
                     egui::Frame::NONE
                         .fill(theme.bg_card)
                         .stroke(Stroke::new(1.0, theme.border_subtle))
@@ -120,23 +124,21 @@ pub fn render_beginner_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(format!(
-                                    "Current Stage: {}. {}",
-                                    app.active_step.number(),
-                                    app.active_step.name()
-                                ))
-                                .strong()
-                                .color(theme.text_primary),
+                                RichText::new(format!("Recipe: {active_preset_name}"))
+                                    .strong()
+                                    .color(theme.text_primary),
                             );
                             ui.add_space(3.0);
                             ui.label(
-                                RichText::new(guide.goal)
-                                    .small()
-                                    .color(theme.text_secondary),
+                                RichText::new(format!(
+                                    "{active_n} processing tools active across cleanup, stretching, color, and contrast."
+                                ))
+                                .small()
+                                .color(theme.text_secondary),
                             );
                             ui.add_space(4.0);
                             ui.label(
-                                RichText::new(format!("Aim for: {}", guide.aim_for))
+                                RichText::new("Tip: Pick a photo type or click Auto Match, then fine-tune the 6 sliders on the left.")
                                     .small()
                                     .color(theme.info_amber),
                             );
@@ -304,6 +306,8 @@ fn render_beginner_cleanup_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) 
             "Show Light Pollution Map",
         )
         .on_hover_text("Shows green clean sky, red sky glow, and blue protected nebula");
+    app.ui_probe
+        .record_rect("beginner_pollution_map", map_chk.rect);
     if map_chk.changed() {
         dirty_map = true;
     }
@@ -311,8 +315,7 @@ fn render_beginner_cleanup_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) 
     if let Some(step) = toggle_step {
         app.toggle_step_enabled(step);
     } else if let Some(step) = auto_step {
-        app.select_step(step);
-        app.auto_tune_active_step();
+        app.auto_tune_step_target(step);
     } else if dirty_map {
         app.refresh_active_stage(false);
     }
@@ -334,38 +337,54 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
 
     let mut edited_steps: Vec<PipelineStep> = Vec::new();
     let mut needs_ghs_init = false;
+    let mut user_d_edited = false;
+    let mut user_hp: Option<f32> = None;
 
     // 1. Sky Brightness (GHS Stretch D)
-    let mut sky_d = app.params.ghs.stretch_factor;
+    let orig_sky_d = app.params.ghs.stretch_factor;
+    let mut sky_d = orig_sky_d;
     if ui
         .add(egui::Slider::new(&mut sky_d, 0.0..=9.0).text("Sky Brightness").fixed_decimals(2))
         .on_hover_text("Lifts faint nebulae and galaxies out of dark sky shadows")
         .changed()
+        && (sky_d - orig_sky_d).abs() > 1e-4
     {
         if !app.params.ghs.enabled {
             needs_ghs_init = true;
         }
         app.params.ghs.stretch_factor = sky_d;
+        user_d_edited = true;
         edited_steps.push(PipelineStep::StretchGhs);
     }
 
-    // 2. Protect Bright Cores (GHS HP)
-    let mut hp = app.params.ghs.highlight_protection;
-    if ui
-        .add(egui::Slider::new(&mut hp, 0.50..=1.0).text("Protect Cores").fixed_decimals(2))
-        .on_hover_text("Prevents bright nebula and galaxy centers from blowing out pure white")
-        .changed()
-    {
-        app.params.ghs.highlight_protection = hp.max(app.params.ghs.symmetry_point);
+    // 2. Protect Bright Cores (higher = lower GHS HP cutoff = stronger core protection)
+    let min_hp = (app.params.ghs.symmetry_point + 0.02).clamp(0.05, 0.99);
+    let max_protect = (1.0 - min_hp).clamp(0.0, 0.50);
+    let orig_protect = (1.0 - app.params.ghs.highlight_protection).clamp(0.0, 0.50);
+    let mut protect = orig_protect;
+    let protect_resp = ui
+        .add(egui::Slider::new(&mut protect, 0.0..=0.50).text("Protect Cores").fixed_decimals(2))
+        .on_hover_text("Higher values pull back bright nebula and galaxy cores so they do not clip to pure white");
+    app.ui_probe
+        .record_rect("beginner_protect_cores", protect_resp.rect);
+    if protect_resp.changed() && (protect - orig_protect).abs() > 1e-4 {
+        if !app.params.ghs.enabled {
+            needs_ghs_init = true;
+        }
+        let hp = (1.0 - protect.min(max_protect)).clamp(min_hp, 1.0);
+        app.params.ghs.highlight_protection = hp;
+        user_hp = Some(hp);
         edited_steps.push(PipelineStep::StretchGhs);
     }
 
     // 3. Smooth Noise & Blotches (Denoise + Post-Stretch Chroma Cleanup)
-    let mut smooth = app.params.chroma_cleanup.strength.max(app.params.denoise.strength);
+    let orig_smooth = app.params.chroma_cleanup.strength.max(app.params.denoise.strength);
+    let mut smooth = orig_smooth;
     if ui
         .add(egui::Slider::new(&mut smooth, 0.0..=1.0).text("Smooth Noise").fixed_decimals(2))
         .on_hover_text("Calms grainy background sky and purple/green color blotches")
         .changed()
+        && (smooth - orig_smooth).abs() > 1e-4
     {
         app.params.denoise.strength = smooth;
         app.params.chroma_cleanup.strength = (smooth * 0.9).clamp(0.0, 1.0);
@@ -374,33 +393,39 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     }
 
     // 4. Dust & Cloud Depth (CLAHE Local Contrast)
-    let mut depth = app.params.local_contrast.amount;
+    let orig_depth = app.params.local_contrast.amount;
+    let mut depth = orig_depth;
     if ui
         .add(egui::Slider::new(&mut depth, 0.0..=0.80).text("Dust Depth").fixed_decimals(2))
         .on_hover_text("Separates dark dust lanes and bright cloud filaments")
         .changed()
+        && (depth - orig_depth).abs() > 1e-4
     {
         app.params.local_contrast.amount = depth;
         edited_steps.push(PipelineStep::LocalContrast);
     }
 
     // 5. Star Presence (Star Recomposition opacity)
-    let mut stars = app.params.star_recompose.opacity;
+    let orig_stars = app.params.star_recompose.opacity;
+    let mut stars = orig_stars;
     if ui
         .add(egui::Slider::new(&mut stars, 0.0..=1.0).text("Star Presence").fixed_decimals(2))
         .on_hover_text("Adjusts how bright stars sit in front of faint gas clouds")
         .changed()
+        && (stars - orig_stars).abs() > 1e-4
     {
         app.params.star_recompose.opacity = stars;
         edited_steps.push(PipelineStep::StarRecomposition);
     }
 
     // 6. Color Vibrance (Adaptive Vibrance)
-    let mut vib = app.params.vibrance.vibrance;
+    let orig_vib = app.params.vibrance.vibrance;
+    let mut vib = orig_vib;
     if ui
         .add(egui::Slider::new(&mut vib, -0.15..=0.85).text("Color Vibrance").fixed_decimals(2))
         .on_hover_text("Brings out blue reflection dust and hydrogen reds without oversaturating empty sky")
         .changed()
+        && (vib - orig_vib).abs() > 1e-4
     {
         app.params.vibrance.vibrance = vib;
         edited_steps.push(PipelineStep::Vibrance);
@@ -413,7 +438,7 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
             .filter(|&p| p != PresetId::CleanStart);
         if let Some(dag) = &mut app.proxy_dag {
             dag.ensure_up_to(&app.params, PipelineStep::Denoise);
-            let dn = dag.image_for_step_with_params(PipelineStep::Denoise, &app.params);
+            let dn = dag.stage_output_for_step(PipelineStep::Denoise);
             let mask = dag.active_pollution_mask(&app.params);
             let _ = auto_tune_step_with_preset(
                 PipelineStep::StretchGhs,
@@ -423,7 +448,13 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
                 mask,
                 &mut app.params,
             );
-            app.params.ghs.stretch_factor = user_d.max(0.2);
+            if user_d_edited {
+                app.params.ghs.stretch_factor = user_d.max(0.2);
+            }
+            if let Some(hp) = user_hp {
+                let floor = (app.params.ghs.symmetry_point + 0.02).clamp(0.05, 0.99);
+                app.params.ghs.highlight_protection = hp.max(floor);
+            }
         }
     }
 

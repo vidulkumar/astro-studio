@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::stats::ImageStats;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StfConfig {
     pub enabled: bool,
     pub linked: bool,

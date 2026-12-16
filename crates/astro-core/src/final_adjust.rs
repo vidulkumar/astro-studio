@@ -206,6 +206,7 @@ fn endpoint_slope(h0: f32, h1: f32, d0: f32, d1: f32) -> f32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CropRotateConfig {
     pub left: f32,
     pub top: f32,
@@ -237,6 +238,7 @@ impl CropRotateConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FinalAdjustConfig {
     pub enabled: bool,
     pub black_clip: f32,

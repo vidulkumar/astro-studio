@@ -2,13 +2,24 @@ use std::io::Cursor;
 
 use astro_core::{AstroImage, ColorSpace, ImageMetadata};
 
+use crate::check_pixel_limit;
 use crate::error::IoError;
 
 /// Decodes an 8-bit or 16-bit PNG into normalized planar `f32`.
 pub fn decode_png(bytes: &[u8], filename: &str) -> Result<AstroImage, IoError> {
+    decode_png_with_limit(bytes, filename, None)
+}
+
+/// Variant of `decode_png` enforcing an optional pixel ceiling before allocating buffers.
+pub fn decode_png_with_limit(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<AstroImage, IoError> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info()?;
+    let pixel_count = check_pixel_limit(reader.info().width, reader.info().height, max_pixels, "PNG")?;
     let buf_size = reader
         .output_buffer_size()
         .ok_or_else(|| IoError::UnsupportedPixelLayout("PNG buffer size overflow".to_owned()))?;
@@ -18,7 +29,6 @@ pub fn decode_png(bytes: &[u8], filename: &str) -> Result<AstroImage, IoError> {
 
     let width = info.width;
     let height = info.height;
-    let pixel_count = width as usize * height as usize;
     let mut r = vec![0.0_f32; pixel_count];
     let mut g = vec![0.0_f32; pixel_count];
     let mut b = vec![0.0_f32; pixel_count];

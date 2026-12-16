@@ -208,7 +208,28 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     let upload_resp = ui.add(upload_btn);
                     app.ui_probe.record_rect("top_upload_btn", upload_resp.rect);
                     if upload_resp.clicked() {
-                        trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+                        let load_id = app.next_file_load_id();
+                        let tx = app.file_tx.clone();
+                        trigger_open_file_dialog(load_id, tx, ctx.clone());
+                    }
+
+                    if app.available_saved_recipe.is_some() {
+                        let restore_resp = ui.add(
+                            egui::Button::new(
+                                RichText::new("Restore Edits")
+                                    .small()
+                                    .strong()
+                                    .color(theme.success),
+                            )
+                            .fill(theme.bg_card)
+                            .stroke(Stroke::new(1.0, theme.success)),
+                        );
+                        app.ui_probe
+                            .record_rect("top_restore_edits_btn", restore_resp.rect);
+                        if restore_resp.clicked() {
+                            app.restore_saved_recipe();
+                            app.upload_banner = None;
+                        }
                     }
 
                     ui.menu_button("Theme", |ui| {

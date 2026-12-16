@@ -11,7 +11,7 @@ use astro_core::{
 };
 use astro_gpu::{CompareOverlayConfig, ViewportState};
 
-use crate::ai_bridge::{AiEvent, AiStatus, has_webgpu, is_ai_available, refresh_cached_models_async};
+use crate::ai_bridge::{AiEvent, AiStatus, is_ai_available, refresh_cached_models_async};
 use crate::async_events::{
     consume_staged_upload_if_present_wrap, initial_preset_from_url, initial_sample_from_url,
     set_body_ready_flag,
@@ -141,6 +141,7 @@ pub struct AstroStudioApp {
     pub compare_ref: CompareReference,
     pub is_custom_upload: bool,
     pub is_source_linear_dark: bool,
+    pub active_load_id: u64,
     pub upload_job: Option<UploadJob>,
     pub last_upload_snapshot: Option<UploadProgressSnapshot>,
     pub upload_error: Option<UploadError>,
@@ -193,6 +194,9 @@ pub struct AstroStudioApp {
     pub warmup_total_steps: usize,
     pub warmup_started_sec: Option<f64>,
     pub pending_auto_ghs: bool,
+    pub ghs_initialized: bool,
+    pub active_live_finishing: bool,
+    pub frame_counter: u64,
     pub pending_opfs_checkpoint: bool,
     pub warmup_frames_seen: u32,
     pub ready_notified: bool,
@@ -248,6 +252,7 @@ impl AstroStudioApp {
             compare_ref: CompareReference::Original,
             is_custom_upload: false,
             is_source_linear_dark: true,
+            active_load_id: 1,
             upload_job: None,
             last_upload_snapshot: None,
             upload_error: None,
@@ -291,6 +296,9 @@ impl AstroStudioApp {
             warmup_total_steps: 0,
             warmup_started_sec: None,
             pending_auto_ghs: false,
+            ghs_initialized: false,
+            active_live_finishing: false,
+            frame_counter: 0,
             pending_opfs_checkpoint: false,
             warmup_frames_seen: 0,
             ready_notified: false,
@@ -304,7 +312,6 @@ impl AstroStudioApp {
             },
             ai: AiStatus {
                 available: is_ai_available(),
-                webgpu_available: has_webgpu(),
                 ..Default::default()
             },
             file_tx,
@@ -317,7 +324,8 @@ impl AstroStudioApp {
 
         app.theme().apply(&cc.egui_ctx);
         refresh_cached_models_async(app.ai_tx.clone(), cc.egui_ctx.clone());
-        if consume_staged_upload_if_present_wrap(&app, &cc.egui_ctx) {
+        let staged_id = app.next_file_load_id();
+        if consume_staged_upload_if_present_wrap(&app, staged_id, &cc.egui_ctx) {
             app.upload_job = Some(UploadJob::new_reading("uploaded image".to_owned(), 0));
             app.last_upload_snapshot = app.upload_job.as_mut().map(UploadJob::snapshot);
             app.status_message = "Loading uploaded image...".to_owned();
@@ -326,6 +334,7 @@ impl AstroStudioApp {
             app.load_sample_target(target, &cc.egui_ctx);
             if let Some(preset) = initial_preset_from_url() {
                 app.apply_preset_with_step_jump(preset, false);
+                app.available_saved_recipe = None;
             }
             if let Some(step) = crate::async_events::initial_step_from_url() {
                 app.select_step(step);
@@ -355,6 +364,7 @@ impl AstroStudioApp {
         if self.editor_mode != mode {
             self.editor_mode = mode;
             self.filmstrip_collapsed = matches!(mode, EditorExperience::Beginner);
+            self.refresh_active_stage(false);
             self.status_message = match mode {
                 EditorExperience::Beginner => {
                     "Switched to Beginner Mode — guided darkroom & smart presets".to_owned()
@@ -392,6 +402,7 @@ impl AstroStudioApp {
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
         self.pending_auto_ghs = false;
+        self.ghs_initialized = self.params.ghs.enabled;
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
@@ -455,15 +466,20 @@ impl AstroStudioApp {
             && let Some(full) = &self.full_image
         {
             let recipe = crate::storage::SavedRecipe {
+                schema_version: crate::storage::RECIPE_SCHEMA_VERSION,
                 image_name: full.metadata.name.clone(),
+                image_dims: [full.width, full.height],
                 params: self.params.clone(),
                 active_preset: self.active_preset,
                 active_step: self.active_step,
+                auto_synced_steps_list: crate::storage::SavedRecipe::from_bools(&self.auto_synced_steps),
                 auto_synced_steps: self.auto_synced_steps,
             };
-            crate::storage::save_recipe(&recipe);
             self.recipe_autosave_dirty = false;
-            self.recipe_saved_label = Some("Saved".to_owned());
+            self.recipe_saved_label = Some(match crate::storage::save_recipe(&recipe) {
+                Ok(()) => "Saved".to_owned(),
+                Err(_) => "Not saved (storage full)".to_owned(),
+            });
         }
     }
 
@@ -478,6 +494,7 @@ impl AstroStudioApp {
         self.auto_synced_steps = recipe.auto_synced_steps;
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
+        self.ghs_initialized = self.params.ghs.enabled;
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
@@ -493,13 +510,40 @@ impl AstroStudioApp {
         self.params.reset_step_defaults(step);
         self.auto_synced_steps[step.number() as usize] = false;
         self.step_auto_notes.remove(&step);
+        if step == PipelineStep::StretchGhs {
+            self.ghs_initialized = false;
+        }
+        let guiding_preset = self.active_preset.filter(|&p| p != PresetId::CleanStart);
+        let resynced = if step.is_processing_stage()
+            && let Some(dag) = &mut self.proxy_dag
+        {
+            resync_auto_steps(
+                dag,
+                &mut self.params,
+                guiding_preset,
+                &self.auto_synced_steps,
+                step.number(),
+            )
+        } else {
+            Vec::new()
+        };
+        let resync_count = resynced.len();
+        self.apply_step_notes(resynced, true);
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
         }
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
         self.refresh_active_stage(true);
-        self.status_message = format!("Reset Step {}: {}", step.number(), step.name());
+        self.status_message = if resync_count > 0 {
+            format!(
+                "Reset Step {}: {} (re-synced {resync_count} downstream Auto steps)",
+                step.number(),
+                step.name()
+            )
+        } else {
+            format!("Reset Step {}: {}", step.number(), step.name())
+        };
     }
 
     pub fn restore_original(&mut self) {
@@ -525,13 +569,22 @@ impl AstroStudioApp {
     }
 
     pub fn effective_eval_step(&self) -> PipelineStep {
-        match self.view_mode {
-            PipelineViewMode::UpToSelected => self.active_step,
-            PipelineViewMode::FinalOutput => PipelineStep::FinalAdjustment,
+        match self.editor_mode {
+            EditorExperience::Beginner => PipelineStep::FinalAdjustment,
+            EditorExperience::Advanced => match self.view_mode {
+                PipelineViewMode::UpToSelected => self.active_step,
+                PipelineViewMode::FinalOutput => PipelineStep::FinalAdjustment,
+            },
         }
     }
 
+    pub fn next_file_load_id(&mut self) -> u64 {
+        self.active_load_id = self.active_load_id.wrapping_add(1).max(1);
+        self.active_load_id
+    }
+
     pub fn load_sample_target(&mut self, target: SampleTarget, ctx: &egui::Context) {
+        self.next_file_load_id();
         self.selected_sample = Some(target);
         self.upload_job = None;
         self.last_upload_snapshot = None;
@@ -553,8 +606,13 @@ impl AstroStudioApp {
     }
 
     pub fn cancel_active_upload(&mut self) {
+        self.next_file_load_id();
         self.upload_job = None;
         self.last_upload_snapshot = None;
+        if self.full_image.is_none() {
+            self.ready_notified = true;
+            set_body_ready_flag(true);
+        }
         self.status_message = "Upload cancelled".to_owned();
     }
 
@@ -614,10 +672,12 @@ impl AstroStudioApp {
                 self.auto_synced_steps[PipelineStep::AutoStretch.number() as usize] = false;
             }
             self.pending_auto_ghs = false;
+            self.ghs_initialized = preset_id != PresetId::CleanStart;
         } else {
             self.params = build_preset_params(preset_id, None, self.is_source_linear_dark);
             self.pending_auto_ghs =
                 self.params.ghs.enabled && preset_id != PresetId::PreStretchedPhoto;
+            self.ghs_initialized = self.params.ghs.enabled;
         }
 
         let enabled = self.params.enabled_processing_steps();
@@ -685,6 +745,7 @@ impl AstroStudioApp {
         self.step_auto_notes.clear();
         self.apply_step_notes(notes, true);
         self.pending_auto_ghs = false;
+        self.ghs_initialized = self.params.ghs.enabled;
         self.pending_downstream_resync_after = None;
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
@@ -718,9 +779,14 @@ impl AstroStudioApp {
         self.auto_synced_steps[step.number() as usize] = false;
         self.step_auto_notes.remove(&step);
         if step == PipelineStep::StretchGhs && next {
-            self.pending_auto_ghs = true;
-            self.ensure_auto_ghs_computed();
-            self.params.ghs.enabled = true;
+            if !self.ghs_initialized {
+                self.pending_auto_ghs = true;
+                self.ensure_auto_ghs_computed();
+                self.params.ghs.enabled = true;
+                self.ghs_initialized = true;
+            } else {
+                self.pending_auto_ghs = false;
+            }
         }
 
         let guiding_preset = self.active_preset.filter(|&p| p != PresetId::CleanStart);
@@ -776,8 +842,11 @@ impl AstroStudioApp {
             self.params.set_step_enabled(step, true);
             if step == PipelineStep::StretchGhs {
                 self.pending_auto_ghs = false;
+                self.ghs_initialized = true;
             }
             self.status_message = format!("Enabled Step {}: {}", step.number(), step.name());
+        } else if step == PipelineStep::StretchGhs {
+            self.ghs_initialized = true;
         }
         let num = step.number();
         self.auto_synced_steps[num as usize] = false;
@@ -820,13 +889,18 @@ impl AstroStudioApp {
             self.recompute_preset_customized();
             self.rebuild_curve_lut();
             self.refresh_active_stage(true);
+            self.mark_recipe_dirty();
         }
     }
 
     /// Runs deterministic image-driven Auto tuning for `self.active_step`,
     /// preserving any active preset intent and re-syncing downstream Auto steps.
     pub fn auto_tune_active_step(&mut self) {
-        let step = self.active_step;
+        self.auto_tune_step_target(self.active_step);
+    }
+
+    /// Runs deterministic image-driven Auto tuning for `step` without disturbing `self.active_step`.
+    pub fn auto_tune_step_target(&mut self, step: PipelineStep) {
         let before = self.snapshot_entry(format!("Auto Step {}", step.number()));
         if self.active_preset == Some(PresetId::CleanStart) && step.is_processing_stage() {
             self.active_preset = None;
@@ -852,7 +926,7 @@ impl AstroStudioApp {
             };
             dag.ensure_up_to(&self.params, ensure_target);
             let summary = {
-                let upstream = dag.image_for_step_with_params(upstream_step, &self.params);
+                let upstream = dag.stage_output_for_step(upstream_step);
                 let stars_only = dag.star_removal_result().map(|r| &r.stars_only);
                 let mask = dag.active_pollution_mask(&self.params);
                 auto_tune_step_with_preset(
@@ -888,6 +962,9 @@ impl AstroStudioApp {
         self.apply_step_notes(resynced, true);
         if step == PipelineStep::StretchGhs {
             self.pending_auto_ghs = false;
+            if self.params.is_step_enabled(step) {
+                self.ghs_initialized = true;
+            }
         }
         self.pending_downstream_resync_after = None;
         self.recompute_preset_customized();
@@ -917,6 +994,7 @@ impl AstroStudioApp {
         self.pending_downstream_resync_after = None;
         self.pending_auto_ghs = true;
         self.ensure_auto_ghs_computed();
+        self.ghs_initialized = true;
         self.refresh_active_stage(true);
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
@@ -946,6 +1024,7 @@ impl AstroStudioApp {
             self.pending_auto_ghs = true;
             self.ensure_auto_ghs_computed();
             self.params.ghs.enabled = true;
+            self.ghs_initialized = true;
         }
         self.refresh_active_stage(true);
         if self.history.record_discrete(before, &self.params) {

@@ -9,6 +9,59 @@ use crate::state::AstroStudioApp;
 #[cfg(target_arch = "wasm32")]
 use crate::state::{CompareReference, MobileTab, PipelineViewMode, WorkspaceMode};
 
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProbeSnapshot<'a> {
+    is_compact: bool,
+    editor_mode: &'static str,
+    workspace_mode: &'static str,
+    mobile_tab: &'static str,
+    view_mode: &'static str,
+    compare_ref: &'static str,
+    can_undo: bool,
+    can_redo: bool,
+    history_len: usize,
+    side_by_side: bool,
+    wipe_enabled: bool,
+    saved: bool,
+    active_preset: &'a str,
+    recommended_preset: &'a str,
+    preset_customized: bool,
+    enabled_count: usize,
+    auto_synced_count: usize,
+    has_image: bool,
+    loaded_name: &'a str,
+    upload_state: &'static str,
+    upload_pct: u32,
+    upload_stage: &'a str,
+    upload_expected_sec: f64,
+    upload_remaining_sec: f64,
+    upload_error: &'a str,
+    active_step: u8,
+    active_step_slug: &'static str,
+    active_step_name: &'static str,
+    total_steps: usize,
+    show_control_tips: bool,
+    pollution_map_on: bool,
+    bg_mode: &'static str,
+    scnr_channel: &'static str,
+    linear_crop_left: f32,
+    ghs_stretch_factor: f32,
+    ghs_highlight_protection: f32,
+    ghs_pollution_rolloff: f32,
+    stf_enabled: bool,
+    stf_linked: bool,
+    gpu_stf_active: bool,
+    live_finishing: bool,
+    active_live_finishing: bool,
+    render_frame: u64,
+    ready: bool,
+    enabled: BTreeMap<String, bool>,
+    auto_synced: BTreeMap<String, bool>,
+    rects: BTreeMap<String, [f64; 4]>,
+}
+
 /// Read-only layout and state probe exposed on `window.__astroUi` in WASM builds
 /// so automated UI tests can locate real widgets without guessing fixed pixel offsets.
 #[derive(Default)]
@@ -32,9 +85,6 @@ impl UiProbe {
 
     #[cfg(target_arch = "wasm32")]
     pub fn build_snapshot_json(&self, app: &AstroStudioApp, is_compact: bool) -> String {
-        use std::fmt::Write;
-
-        let mut out = String::with_capacity(2600);
         let ws = match app.workspace_mode {
             WorkspaceMode::Studio => "studio",
             WorkspaceMode::JourneyGrid => "journey",
@@ -102,102 +152,73 @@ impl UiProbe {
             .map(|e| e.message.as_str())
             .unwrap_or("");
 
-        let _ = write!(
-            out,
-            "{{\"isCompact\":{},\"editorMode\":\"{}\",\"workspaceMode\":\"{}\",\"mobileTab\":\"{}\",\"viewMode\":\"{}\",\"compareRef\":\"{}\",\"canUndo\":{},\"canRedo\":{},\"historyLen\":{},\"sideBySide\":{},\"wipeEnabled\":{},\"saved\":{},\"activePreset\":\"{}\",\"recommendedPreset\":\"{}\",\"presetCustomized\":{},\"enabledCount\":{},\"autoSyncedCount\":{},\"hasImage\":{},\"loadedName\":\"{}\",\"uploadState\":\"{}\",\"uploadPct\":{},\"uploadStage\":\"{}\",\"uploadExpectedSec\":{:.2},\"uploadRemainingSec\":{:.2},\"uploadError\":\"{}\",\"activeStep\":{},\"activeStepSlug\":\"{}\",\"activeStepName\":\"{}\",\"totalSteps\":{},\"showControlTips\":{},\"pollutionMapOn\":{},\"bgMode\":\"{}\",\"scnrChannel\":\"{}\",\"linearCropLeft\":{:.4},\"ghsStretchFactor\":{:.4},\"ghsPollutionRolloff\":{:.4},\"stfEnabled\":{},\"stfLinked\":{},\"gpuStfActive\":{},\"liveFinishing\":{},\"ready\":{},\"enabled\":{{",
+        let mut enabled = BTreeMap::new();
+        let mut auto_synced = BTreeMap::new();
+        for step in PipelineStep::ACTIVE_CURRENT {
+            if step.number() >= 3 {
+                let key = step.number().to_string();
+                enabled.insert(key.clone(), app.params.is_step_enabled(step));
+                auto_synced.insert(key, app.is_step_auto_synced(step));
+            }
+        }
+
+        let round1 = |v: f32| -> f64 { (f64::from(v) * 10.0).round() / 10.0 };
+        let rects = self
+            .rects
+            .iter()
+            .map(|(k, r)| (k.clone(), [round1(r[0]), round1(r[1]), round1(r[2]), round1(r[3])]))
+            .collect();
+
+        let snap = ProbeSnapshot {
             is_compact,
-            app.editor_mode.slug(),
-            ws,
-            tab,
+            editor_mode: app.editor_mode.slug(),
+            workspace_mode: ws,
+            mobile_tab: tab,
             view_mode,
             compare_ref,
-            app.history.can_undo(),
-            app.history.can_redo(),
-            app.history.undo_len(),
-            app.compare.side_by_side,
-            app.compare.wipe_enabled,
-            app.recipe_saved_label.is_some(),
-            json_escape(active_preset),
-            json_escape(recommended_preset),
-            app.preset_customized,
+            can_undo: app.history.can_undo(),
+            can_redo: app.history.can_redo(),
+            history_len: app.history.undo_len(),
+            side_by_side: app.compare.side_by_side,
+            wipe_enabled: app.compare.wipe_enabled,
+            saved: app.recipe_saved_label.is_some(),
+            active_preset,
+            recommended_preset,
+            preset_customized: app.preset_customized,
             enabled_count,
             auto_synced_count,
-            app.full_image.is_some(),
-            json_escape(loaded_name),
+            has_image: app.full_image.is_some(),
+            loaded_name,
             upload_state,
             upload_pct,
-            json_escape(upload_stage),
-            upload_exp,
-            upload_rem,
-            json_escape(upload_err),
-            app.active_step.number(),
-            app.active_step.slug(),
-            json_escape(app.active_step.name()),
-            PipelineStep::ALL.len(),
-            app.show_control_tips,
-            app.params.background.show_pollution_map,
-            json_escape(app.params.background.mode.label()),
-            json_escape(app.params.scnr.channel.label()),
-            app.params.linear_crop.left,
-            app.params.ghs.stretch_factor,
-            app.params.ghs.pollution_rolloff,
-            app.params.stf.enabled,
-            app.params.stf.linked,
-            app.should_apply_stf_on_gpu(),
-            app.is_live_gpu_finishing_active(),
-            app.ready_notified,
-        );
-
-        let mut first = true;
-        for step in PipelineStep::ACTIVE_CURRENT {
-            if step.number() >= 3 {
-                if !first {
-                    out.push(',');
-                }
-                first = false;
-                let _ = write!(
-                    out,
-                    "\"{}\":{}",
-                    step.number(),
-                    app.params.is_step_enabled(step)
-                );
-            }
-        }
-
-        out.push_str("},\"autoSynced\":{");
-        let mut first_auto = true;
-        for step in PipelineStep::ACTIVE_CURRENT {
-            if step.number() >= 3 {
-                if !first_auto {
-                    out.push(',');
-                }
-                first_auto = false;
-                let _ = write!(
-                    out,
-                    "\"{}\":{}",
-                    step.number(),
-                    app.is_step_auto_synced(step)
-                );
-            }
-        }
-
-        out.push_str("},\"rects\":{");
-        for (idx, (k, r)) in self.rects.iter().enumerate() {
-            if idx > 0 {
-                out.push(',');
-            }
-            let _ = write!(
-                out,
-                "\"{}\":[{:.1},{:.1},{:.1},{:.1}]",
-                json_escape(k),
-                r[0],
-                r[1],
-                r[2],
-                r[3]
-            );
-        }
-        out.push_str("}}");
-        out
+            upload_stage,
+            upload_expected_sec: upload_exp,
+            upload_remaining_sec: upload_rem,
+            upload_error: upload_err,
+            active_step: app.active_step.number(),
+            active_step_slug: app.active_step.slug(),
+            active_step_name: app.active_step.name(),
+            total_steps: PipelineStep::ALL.len(),
+            show_control_tips: app.show_control_tips,
+            pollution_map_on: app.params.background.show_pollution_map,
+            bg_mode: app.params.background.mode.label(),
+            scnr_channel: app.params.scnr.channel.label(),
+            linear_crop_left: app.params.linear_crop.left,
+            ghs_stretch_factor: app.params.ghs.stretch_factor,
+            ghs_highlight_protection: app.params.ghs.highlight_protection,
+            ghs_pollution_rolloff: app.params.ghs.pollution_rolloff,
+            stf_enabled: app.params.stf.enabled,
+            stf_linked: app.params.stf.linked,
+            gpu_stf_active: app.should_apply_stf_on_gpu(),
+            live_finishing: app.active_live_finishing,
+            active_live_finishing: app.active_live_finishing,
+            render_frame: app.frame_counter,
+            ready: app.ready_notified,
+            enabled,
+            auto_synced,
+            rects,
+        };
+        serde_json::to_string(&snap).unwrap_or_default()
     }
 
     pub fn publish_app(app: &mut AstroStudioApp, is_compact: bool) {
@@ -219,20 +240,4 @@ impl UiProbe {
             let _ = (app, is_compact);
         }
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn json_escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out
 }

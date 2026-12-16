@@ -8,6 +8,7 @@ use crate::parallel::par_for_each_row_mut;
 use crate::stats::compute_stats;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DeconvolutionConfig {
     pub enabled: bool,
     pub psf_sigma: f32,
@@ -121,10 +122,10 @@ pub fn deconvolve_rl(img: &AstroImage, cfg: &DeconvolutionConfig) -> Deconvoluti
 }
 
 fn build_moffat_1d_kernel(psf_sigma: f32, beta: f32) -> Vec<f32> {
-    let sigma = psf_sigma.clamp(0.5, 4.0);
+    let sigma = psf_sigma.clamp(0.4, 6.0);
     let b = beta.clamp(1.5, 6.0);
     let alpha = sigma * (1.28 + 0.08 * b);
-    let radius = (sigma * 2.5).ceil().clamp(2.0, 7.0) as isize;
+    let radius = (sigma * 2.5).ceil().clamp(2.0, 12.0) as isize;
 
     let mut weights = Vec::with_capacity((radius * 2 + 1) as usize);
     let mut sum = 0.0_f32;

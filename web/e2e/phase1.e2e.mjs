@@ -2,6 +2,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
@@ -13,7 +14,8 @@ const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
 async function main() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
+  const { browser, page } = session;
 
   try {
     // Focus the central GPU viewport canvas (Studio viewport: x 238..1130, y 42..748).
@@ -176,10 +178,7 @@ async function main() {
       `expected bottom nebula blue-dominant after RGGB debayer, got B=${botNeb.meanB.toFixed(1)} R=${botNeb.meanR.toFixed(1)}`,
     );
 
-    assert(
-      pageErrors.length === 0,
-      `unexpected page errors: ${pageErrors.join("; ")}`,
-    );
+    assertNoRuntimeErrors(session, "phase1 desktop");
     console.log(`ALL PHASE 1 LIVE E2E CHECKS PASSED! Screenshots saved to ${OUT_DIR}`);
   } finally {
     await browser.close();

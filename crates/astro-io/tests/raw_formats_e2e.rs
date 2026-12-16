@@ -153,11 +153,11 @@ fn gzipped_fits_roundtrip_matches_uncompressed() {
 }
 
 #[test]
-fn jpeg_linearized_load_through_dag() {
+fn jpeg_nonlinear_srgb_load_through_dag() {
     let neb = generate_sample_target(SampleTarget::AndromedaM31, 160, 110);
     let jpg_bytes = encode_jpeg_u8(&neb, 92).unwrap();
     let loaded = load_image_from_bytes("night_sky.jpg", &jpg_bytes).unwrap();
-    assert_eq!(loaded.image.color_space, ColorSpace::Linear);
+    assert_eq!(loaded.image.color_space, ColorSpace::NonLinear);
     assert_eq!((loaded.image.width, loaded.image.height), (160, 110));
     run_full_dag_and_assert_finite(loaded.image);
 }

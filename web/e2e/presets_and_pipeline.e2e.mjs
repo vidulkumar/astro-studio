@@ -6,6 +6,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropDiffMetrics,
   cropHighFreqRoughness,
   cropMeanAbsDiff,
@@ -115,9 +116,10 @@ async function dropFits(page, filename, bytes) {
 }
 
 async function verifyDesktopPresetsAndCumulativePipeline() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 1440, height: 900 },
   });
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -283,18 +285,19 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
     console.log("Desktop Noisy Preset sky roughness:", skyRoughClean.toFixed(3), "->", skyRoughDenoised.toFixed(3));
     assert(skyRoughDenoised < skyRoughClean, `Expected Noisy preset to smooth sky grain: ${skyRoughClean} -> ${skyRoughDenoised}`);
 
-    assert(pageErrors.length === 0, `desktop presets pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "desktop presets");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyMobilePresetsAndStepToggle() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
   });
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -347,7 +350,7 @@ async function verifyMobilePresetsAndStepToggle() {
     await page.waitForTimeout(450);
     saveShot(OUT_DIR, "preset_04_mobile_city_lp.png", await page.screenshot());
 
-    assert(pageErrors.length === 0, `mobile presets pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "mobile presets");
   } finally {
     await browser.close();
   }
@@ -399,10 +402,11 @@ function buildBorderedMagentaFits(w = 192, h = 128) {
 }
 
 async function verifyStarlessDownstreamPersistence() {
-  const { browser, page, pageErrors } = await launchAstroPage(
+  const session = await launchAstroPage(
     studioUrl(E2E_URL, "?target=rho&preset=clean"),
     { viewport: { width: 1440, height: 900 } },
   );
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -452,16 +456,17 @@ async function verifyStarlessDownstreamPersistence() {
     const revertDiff = cropMeanAbsDiff(shotStarred, shotReverted, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
     console.log("Starless OFF revert diff at Step 16:", revertDiff.toFixed(3));
     assert(revertDiff < 1.2, `Expected turning Step 8 OFF to restore stars at Step 16, diff=${revertDiff}`);
-    assert(pageErrors.length === 0, `starless persistence pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "starless persistence");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyAutoTuneSteps() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 1440, height: 900 },
   });
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -512,7 +517,7 @@ async function verifyAutoTuneSteps() {
       enabled5: ui.enabled["5"],
       enabled12: ui.enabled["12"],
     });
-    assert(pageErrors.length === 0, `auto-tune pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "auto-tune steps");
   } finally {
     await browser.close();
   }
@@ -520,9 +525,10 @@ async function verifyAutoTuneSteps() {
 
 async function verifyPollutionMapAndControlTipsDesktopAndMobile() {
   // Desktop
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 1440, height: 900 },
   });
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -556,17 +562,18 @@ async function verifyPollutionMapAndControlTipsDesktopAndMobile() {
     console.log("Desktop Tips ON inspector diff:", inspDiff.toFixed(2));
     assert(inspDiff > 1.0, `Expected Tips toggle to show under-control notes, diff=${inspDiff}`);
     await clickRect(page, "control_tips_toggle");
-    assert(pageErrors.length === 0, `desktop map+tips pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "desktop map+tips");
   } finally {
     await browser.close();
   }
 
   // Mobile
-  const { browser: mb, page: mp, pageErrors: mErr } = await launchAstroPage(studioUrl(E2E_URL), {
+  const mSession = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
   });
+  const { browser: mb, page: mp } = mSession;
 
   try {
     await mp.waitForFunction(
@@ -597,16 +604,17 @@ async function verifyPollutionMapAndControlTipsDesktopAndMobile() {
     await mp.waitForFunction(() => window.__astroUi?.pollutionMapOn === true, undefined, { timeout: 6000 });
     await mp.waitForTimeout(450);
     saveShot(OUT_DIR, "preset_08_mobile_tips_and_map.png", await mp.screenshot());
-    assert(mErr.length === 0, `mobile map+tips pageErrors: ${mErr.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "mobile map+tips");
   } finally {
     await mb.close();
   }
 }
 
 async function verifySyncedPresetsAndAutoMode() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 1440, height: 900 },
   });
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -701,17 +709,18 @@ async function verifySyncedPresetsAndAutoMode() {
       { timeout: 8000 },
     );
 
-    assert(pageErrors.length === 0, `desktop sync pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "desktop preset sync");
   } finally {
     await browser.close();
   }
 
   // 5. Mobile Auto Match
-  const { browser: mb, page: mp, pageErrors: mErr } = await launchAstroPage(studioUrl(E2E_URL), {
+  const mSession = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
   });
+  const { browser: mb, page: mp } = mSession;
   try {
     await mp.waitForFunction(
       () => document.body.dataset.astroReady === "1" && window.__astroUi?.hasImage === false,
@@ -738,7 +747,7 @@ async function verifySyncedPresetsAndAutoMode() {
     await tapRect(mp, "mobile_tab_view");
     await mp.waitForTimeout(450);
     saveShot(OUT_DIR, "preset_09_mobile_auto_match.png", await mp.screenshot());
-    assert(mErr.length === 0, `mobile sync pageErrors: ${mErr.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "mobile preset sync");
   } finally {
     await mb.close();
   }

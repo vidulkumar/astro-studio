@@ -2,6 +2,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
@@ -13,10 +14,11 @@ const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
 async function verifyLandingDesktop() {
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const session = await launchAstroPage(E2E_URL, {
     viewport: { width: 1440, height: 900 },
     waitForWasm: false,
   });
+  const { browser, page } = session;
 
   try {
     const wasmRequests = [];
@@ -88,19 +90,20 @@ async function verifyLandingDesktop() {
       assert(l.target === "_blank", `dataset link must open in new tab: ${l.href}`);
     }
     saveShot(OUT_DIR, "r2_datasets_desktop.png", await page.screenshot());
-    assert(pageErrors.length === 0, `landing desktop pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "raw_learn desktop landing");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyLandingMobile() {
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const mSession = await launchAstroPage(E2E_URL, {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
     waitForWasm: false,
   });
+  const { browser, page } = mSession;
 
   try {
     await page.locator("#filters").scrollIntoViewIfNeeded();
@@ -129,14 +132,15 @@ async function verifyLandingMobile() {
     }));
     assert(dims.scrollW <= dims.innerW + 2, `mobile #datasets overflow: ${JSON.stringify(dims)}`);
     saveShot(OUT_DIR, "r4_datasets_mobile.png", await page.screenshot());
-    assert(pageErrors.length === 0, `landing mobile pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "raw_learn mobile landing");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyStudioDroppedFormats() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
+  const session = await launchAstroPage(studioUrl(E2E_URL));
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(
@@ -447,7 +451,7 @@ async function verifyStudioDroppedFormats() {
       undefined,
       { timeout: 10000 },
     );
-    assert(pageErrors.length === 0, `studio raw format pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "raw_learn dropped formats");
   } finally {
     await browser.close();
   }

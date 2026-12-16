@@ -11,6 +11,7 @@ fn default_pollution_guard() -> f32 {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VibranceConfig {
     pub enabled: bool,
     pub vibrance: f32,

@@ -7,6 +7,7 @@ use crate::image::AstroImage;
 use crate::stats::compute_stats;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StarCorrectionConfig {
     pub enabled: bool,
     pub threshold_sigma: f32,
@@ -441,7 +442,7 @@ fn de_elongate_patch(patch: &[f32; 169], star: &DetectedStar, elongation_fix: f3
 }
 
 fn build_symmetric_psf_kernel(psf_radius: f32) -> [f32; 25] {
-    let sigma = (psf_radius * 0.58).clamp(0.42, 1.8);
+    let sigma = (psf_radius * 0.58).clamp(0.42, 2.4);
     let mut k = [0.0_f32; 25];
     let mut sum = 0.0_f32;
     for ky in -2_isize..=2 {

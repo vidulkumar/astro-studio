@@ -21,7 +21,7 @@ impl DenoiseEngine {
     pub const fn label(self) -> &'static str {
         match self {
             Self::ATrousWavelets => "Multi-Scale À Trous Wavelets",
-            Self::CustomOnnx => "Custom ONNX (WebGPU/OPFS)",
+            Self::CustomOnnx => "Custom ONNX Slot (Local OPFS Cache)",
         }
     }
 }
@@ -35,6 +35,7 @@ fn default_pollution_boost() -> f32 {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DenoiseConfig {
     pub enabled: bool,
     pub engine: DenoiseEngine,

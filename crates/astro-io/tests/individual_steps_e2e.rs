@@ -343,3 +343,153 @@ fn cumulative_enabled_steps_only_apply_selected_stages() {
     assert_eq!(img_rev.g, img_10.g);
     assert_eq!(img_rev.b, img_10.b);
 }
+
+#[test]
+fn directional_polarity_checks_for_ghs_scnr_and_vibrance() {
+    use astro_core::{
+        GhsConfig, ScnrChannel, ScnrConfig, ScnrMethod, VibranceConfig, apply_ghs, apply_scnr,
+        apply_vibrance,
+    };
+
+    let percentile_995 = |vals: &[f32]| -> f32 {
+        let mut sorted = vals.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        let idx = (((sorted.len() - 1) as f32) * 0.995).round() as usize;
+        sorted[idx]
+    };
+
+    let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 160, 112);
+
+    // 1. Lower Highlight Protection (HP) compresses highlights MORE than HP=1.0; higher D lifts midtones.
+    let ghs_hi_hp = apply_ghs(
+        &rho,
+        &GhsConfig {
+            enabled: true,
+            stretch_factor: 4.5,
+            highlight_protection: 0.95,
+            ..Default::default()
+        },
+    );
+    let ghs_lo_hp = apply_ghs(
+        &rho,
+        &GhsConfig {
+            enabled: true,
+            stretch_factor: 4.5,
+            highlight_protection: 0.45,
+            ..Default::default()
+        },
+    );
+    let p99_hi = percentile_995(&ghs_hi_hp.r);
+    let p99_lo = percentile_995(&ghs_lo_hp.r);
+    assert!(
+        p99_lo < p99_hi,
+        "lower highlight_protection must compress p995 highlights more: lo={p99_lo}, hi={p99_hi}"
+    );
+    let ghs_weak = apply_ghs(
+        &rho,
+        &GhsConfig {
+            enabled: true,
+            stretch_factor: 1.0,
+            ..Default::default()
+        },
+    );
+    assert!(
+        compute_stats(&ghs_hi_hp).channels[1].median > compute_stats(&ghs_weak).channels[1].median,
+        "higher stretch_factor must lift median brightness"
+    );
+
+    // 2. SCNR Green reduces Green without touching R/B; SCNR Magenta lifts G (removing magenta cast) without touching R/B when preserve_lightness=false, and lowers R/B when preserve_lightness=true.
+    let green_cast = AstroImage::from_planes(
+        4,
+        4,
+        vec![0.30; 16],
+        vec![0.75; 16],
+        vec![0.30; 16],
+        ColorSpace::NonLinear,
+        rho.metadata.clone(),
+    )
+    .unwrap();
+    let scnr_g = apply_scnr(
+        &green_cast,
+        &ScnrConfig {
+            enabled: true,
+            channel: ScnrChannel::Green,
+            method: ScnrMethod::AverageNeutral,
+            preserve_lightness: false,
+            amount: 1.0,
+            ..Default::default()
+        },
+    )
+    .image;
+    assert!(scnr_g.g[0] < 0.35 && (scnr_g.r[0] - 0.30).abs() < 1e-6);
+
+    let mag_cast = AstroImage::from_planes(
+        4,
+        4,
+        vec![0.80; 16],
+        vec![0.30; 16],
+        vec![0.78; 16],
+        ColorSpace::NonLinear,
+        rho.metadata.clone(),
+    )
+    .unwrap();
+    let scnr_m = apply_scnr(
+        &mag_cast,
+        &ScnrConfig {
+            enabled: true,
+            channel: ScnrChannel::Magenta,
+            method: ScnrMethod::AverageNeutral,
+            preserve_lightness: false,
+            amount: 1.0,
+            ..Default::default()
+        },
+    )
+    .image;
+    let mag_excess_before = 0.5 * (mag_cast.r[0] + mag_cast.b[0]) - mag_cast.g[0];
+    let mag_excess_after = 0.5 * (scnr_m.r[0] + scnr_m.b[0]) - scnr_m.g[0];
+    assert!(
+        mag_excess_after < mag_excess_before * 0.1 && (scnr_m.r[0] - 0.80).abs() < 1e-6,
+        "SCNR Magenta should remove magenta excess: {mag_excess_before} -> {mag_excess_after}"
+    );
+    let scnr_m_luma = apply_scnr(
+        &mag_cast,
+        &ScnrConfig {
+            enabled: true,
+            channel: ScnrChannel::Magenta,
+            method: ScnrMethod::AverageNeutral,
+            preserve_lightness: true,
+            amount: 1.0,
+            ..Default::default()
+        },
+    )
+    .image;
+    assert!(
+        scnr_m_luma.r[0] < mag_cast.r[0] - 0.10,
+        "SCNR Magenta with preserve_lightness=true should pull down R/B highlights: {}",
+        scnr_m_luma.r[0]
+    );
+
+    // 3. Vibrance boost increases chroma on unsaturated color while sparing neutral gray.
+    let color_and_gray = AstroImage::from_planes(
+        2,
+        1,
+        vec![0.42, 0.50],
+        vec![0.35, 0.50],
+        vec![0.32, 0.50],
+        ColorSpace::NonLinear,
+        rho.metadata.clone(),
+    )
+    .unwrap();
+    let vib = apply_vibrance(
+        &color_and_gray,
+        &VibranceConfig {
+            enabled: true,
+            vibrance: 0.70,
+            ..Default::default()
+        },
+    );
+    let chroma_before = color_and_gray.r[0] - color_and_gray.b[0];
+    let chroma_after = vib.r[0] - vib.b[0];
+    assert!(chroma_after > chroma_before + 0.02);
+    assert!((vib.r[1] - 0.50).abs() < 1e-4 && (vib.g[1] - 0.50).abs() < 1e-4);
+}

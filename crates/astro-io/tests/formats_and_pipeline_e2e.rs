@@ -733,3 +733,148 @@ fn non_dng_formats_decode_incrementally_and_edit_through_dag() {
         assert_pipeline_edits_modify_image(name, &loaded.image);
     }
 }
+
+#[test]
+fn pixel_limit_enforced_across_all_image_formats_before_decoding() {
+    let synth = generate_synthetic_nebula(96, 64); // 6,144 pixels
+    let fits = encode_fits_u16(&synth);
+    let mut gz_enc = GzEncoder::new(Vec::new(), Compression::default());
+    gz_enc.write_all(&fits).unwrap();
+    let fits_gz = gz_enc.finish().unwrap();
+    let xisf = encode_xisf_f32(&synth);
+    let tiff = encode_tiff_u16(&synth).unwrap();
+    let png = encode_png_u16(&synth).unwrap();
+    let jpg = encode_jpeg_u8(&synth, 92).unwrap();
+
+    for (name, bytes) in [
+        ("cap.fits", fits),
+        ("cap.fits.gz", fits_gz),
+        ("cap.xisf", xisf),
+        ("cap.tiff", tiff),
+        ("cap.png", png),
+        ("cap.jpg", jpg),
+    ] {
+        let ok = astro_io::load_image_from_bytes_with_limit(name, &bytes, Some(6_144));
+        assert!(ok.is_ok(), "{name} should succeed at exact 6,144-pixel limit: {:?}", ok.err());
+        let err = astro_io::load_image_from_bytes_with_limit(name, &bytes, Some(4_096))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.to_lowercase().contains("limit") || err.to_lowercase().contains("pixel") || err.to_lowercase().contains("large"),
+            "{name} pixel-cap error should mention size/pixel limit, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn dng_subifd_tag330_extracts_full_resolution_bayer_subifd() {
+    // IFD0 = 12x8 thumbnail, Tag 330 SubIFDs -> 48x32 uncompressed 16-bit RGGB raw SubIFD.
+    let tw = 12usize;
+    let th = 8usize;
+    let rw = 48usize;
+    let rh = 32usize;
+
+    let thumb_bytes = vec![64u8; tw * th * 3];
+    let mut raw_bytes = Vec::with_capacity(rw * rh * 2);
+    for y in 0..rh {
+        for x in 0..rw {
+            let is_star = ((x as isize - 24).abs() <= 2) && ((y as isize - 16).abs() <= 2);
+            let dn: u16 = if is_star {
+                32_000
+            } else if x % 2 == 0 && y % 2 == 0 {
+                3_000 // R elevated slightly
+            } else {
+                2_000
+            };
+            raw_bytes.extend_from_slice(&dn.to_le_bytes());
+        }
+    }
+
+    let write_inline_ifd = |buf: &mut [u8], base: usize, entries: &[IfdField], next: u32| {
+        buf[base..base + 2].copy_from_slice(&(entries.len() as u16).to_le_bytes());
+        for (i, f) in entries.iter().enumerate() {
+            let eo = base + 2 + i * 12;
+            buf[eo..eo + 2].copy_from_slice(&f.tag.to_le_bytes());
+            buf[eo + 2..eo + 4].copy_from_slice(&f.ty.to_le_bytes());
+            buf[eo + 4..eo + 8].copy_from_slice(&f.count.to_le_bytes());
+            buf[eo + 8..eo + 8 + f.bytes.len().min(4)]
+                .copy_from_slice(&f.bytes[..f.bytes.len().min(4)]);
+        }
+        let next_pos = base + 2 + entries.len() * 12;
+        buf[next_pos..next_pos + 4].copy_from_slice(&next.to_le_bytes());
+    };
+
+    let mut ifd0 = [
+        IfdField::long(254, 1), // Reduced-resolution preview
+        IfdField::long(256, tw as u32),
+        IfdField::long(257, th as u32),
+        IfdField::short(258, 8),
+        IfdField::short(259, 1),
+        IfdField::short(262, 2),
+        IfdField::long(273, 0),
+        IfdField::short(277, 3),
+        IfdField::long(279, thumb_bytes.len() as u32),
+        IfdField::long(330, 0), // SubIFDs offset
+        IfdField::u8s(50706, &[1, 4, 0, 0]),
+    ];
+    let mut sub_ifd = [
+        IfdField::long(254, 0), // Full-resolution primary image
+        IfdField::long(256, rw as u32),
+        IfdField::long(257, rh as u32),
+        IfdField::short(258, 16),
+        IfdField::short(259, 1),
+        IfdField::short(262, 32803), // CFA
+        IfdField::long(273, 0),
+        IfdField::short(277, 1),
+        IfdField::long(279, raw_bytes.len() as u32),
+        IfdField::shorts(33421, &[2, 2]),
+        IfdField::u8s(33422, &[0, 1, 1, 2]), // RGGB
+        IfdField::long(50717, 65535),
+    ];
+    ifd0.sort_by_key(|f| f.tag);
+    sub_ifd.sort_by_key(|f| f.tag);
+
+    let ifd0_off = 8usize;
+    let ifd0_size = 2 + ifd0.len() * 12 + 4;
+    let thumb_off = ifd0_off + ifd0_size;
+    let sub_ifd_off = thumb_off + thumb_bytes.len();
+    let sub_ifd_size = 2 + sub_ifd.len() * 12 + 4;
+    let raw_off = sub_ifd_off + sub_ifd_size;
+    let mut dng_buf = vec![0_u8; raw_off + raw_bytes.len()];
+    dng_buf[0..4].copy_from_slice(b"II*\0");
+    dng_buf[4..8].copy_from_slice(&(ifd0_off as u32).to_le_bytes());
+
+    if let Some(f) = ifd0.iter_mut().find(|f| f.tag == 273) {
+        f.bytes = (thumb_off as u32).to_le_bytes().to_vec();
+    }
+    if let Some(f) = ifd0.iter_mut().find(|f| f.tag == 330) {
+        f.bytes = (sub_ifd_off as u32).to_le_bytes().to_vec();
+    }
+    if let Some(f) = sub_ifd.iter_mut().find(|f| f.tag == 273) {
+        f.bytes = (raw_off as u32).to_le_bytes().to_vec();
+    }
+
+    write_inline_ifd(&mut dng_buf, ifd0_off, &ifd0, 0);
+    dng_buf[thumb_off..thumb_off + thumb_bytes.len()].copy_from_slice(&thumb_bytes);
+    write_inline_ifd(&mut dng_buf, sub_ifd_off, &sub_ifd, 0);
+    dng_buf[raw_off..raw_off + raw_bytes.len()].copy_from_slice(&raw_bytes);
+
+    let loaded = load_image_from_bytes("subifd_raw.dng", &dng_buf).unwrap();
+    assert_eq!(
+        (loaded.image.width, loaded.image.height),
+        (rw as u32, rh as u32),
+        "DNG loader must extract full-resolution SubIFD rather than 12x8 IFD0 thumbnail"
+    );
+    let center = loaded.image.sample_pixel(24, 16).unwrap();
+    let corner = loaded.image.sample_pixel(4, 4).unwrap();
+    assert!(
+        center[0] > corner[0] + 0.30,
+        "SubIFD center star should decode brightly: center={center:?}, corner={corner:?}"
+    );
+    let capped = astro_io::load_image_from_bytes_with_limit("subifd_raw.dng", &dng_buf, Some(1000)).unwrap();
+    assert_eq!(
+        (capped.image.width, capped.image.height),
+        ((rw / 2) as u32, (rh / 2) as u32),
+        "CFA DNG over pixel cap must switch to 2x2 superpixel mode"
+    );
+}

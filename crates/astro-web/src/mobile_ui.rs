@@ -57,7 +57,18 @@ fn render_mobile_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 let upload_resp = ui.add(upload_btn);
                 app.ui_probe.record_rect("mobile_upload_btn", upload_resp.rect);
                 if upload_resp.clicked() {
-                    trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+                    let load_id = app.next_file_load_id();
+                    let tx = app.file_tx.clone();
+                    trigger_open_file_dialog(load_id, tx, ctx.clone());
+                }
+
+                if app.available_saved_recipe.is_some()
+                    && ui
+                        .small_button(RichText::new("Restore").color(theme.success))
+                        .clicked()
+                {
+                    app.restore_saved_recipe();
+                    app.upload_banner = None;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

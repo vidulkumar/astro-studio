@@ -32,7 +32,7 @@ pub mod vibrance;
 
 pub use auto_tune::{
     PresetApplyReport, apply_preset_adaptive, auto_tune_all_enabled, auto_tune_step,
-    auto_tune_step_with_preset, resync_auto_steps,
+    auto_tune_step_with_preset, measure_effective_patch_noise, resync_auto_steps,
 };
 pub use background::{
     BackgroundConfig, BackgroundMode, BackgroundResult, BgSample, PollutionMask, SurfaceModel,
@@ -40,7 +40,9 @@ pub use background::{
 };
 pub use chroma_cleanup::{ChromaCleanupConfig, ChromaCleanupResult, apply_chroma_cleanup};
 pub use color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
-pub use dag::{DagPipelineCache, PipelineParams, StageMetric, process_pipeline};
+pub use dag::{
+    DagPipelineCache, PipelineParams, StageMetric, StreamingPipelineExport, process_pipeline,
+};
 pub use debayer::{debayer_bilinear, debayer_bilinear_rows, debayer_superpixel_2x2_rows};
 pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
 pub use denoise::{
@@ -67,8 +69,8 @@ pub use local_contrast::{
 pub use pipeline::{Branch, PipelinePhase, PipelineStep};
 pub use presets::{
     AutoCurveStyle, PRESETS, PresetId, PresetProfile, PresetRecommendation, ProcessingPreset,
-    apply_preset_ghs_profile, build_preset_params, preset_from_slug, preset_info, preset_profile,
-    recommend_preset,
+    apply_preset_ghs_profile, build_preset_params, is_likely_pre_stretched, preset_from_slug,
+    preset_info, preset_profile, recommend_preset, recommend_preset_with_noise,
 };
 pub use sample::{SampleTarget, generate_sample_target, generate_synthetic_nebula};
 pub use scnr::{ScnrChannel, ScnrConfig, ScnrMethod, ScnrResult, apply_scnr, apply_scnr_pixel};

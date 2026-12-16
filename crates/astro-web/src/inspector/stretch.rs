@@ -35,7 +35,7 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext)
         dirty = true;
     }
     dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.black_point, 0.0..=0.15).text("Black Point (BP)").fixed_decimals(4), "ghs_bp").changed();
-    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.color_blend, 0.0..=1.0).text("Colour Preserve").fixed_decimals(2), "ghs_color").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.color_blend, 0.0..=1.0).text("Color Preserve").fixed_decimals(2), "ghs_color").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.pollution_rolloff, 0.0..=1.0).text("Polluted Edge Roll-off").fixed_decimals(2), "ghs_rolloff").changed();
 
     if ui.button("Reset GHS").clicked() {
@@ -79,8 +79,13 @@ pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
             0.0
         };
         ui.add_space(6.0);
+        let lift_lbl = if lift >= 0.0 {
+            format!("Midtone L* Contrast: +{lift:.1}%")
+        } else {
+            format!("Midtone L* Contrast: {lift:.1}%")
+        };
         ui.label(
-            RichText::new(format!("Midtone L* Contrast: +{lift:.1}%"))
+            RichText::new(lift_lbl)
                 .small()
                 .monospace()
                 .color(theme.success),

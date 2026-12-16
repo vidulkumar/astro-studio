@@ -86,7 +86,7 @@
     },
     {
       num: "04",
-      img: "/assets/samples/steps/s01.jpg",
+      img: "/assets/samples/steps/s04.jpg",
       branch: "CHAPTER 1 · OPEN & TRIM",
       title: "04. Linear Border Trim",
       desc: "Crops off dark zero-overlap frame borders created when subs shifted during stacking or dithering.",
@@ -101,7 +101,7 @@
     },
     {
       num: "05",
-      img: "/assets/samples/steps/s04.jpg",
+      img: "/assets/samples/steps/s05.jpg",
       branch: "CHAPTER 2 · CLEAN SKY & COLOR",
       title: "05. Remove Light Pollution & Vignetting",
       desc: "Builds a sigma-clipped Pollution & Signal Mask separating smooth streetlight glow and corner shading from textured Milky Way clouds and stars.",
@@ -116,7 +116,7 @@
     },
     {
       num: "06",
-      img: "/assets/samples/steps/s05.jpg",
+      img: "/assets/samples/steps/s06.jpg",
       branch: "CHAPTER 2 · CLEAN SKY & COLOR",
       title: "06. Tighten Soft or Slightly Oval Stars",
       desc: "Measures unsaturated star shapes across the image and pulls mild optical blur or slight tracking drift back into tighter pinpoints.",
@@ -131,7 +131,7 @@
     },
     {
       num: "07",
-      img: "/assets/samples/steps/s06.jpg",
+      img: "/assets/samples/steps/s07.jpg",
       branch: "CHAPTER 2 · CLEAN SKY & COLOR",
       title: "07. Neutralize Sky & Balance Star Colors",
       desc: "Aligns empty sky shadows to neutral charcoal gray and balances white-point gains from natural stars so hydrogen reds and blue dust sit accurately.",
@@ -146,7 +146,7 @@
     },
     {
       num: "08",
-      img: "/assets/samples/steps/s07.jpg",
+      img: "/assets/samples/steps/s08.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
       title: "08. Lift Stars Into a Separate Track",
       desc: "Splits the image into two layers: a Starless layer (clouds, dust, galaxies) and a Stars-Only layer, then merges them cleanly again at Step 14.",
@@ -161,7 +161,7 @@
     },
     {
       num: "09",
-      img: "/assets/samples/steps/s08.jpg",
+      img: "/assets/samples/steps/s09.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
       title: "09. Sharpen Dust & Gas Filaments (Deconvolution)",
       desc: "Gently reverses atmospheric shimmer strictly inside the Starless layer so fine dust veins and core knots read more crisply.",
@@ -176,7 +176,7 @@
     },
     {
       num: "10",
-      img: "/assets/samples/steps/s09.jpg",
+      img: "/assets/samples/steps/s10.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
       title: "10. Linear Denoise (6-Scale Chroma + Guide Luma)",
       desc: "Uses an edge-aware blurred guide and up to 6 wavelet scales weighted by your Pollution Mask to quiet grain and color blotches before stretching.",
@@ -191,7 +191,7 @@
     },
     {
       num: "11",
-      img: "/assets/samples/steps/s10.jpg",
+      img: "/assets/samples/steps/s11.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
       title: "11. Permanent Brightness Stretch (GHS + Roll-Off)",
       desc: "Applies Generalized Hyperbolic Stretch at the histogram Symmetry Point (SP) while attenuating polluted low-SNR margins via Pollution Mask roll-off.",
@@ -206,7 +206,7 @@
     },
     {
       num: "12",
-      img: "/assets/samples/steps/s10.jpg",
+      img: "/assets/samples/steps/s12.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
       title: "12. Post-Stretch CIELAB Chroma Cleanup",
       desc: "Converts the stretched image to CIELAB color space and runs 4–6 scale wavelet smoothing strictly on color channels (a*/b*), leaving luminance crisp.",
@@ -221,7 +221,7 @@
     },
     {
       num: "13",
-      img: "/assets/samples/steps/s11.jpg",
+      img: "/assets/samples/steps/s13.jpg",
       branch: "CHAPTER 3 · SHAPE GAS & DUST",
       title: "13. Bring Out 3D Dust Depth (Local Contrast)",
       desc: "Increases local contrast inside nebula filaments using CIELAB L* CLAHE while DoG star protection prevents bright stars from blooming.",
@@ -236,7 +236,7 @@
     },
     {
       num: "14",
-      img: "/assets/samples/steps/s12.jpg",
+      img: "/assets/samples/steps/s14.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
       title: "14. Blend Natural Stars Back In",
       desc: "Stretches the saved Stars-Only track with color-safe Arcsinh math so warm orange and crisp blue stars retain natural cores, then merges them via Screen blend.",
@@ -251,7 +251,7 @@
     },
     {
       num: "15",
-      img: "/assets/samples/steps/s14.jpg",
+      img: "/assets/samples/steps/s15.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
       title: "15. SCNR Green & Magenta Cast Cleanup",
       desc: "Suppresses residual Green camera bias or inverted Magenta light-pollution casts (especially in shadows) BEFORE boosting color vibrance.",
@@ -266,7 +266,7 @@
     },
     {
       num: "16",
-      img: "/assets/samples/steps/s13.jpg",
+      img: "/assets/samples/steps/s16.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
       title: "16. Gently Lift Colors (Adaptive Vibrance)",
       desc: "Wakes up muted blues and warm dust while Polluted Edge Guard and shadow protection keep noisy skies and horizon glow neutral.",
@@ -281,7 +281,7 @@
     },
     {
       num: "17",
-      img: "/assets/samples/steps/s15.jpg",
+      img: "/assets/samples/steps/s17.jpg",
       branch: "CHAPTER 4 · RETURN STARS & SAVE",
       title: "17. Final Curves, Crop & Full-Res Export",
       desc: "Shape final contrast with interactive RGB/Luminance curves, fine-crop/rotate, compare Before vs After with Wipe (W), and export 16-bit TIFF, PNG, XISF, or JPEG.",

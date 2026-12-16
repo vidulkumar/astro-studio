@@ -2,6 +2,7 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
@@ -21,7 +22,8 @@ async function main() {
   console.log("/api/health:", healthJson);
   assert(healthJson.phase >= 3, `expected phase >= 3, got ${healthJson.phase}`);
 
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const { browser, page } = session;
 
   try {
     await page.mouse.click(684, 395);
@@ -99,8 +101,10 @@ async function main() {
     await page.waitForTimeout(300);
     const shotCurved = await page.screenshot();
     const curveDiff = cropMeanAbsDiff(shotStep15, shotCurved, 280, 115, 1100, 675);
-    console.log("Curve drag viewport diff:", curveDiff.toFixed(2));
+    const sCurved = cropStats(shotCurved, 280, 115, 1100, 675);
+    console.log("Curve drag viewport diff:", curveDiff.toFixed(2), "luma:", s15.meanL.toFixed(1), "->", sCurved.meanL.toFixed(1));
     assert(curveDiff > 2.0, `expected interactive curve drag to alter GPU viewport, diff=${curveDiff.toFixed(2)}`);
+    assert(sCurved.meanL > s15.meanL + 3.0, `expected upward curve midpoint drag to brighten image: ${s15.meanL.toFixed(1)} -> ${sCurved.meanL.toFixed(1)}`);
 
     // Split-Screen Wipe on Step 15 (Before Step 1 + STF vs After Step 15 Final)
     await page.keyboard.press("KeyW");
@@ -141,7 +145,7 @@ async function main() {
     assert(gridCol2.meanL > 18 && gridCol2.stdL > 10, "expected Col 2 card visible in 11-step grid");
     assert(gridCol3.meanL > 18 && gridCol3.stdL > 10, "expected Col 3 card visible in 11-step grid");
 
-    assert(pageErrors.length === 0, `unexpected page errors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "phase3 desktop");
     console.log(`ALL PHASE 3 LIVE E2E CHECKS PASSED! Screenshots saved to ${OUT_DIR}`);
   } finally {
     await browser.close();

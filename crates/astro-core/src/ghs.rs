@@ -6,6 +6,7 @@ use crate::image::{AstroImage, ColorSpace};
 use crate::stats::ImageStats;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GhsConfig {
     pub enabled: bool,
     /// Stretch Factor `D` (`0.0..=10.0`). `0.0` is identity.
@@ -137,10 +138,15 @@ pub fn bisect_ghs_stretch_to_target(cfg: &mut GhsConfig, linear_anchor: f32, tar
 /// Computes an automatic GHS configuration anchored on the linear image's background peak
 /// targeting a stretched sky floor around `target_bg`.
 pub fn suggest_auto_ghs_with_target(stats: &ImageStats, target_bg: f32) -> GhsConfig {
-    let avg_med =
+    let raw_med =
         (stats.channels[0].median + stats.channels[1].median + stats.channels[2].median) / 3.0;
     let avg_mad =
         (stats.channels[0].mad + stats.channels[1].mad + stats.channels[2].mad) / 3.0;
+    let avg_med = if raw_med <= 1e-5 {
+        avg_mad.max(0.002)
+    } else {
+        raw_med
+    };
     let bp = (avg_med - 2.8 * avg_mad).clamp(0.0, avg_med * 0.70);
     let sp = ((avg_med - bp) / (1.0 - bp).max(1e-6)).clamp(0.002, 0.45);
     let mut cfg = GhsConfig {
@@ -368,6 +374,31 @@ mod tests {
         assert!(
             spread_calmed < spread_plain * 0.65,
             "spread {spread_plain} -> {spread_calmed}"
+        );
+    }
+
+    #[test]
+    fn lower_highlight_protection_compresses_highlights_more() {
+        let base = GhsConfig {
+            enabled: true,
+            stretch_factor: 2.5,
+            local_intensity: 2.0,
+            symmetry_point: 0.08,
+            shadow_protection: 0.01,
+            highlight_protection: 0.99,
+            black_point: 0.0,
+            color_blend: 0.7,
+            pollution_rolloff: 0.0,
+        };
+        let protected = GhsConfig {
+            highlight_protection: 0.65,
+            ..base
+        };
+        let y_unprotected = ghs_scalar(0.75, &base);
+        let y_protected = ghs_scalar(0.75, &protected);
+        assert!(
+            y_protected < y_unprotected && y_protected < 0.98,
+            "lower HP must reserve linear headroom above HP and lower y(0.75): unprotected={y_unprotected}, protected={y_protected}"
         );
     }
 }

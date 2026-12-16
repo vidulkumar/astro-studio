@@ -8,15 +8,43 @@ use crate::state::EditorExperience;
 
 const MODE_PREF_KEY: &str = "astro_studio_mode_v1";
 const RECIPE_PREFIX: &str = "astro_studio_recipe_v1:";
+pub const RECIPE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct SavedRecipe {
+    pub schema_version: u32,
     pub image_name: String,
+    pub image_dims: [u32; 2],
     pub params: PipelineParams,
     pub active_preset: Option<PresetId>,
     pub active_step: PipelineStep,
-    #[serde(default)]
+    pub auto_synced_steps_list: Vec<u8>,
     pub auto_synced_steps: [bool; 18],
+}
+
+impl Default for SavedRecipe {
+    fn default() -> Self {
+        Self {
+            schema_version: RECIPE_SCHEMA_VERSION,
+            image_name: String::new(),
+            image_dims: [0, 0],
+            params: PipelineParams::default(),
+            active_preset: None,
+            active_step: PipelineStep::AutoStretch,
+            auto_synced_steps_list: Vec::new(),
+            auto_synced_steps: [false; 18],
+        }
+    }
+}
+
+impl SavedRecipe {
+    pub fn from_bools(auto: &[bool; 18]) -> Vec<u8> {
+        auto.iter()
+            .enumerate()
+            .filter_map(|(idx, &on)| on.then_some(idx as u8))
+            .collect()
+    }
 }
 
 fn recipe_key(image_name: &str) -> String {
@@ -68,15 +96,22 @@ pub fn save_mode_pref(mode: EditorExperience) {
     let _ = mode;
 }
 
-pub fn save_recipe(recipe: &SavedRecipe) {
+pub fn save_recipe(recipe: &SavedRecipe) -> Result<(), String> {
     #[cfg(target_arch = "wasm32")]
-    if let Some(st) = local_storage()
-        && let Ok(json) = serde_json::to_string(recipe)
     {
-        let _ = st.set_item(&recipe_key(&recipe.image_name), &json);
+        let Some(st) = local_storage() else {
+            return Err("browser localStorage unavailable".to_owned());
+        };
+        let json = serde_json::to_string(recipe).map_err(|e| e.to_string())?;
+        st.set_item(&recipe_key(&recipe.image_name), &json)
+            .map_err(|_| "localStorage quota exceeded".to_owned())?;
+        Ok(())
     }
     #[cfg(not(target_arch = "wasm32"))]
-    let _ = recipe;
+    {
+        let _ = recipe;
+        Ok(())
+    }
 }
 
 pub fn load_recipe(image_name: &str) -> Option<SavedRecipe> {
@@ -84,7 +119,16 @@ pub fn load_recipe(image_name: &str) -> Option<SavedRecipe> {
     {
         let st = local_storage()?;
         let raw = st.get_item(&recipe_key(image_name)).ok().flatten()?;
-        serde_json::from_str::<SavedRecipe>(&raw).ok()
+        let mut recipe = serde_json::from_str::<SavedRecipe>(&raw).ok()?;
+        if !recipe.auto_synced_steps_list.is_empty() {
+            recipe.auto_synced_steps = [false; 18];
+            for &idx in &recipe.auto_synced_steps_list {
+                if usize::from(idx) < 18 {
+                    recipe.auto_synced_steps[usize::from(idx)] = true;
+                }
+            }
+        }
+        Some(recipe)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

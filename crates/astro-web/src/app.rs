@@ -158,6 +158,7 @@ impl AstroStudioApp {
 
 impl eframe::App for AstroStudioApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame_counter = self.frame_counter.wrapping_add(1);
         let ctx = ui.ctx().clone();
         self.poll_async_events(&ctx);
         self.flush_pending_downstream_resync(&ctx);
@@ -177,7 +178,8 @@ impl eframe::App for AstroStudioApp {
             self.upload_job = Some(crate::upload_job::UploadJob::new_reading(name.clone(), 0));
             self.last_upload_snapshot = self.upload_job.as_mut().map(crate::upload_job::UploadJob::snapshot);
             self.status_message = format!("Reading {name}...");
-            process_dropped_file(handle, self.file_tx.clone(), ctx.clone());
+            let load_id = self.next_file_load_id();
+            process_dropped_file(load_id, handle, self.file_tx.clone(), ctx.clone());
         }
 
         self.handle_shortcuts(&ctx);
@@ -188,8 +190,12 @@ impl eframe::App for AstroStudioApp {
 
         if is_compact {
             render_mobile_studio(self, ui);
+            self.flush_pending_downstream_resync(&ctx);
             self.flush_autosave_and_continuous_history(&ctx);
             crate::ui_probe::UiProbe::publish_app(self, is_compact);
+            if self.pending_downstream_resync_after.is_some() || self.recipe_autosave_dirty {
+                ctx.request_repaint();
+            }
             return;
         }
 
@@ -215,6 +221,7 @@ impl eframe::App for AstroStudioApp {
                 render_journey_grid(self, ui);
             }
         }
+        self.flush_pending_downstream_resync(&ctx);
         self.flush_autosave_and_continuous_history(&ctx);
         crate::ui_probe::UiProbe::publish_app(self, is_compact);
         if self.pending_downstream_resync_after.is_some() || self.recipe_autosave_dirty {

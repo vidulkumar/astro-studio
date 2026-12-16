@@ -94,7 +94,7 @@ fn render_upload_first_empty_card(
                         ui.add_space(14.0);
 
                         let upload_btn = egui::Button::new(
-                            RichText::new("Upload Image from Device")
+                            RichText::new("Open Photo from Device")
                                 .strong()
                                 .size(14.5)
                                 .color(theme.primary_cta_text),
@@ -156,7 +156,9 @@ fn render_upload_first_empty_card(
         });
 
     if trigger_upload {
-        trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+        let load_id = app.next_file_load_id();
+        let tx = app.file_tx.clone();
+        trigger_open_file_dialog(load_id, tx, ctx.clone());
     } else if let Some(target) = load_sample {
         app.load_sample_target(target, ctx);
     }
@@ -390,7 +392,9 @@ fn render_centered_error_card(
 
     if try_another {
         app.upload_error = None;
-        trigger_open_file_dialog(app.file_tx.clone(), ctx.clone());
+        let load_id = app.next_file_load_id();
+        let tx = app.file_tx.clone();
+        trigger_open_file_dialog(load_id, tx, ctx.clone());
     } else if load_rho {
         app.upload_error = None;
         app.workspace_mode = WorkspaceMode::Studio;

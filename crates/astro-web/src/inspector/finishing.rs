@@ -31,7 +31,7 @@ fn handle_gpu_slider(
 pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let theme = app.theme();
     let ctx = ui.ctx().clone();
-    let live_gpu = app.is_live_gpu_finishing_active();
+    let live_gpu = app.active_live_finishing;
     let mut live_changed = false;
     let mut commit_dag = false;
     let scnr = &mut app.params.scnr;
@@ -112,7 +112,7 @@ pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext
 
 pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let ctx = ui.ctx().clone();
-    let live_gpu = app.is_live_gpu_finishing_active();
+    let live_gpu = app.active_live_finishing;
     let mut live_changed = false;
     let mut commit_dag = false;
     let vib = &mut app.params.vibrance;
@@ -155,7 +155,7 @@ pub fn render_final_adjust(
     tips: TipContext,
 ) -> bool {
     let theme = app.theme();
-    let live_gpu = app.is_live_gpu_finishing_active();
+    let live_gpu = app.active_live_finishing;
     let mut lut_dirty = false;
     let mut commit_dag = false;
 

@@ -63,6 +63,7 @@ impl<C, R> Default for CachedNode<C, R> {
 impl<C: PartialEq + Clone, R> CachedNode<C, R> {
     fn invalidate(&mut self) {
         self.cfg = None;
+        self.res = None;
     }
 
     fn update_if_needed<F>(
@@ -218,10 +219,15 @@ impl DagPipelineCache {
         any_recomputed |= changed;
 
         let crop_img = self.crop.res.as_ref().map(|r| &r.image).unwrap_or(src);
+        let mut bg_key = params.background.clone();
+        let need_bg_preview = !params.background.enabled
+            && (params.background.show_model_only || params.background.show_pollution_map);
+        bg_key.show_model_only = need_bg_preview;
+        bg_key.show_pollution_map = need_bg_preview;
         let (bg_gen, changed) = self.bg.update_if_needed(
             step_num >= 5,
             crop_gen,
-            &params.background,
+            &bg_key,
             next_gen,
             || extract_background(crop_img, &params.background),
         );
@@ -256,7 +262,9 @@ impl DagPipelineCache {
         any_recomputed |= changed;
 
         let cc_img = self.cc.res.as_ref().map(|r| &r.image).unwrap_or(star_img);
-        let rem_key = (params.star_removal.clone(), self.external_gen);
+        let mut rem_cfg = params.star_removal.clone();
+        rem_cfg.preview = StarRemovalPreview::Starless;
+        let rem_key = (rem_cfg, self.external_gen);
         let ext_starless = &self.external_starless;
         let (rem_gen, changed) = self.removal.update_if_needed(
             step_num >= 8,
@@ -372,7 +380,9 @@ impl DagPipelineCache {
         // Merge Step 14 + Non-linear finishing (Steps 15-17)
         let lc_img = self.lc.res.as_ref().map(|r| &r.image).unwrap_or(chr_img);
         let stars_only_ref = self.removal.res.as_ref().map(|r| &r.stars_only).unwrap_or(cc_img);
-        let recompose_key = (params.star_recompose.clone(), params.star_removal.enabled);
+        let mut rec_cfg = params.star_recompose.clone();
+        rec_cfg.preview = RecomposePreview::Merged;
+        let recompose_key = (rec_cfg, params.star_removal.enabled);
         let recompose_local_starless = &mut self.recompose_local_starless;
         let (rec_gen, changed) = self.recompose.update_if_needed(
             step_num >= 14,
@@ -435,69 +445,125 @@ impl DagPipelineCache {
         }
     }
 
+    /// Returns the true processing output computed at or before `step`, never returning preview-only
+    /// overlays (model residual, stars-only mask) or regressing to `&self.source` when an earlier stage ran.
+    pub fn stage_output_for_step(&self, step: PipelineStep) -> &AstroImage {
+        let num = step.number();
+        if num >= 17
+            && let Some(ref r) = self.final_adj.res
+        {
+            return r;
+        }
+        if num >= 16
+            && let Some(ref r) = self.vib.res
+        {
+            return r;
+        }
+        if num >= 15
+            && let Some(ref r) = self.scnr.res
+        {
+            return &r.image;
+        }
+        if num >= 14
+            && let Some(ref r) = self.recompose.res
+        {
+            return &r.image;
+        }
+        if num >= 13
+            && let Some(ref r) = self.lc.res
+        {
+            return &r.image;
+        }
+        if num >= 12
+            && let Some(ref r) = self.chroma_cln.res
+        {
+            return &r.image;
+        }
+        if num >= 11
+            && let Some(ref r) = self.ghs.res
+        {
+            return r;
+        }
+        if num >= 10
+            && let Some(ref r) = self.denoise.res
+        {
+            return &r.image;
+        }
+        if num >= 9
+            && let Some(ref r) = self.deconv.res
+        {
+            return &r.image;
+        }
+        if num >= 8
+            && let Some(ref r) = self.removal.res
+        {
+            return &r.starless;
+        }
+        if num >= 7
+            && let Some(ref r) = self.cc.res
+        {
+            return &r.image;
+        }
+        if num >= 6
+            && let Some(ref r) = self.stars.res
+        {
+            return &r.image;
+        }
+        if num >= 5
+            && let Some(ref r) = self.bg.res
+        {
+            return &r.image;
+        }
+        if num >= 4
+            && let Some(ref r) = self.crop.res
+        {
+            return &r.image;
+        }
+        &self.source
+    }
+
     pub fn image_for_step_with_params(&self, step: PipelineStep, params: &PipelineParams) -> &AstroImage {
         match step {
-            PipelineStep::SingleExposure
-            | PipelineStep::Stacking
-            | PipelineStep::AutoStretch => &self.source,
-            PipelineStep::LinearCrop => {
-                self.crop.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
-            PipelineStep::BackgroundExtraction => self
+            PipelineStep::BackgroundExtraction if params.background.show_model_only => self
                 .bg
                 .res
                 .as_ref()
-                .map(|r| if params.background.show_model_only { &r.model_image } else { &r.image })
-                .unwrap_or(&self.source),
-            PipelineStep::StarCorrection => {
-                self.stars.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
-            PipelineStep::ColourCalibration => {
-                self.cc.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
+                .map(|r| &r.model_image)
+                .unwrap_or_else(|| self.stage_output_for_step(step)),
             PipelineStep::StarRemoval => match params.star_removal.preview {
-                StarRemovalPreview::Starless => self.removal.res.as_ref().map(|r| &r.starless),
-                StarRemovalPreview::StarsOnly => self.removal.res.as_ref().map(|r| &r.stars_only),
-                StarRemovalPreview::Original => self.cc.res.as_ref().map(|r| &r.image),
-            }
-            .unwrap_or(&self.source),
-            PipelineStep::Deconvolution => {
-                self.deconv.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
-            PipelineStep::Denoise => {
-                self.denoise.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
-            PipelineStep::StretchGhs => self.ghs.res.as_ref().unwrap_or(&self.source),
-            PipelineStep::ChromaCleanup => self
-                .chroma_cln
-                .res
-                .as_ref()
-                .map(|r| &r.image)
-                .unwrap_or(&self.source),
-            PipelineStep::LocalContrast => {
-                self.lc.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
+                StarRemovalPreview::Starless => self.stage_output_for_step(step),
+                StarRemovalPreview::StarsOnly => self
+                    .removal
+                    .res
+                    .as_ref()
+                    .map(|r| &r.stars_only)
+                    .unwrap_or_else(|| self.stage_output_for_step(step)),
+                StarRemovalPreview::Original => self
+                    .cc
+                    .res
+                    .as_ref()
+                    .map(|r| &r.image)
+                    .unwrap_or_else(|| self.stage_output_for_step(PipelineStep::ColourCalibration)),
+            },
             PipelineStep::StarRecomposition => match params.star_recompose.preview {
-                RecomposePreview::Merged => self.recompose.res.as_ref().map(|r| &r.image),
+                RecomposePreview::Merged => self.stage_output_for_step(step),
                 RecomposePreview::StarlessOnly => {
                     if !params.star_removal.enabled {
                         self.recompose_local_starless
                             .as_ref()
-                            .or_else(|| self.lc.res.as_ref().map(|r| &r.image))
+                            .unwrap_or_else(|| self.stage_output_for_step(PipelineStep::LocalContrast))
                     } else {
-                        self.lc.res.as_ref().map(|r| &r.image)
+                        self.stage_output_for_step(PipelineStep::LocalContrast)
                     }
                 }
-                RecomposePreview::StretchedStarsOnly => {
-                    self.recompose.res.as_ref().map(|r| &r.stretched_stars)
-                }
-            }
-            .unwrap_or(&self.source),
-            PipelineStep::ColourNeutralization => {
-                self.scnr.res.as_ref().map(|r| &r.image).unwrap_or(&self.source)
-            }
-            PipelineStep::Vibrance => self.vib.res.as_ref().unwrap_or(&self.source),
-            PipelineStep::FinalAdjustment => self.final_adj.res.as_ref().unwrap_or(&self.source),
+                RecomposePreview::StretchedStarsOnly => self
+                    .recompose
+                    .res
+                    .as_ref()
+                    .map(|r| &r.stretched_stars)
+                    .unwrap_or_else(|| self.stage_output_for_step(step)),
+            },
+            _ => self.stage_output_for_step(step),
         }
     }
 
@@ -511,7 +577,7 @@ impl DagPipelineCache {
     pub fn image_before_step_with_params(
         &self,
         step: PipelineStep,
-        params: &PipelineParams,
+        _params: &PipelineParams,
     ) -> &AstroImage {
         let prev_num = step.number().saturating_sub(1);
         let prev_step = PipelineStep::ACTIVE_CURRENT
@@ -520,7 +586,7 @@ impl DagPipelineCache {
             .copied()
             .find(|&s| s.number() <= prev_num)
             .unwrap_or(PipelineStep::SingleExposure);
-        self.image_for_step_with_params(prev_step, params)
+        self.stage_output_for_step(prev_step)
     }
 
     pub fn linear_crop_result(&self) -> Option<&LinearCropResult> {
@@ -592,10 +658,40 @@ impl DagPipelineCache {
         step: PipelineStep,
     ) -> (&ImageStats, StfParams) {
         self.ensure_up_to(params, step);
-        let img = self.image_for_step_with_params(step, params);
-        self.cached_stats = Some(compute_stats(img));
-        self.cached_stats_step = Some(step);
-        self.cached_stats_gen = self.source_gen;
+        let stage_gen = match step {
+            PipelineStep::SingleExposure | PipelineStep::Stacking | PipelineStep::AutoStretch => {
+                self.source_gen
+            }
+            PipelineStep::LinearCrop => self.crop.output_gen,
+            PipelineStep::BackgroundExtraction => {
+                mix_sig(self.bg.output_gen, u64::from(params.background.show_model_only))
+            }
+            PipelineStep::StarCorrection => self.stars.output_gen,
+            PipelineStep::ColourCalibration => self.cc.output_gen,
+            PipelineStep::StarRemoval => {
+                mix_sig(self.removal.output_gen, params.star_removal.preview as u64 + 1)
+            }
+            PipelineStep::Deconvolution => self.deconv.output_gen,
+            PipelineStep::Denoise => self.denoise.output_gen,
+            PipelineStep::StretchGhs => self.ghs.output_gen,
+            PipelineStep::ChromaCleanup => self.chroma_cln.output_gen,
+            PipelineStep::LocalContrast => self.lc.output_gen,
+            PipelineStep::StarRecomposition => {
+                mix_sig(self.recompose.output_gen, params.star_recompose.preview as u64 + 1)
+            }
+            PipelineStep::ColourNeutralization => self.scnr.output_gen,
+            PipelineStep::Vibrance => self.vib.output_gen,
+            PipelineStep::FinalAdjustment => self.final_adj.output_gen,
+        };
+        let cache_hit = self.cached_stats_step == Some(step)
+            && self.cached_stats_gen == stage_gen
+            && self.cached_stats.is_some();
+        if !cache_hit {
+            let img = self.image_for_step_with_params(step, params);
+            self.cached_stats = Some(compute_stats(img));
+            self.cached_stats_step = Some(step);
+            self.cached_stats_gen = stage_gen;
+        }
         let stats = self.cached_stats.as_ref().expect("stats computed");
         let stf_cfg = Self::effective_stf_config(step, params);
         let stf = compute_auto_stf(stats, &stf_cfg);
@@ -661,8 +757,17 @@ impl DagPipelineCache {
     pub fn stage_metrics(&mut self, params: &PipelineParams) -> Vec<StageMetric> {
         self.ensure_up_to(params, PipelineStep::FinalAdjustment);
         let raw_stats = compute_stats(&self.source);
-        let pct_diff = |a: f32, b: f32| -> f32 {
-            if a > 1e-6 { ((a - b) / a * 100.0).clamp(-99.0, 99.9) } else { 0.0 }
+        let fmt_reduction = |a: f32, b: f32, unit: &str| -> String {
+            let pct = if a > 1e-6 {
+                ((a - b) / a * 100.0).clamp(-99.0, 99.9)
+            } else {
+                0.0
+            };
+            if pct >= 0.0 {
+                format!("-{pct:.0}% {unit}")
+            } else {
+                format!("+{:.0}% {unit}", -pct)
+            }
         };
 
         let crop_badge = if !params.linear_crop.enabled || params.linear_crop.is_identity() {
@@ -680,7 +785,7 @@ impl DagPipelineCache {
             self.bg
                 .res
                 .as_ref()
-                .map(|r| format!("-{:.0}% grad", pct_diff(r.gradient_before, r.gradient_after)))
+                .map(|r| fmt_reduction(r.gradient_before, r.gradient_after, "grad"))
                 .unwrap_or_default()
         };
         let star_badge = if !params.star_correction.enabled {
@@ -698,7 +803,7 @@ impl DagPipelineCache {
             self.cc
                 .res
                 .as_ref()
-                .map(|r| format!("{} stars", r.star_pixel_count))
+                .map(|r| format!("{} star px", r.star_pixel_count))
                 .unwrap_or_default()
         };
         let rem_badge = if !params.star_removal.enabled {
@@ -723,7 +828,11 @@ impl DagPipelineCache {
                     } else {
                         0.0
                     };
-                    format!("+{g:.0}% sharp")
+                    if g >= 0.0 {
+                        format!("+{g:.0}% sharp")
+                    } else {
+                        format!("{g:.0}% sharp")
+                    }
                 })
                 .unwrap_or_default()
         };
@@ -733,7 +842,7 @@ impl DagPipelineCache {
             self.denoise
                 .res
                 .as_ref()
-                .map(|r| format!("-{:.0}% noise", pct_diff(r.noise_before, r.noise_after)))
+                .map(|r| fmt_reduction(r.noise_before, r.noise_after, "noise"))
                 .unwrap_or_default()
         };
         let chr_badge = if !params.chroma_cleanup.enabled {
@@ -742,12 +851,7 @@ impl DagPipelineCache {
             self.chroma_cln
                 .res
                 .as_ref()
-                .map(|r| {
-                    format!(
-                        "-{:.0}% c-nr",
-                        pct_diff(r.chroma_noise_before, r.chroma_noise_after)
-                    )
-                })
+                .map(|r| fmt_reduction(r.chroma_noise_before, r.chroma_noise_after, "c-nr"))
                 .unwrap_or_default()
         };
         let lc_badge = if !params.local_contrast.enabled {
@@ -765,7 +869,11 @@ impl DagPipelineCache {
                     } else {
                         0.0
                     };
-                    format!("+{g:.0}% LCE")
+                    if g >= 0.0 {
+                        format!("+{g:.0}% LCE")
+                    } else {
+                        format!("{g:.0}% LCE")
+                    }
                 })
                 .unwrap_or_default()
         };
@@ -845,7 +953,187 @@ pub fn process_pipeline(
 ) -> AstroImage {
     let mut cache = DagPipelineCache::new(source.clone(), 1);
     cache.ensure_up_to(params, target_step);
-    cache.image_for_step_with_params(target_step, params).clone()
+    cache.stage_output_for_step(target_step).clone()
+}
+
+/// Move-only sequential executor for full-resolution export.
+/// Drops each completed stage's input buffer immediately so WASM RAM holds only the active
+/// working image (plus `stars_only` when both Step 8 and Step 14 are active).
+pub struct StreamingPipelineExport {
+    current: Option<AstroImage>,
+    stars_only: Option<AstroImage>,
+    pollution_mask: Option<PollutionMask>,
+    ext_starless: Option<AstroImage>,
+    ext_denoised: Option<AstroImage>,
+    params: PipelineParams,
+    target_step: PipelineStep,
+    steps: Vec<PipelineStep>,
+    cursor: usize,
+}
+
+impl StreamingPipelineExport {
+    pub fn new(source: AstroImage, params: PipelineParams, target_step: PipelineStep) -> Self {
+        let steps: Vec<PipelineStep> = PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .copied()
+            .filter(|&s| {
+                s.is_processing_stage()
+                    && s.number() <= target_step.number()
+                    && params.is_step_enabled(s)
+            })
+            .collect();
+        Self {
+            current: Some(source),
+            stars_only: None,
+            pollution_mask: None,
+            ext_starless: None,
+            ext_denoised: None,
+            params,
+            target_step,
+            steps,
+            cursor: 0,
+        }
+    }
+
+    pub fn with_external(
+        mut self,
+        ext_starless: Option<AstroImage>,
+        ext_denoised: Option<AstroImage>,
+    ) -> Self {
+        self.ext_starless = ext_starless;
+        self.ext_denoised = ext_denoised;
+        self
+    }
+
+    pub fn total_steps(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn next_step(&self) -> Option<PipelineStep> {
+        self.steps.get(self.cursor).copied()
+    }
+
+    /// Executes the next active step, returning `true` when more steps remain.
+    pub fn step_one(&mut self) -> bool {
+        let Some(step) = self.next_step() else {
+            return false;
+        };
+        let Some(cur) = self.current.take() else {
+            self.cursor = self.steps.len();
+            return false;
+        };
+
+        let needs_stars_for_recompose = self.target_step.number() >= 14
+            && self.params.star_removal.enabled
+            && self.params.star_recompose.enabled;
+        let active_mask = if self.params.background.enabled {
+            self.pollution_mask.as_ref()
+        } else {
+            None
+        };
+
+        let next_img = match step {
+            PipelineStep::LinearCrop => apply_linear_crop(&cur, &self.params.linear_crop).image,
+            PipelineStep::BackgroundExtraction => {
+                let res = extract_background(&cur, &self.params.background);
+                self.pollution_mask = Some(res.pollution_mask);
+                res.image
+            }
+            PipelineStep::StarCorrection => correct_stars(&cur, &self.params.star_correction).image,
+            PipelineStep::ColourCalibration => calibrate_colors(&cur, &self.params.color_cal).image,
+            PipelineStep::StarRemoval => {
+                if self.params.star_removal.engine == StarRemovalEngine::CustomOnnx
+                    && let Some(ext) = self.ext_starless.take()
+                    && ext.width == cur.width
+                    && ext.height == cur.height
+                {
+                    if needs_stars_for_recompose {
+                        let n = cur.pixel_count();
+                        let (mut sr, mut sg, mut sb) =
+                            (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+                        for i in 0..n {
+                            sr.push((cur.r[i] - ext.r[i]).clamp(0.0, 1.0));
+                            sg.push((cur.g[i] - ext.g[i]).clamp(0.0, 1.0));
+                            sb.push((cur.b[i] - ext.b[i]).clamp(0.0, 1.0));
+                        }
+                        self.stars_only = AstroImage::from_planes(
+                            cur.width,
+                            cur.height,
+                            sr,
+                            sg,
+                            sb,
+                            cur.color_space,
+                            cur.metadata.clone(),
+                        )
+                        .ok();
+                    }
+                    ext
+                } else {
+                    let res = remove_stars(&cur, &self.params.star_removal);
+                    if needs_stars_for_recompose {
+                        self.stars_only = Some(res.stars_only);
+                    }
+                    res.starless
+                }
+            }
+            PipelineStep::Deconvolution => deconvolve_rl(&cur, &self.params.deconvolution).image,
+            PipelineStep::Denoise => {
+                if self.params.denoise.engine == DenoiseEngine::CustomOnnx
+                    && let Some(ext) = self.ext_denoised.take()
+                    && ext.width == cur.width
+                    && ext.height == cur.height
+                {
+                    ext
+                } else {
+                    denoise_wavelets_with_mask(&cur, &self.params.denoise, active_mask).image
+                }
+            }
+            PipelineStep::StretchGhs => apply_ghs_with_mask(&cur, &self.params.ghs, active_mask),
+            PipelineStep::ChromaCleanup => {
+                apply_chroma_cleanup(&cur, &self.params.chroma_cleanup, active_mask).image
+            }
+            PipelineStep::LocalContrast => apply_local_contrast_masked(
+                &cur,
+                &self.params.local_contrast,
+                self.params.star_removal.enabled,
+            )
+            .image,
+            PipelineStep::StarRecomposition => {
+                if let Some(stars) = self.stars_only.take() {
+                    recompose_stars(&cur, &stars, &self.params.star_recompose).image
+                } else if !self.params.star_removal.enabled {
+                    let local_cfg = StarRemovalConfig {
+                        enabled: true,
+                        ..self.params.star_removal.clone()
+                    };
+                    let split = remove_stars(&cur, &local_cfg);
+                    recompose_stars(&split.starless, &split.stars_only, &self.params.star_recompose)
+                        .image
+                } else {
+                    recompose_stars(&cur, &cur, &self.params.star_recompose).image
+                }
+            }
+            PipelineStep::ColourNeutralization => apply_scnr(&cur, &self.params.scnr).image,
+            PipelineStep::Vibrance => {
+                apply_vibrance_with_mask(&cur, &self.params.vibrance, active_mask)
+            }
+            PipelineStep::FinalAdjustment => apply_final_adjustment(&cur, &self.params.final_adjust),
+            PipelineStep::SingleExposure
+            | PipelineStep::Stacking
+            | PipelineStep::AutoStretch => cur,
+        };
+
+        self.current = Some(next_img);
+        self.cursor += 1;
+        self.cursor < self.steps.len()
+    }
+
+    pub fn finish(mut self) -> AstroImage {
+        while self.step_one() {}
+        self.current
+            .take()
+            .expect("StreamingPipelineExport always yields an output image")
+    }
 }
 
 #[cfg(test)]
@@ -930,5 +1218,49 @@ mod tests {
         dag.ensure_up_to(&params, PipelineStep::Vibrance);
         let reverted = dag.image_for_step_with_params(PipelineStep::Vibrance, &params);
         assert_eq!(reverted.r, with_stars.r);
+    }
+
+    #[test]
+    fn streaming_pipeline_export_matches_process_pipeline_including_disabled_target() {
+        let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 96, 64);
+
+        // 1. All steps enabled -> final output matches DAG `process_pipeline` bit-identically.
+        let params_all = PipelineParams::default();
+        let expected_all = process_pipeline(&rho, &params_all, PipelineStep::FinalAdjustment);
+        let streamed_all = StreamingPipelineExport::new(
+            rho.clone(),
+            params_all.clone(),
+            PipelineStep::FinalAdjustment,
+        )
+        .finish();
+        assert_eq!(streamed_all.r, expected_all.r);
+        assert_eq!(streamed_all.g, expected_all.g);
+        assert_eq!(streamed_all.b, expected_all.b);
+
+        // 2. Target step disabled (`StretchGhs` OFF while earlier `BackgroundExtraction` ON) -> exports processed BG, not raw source!
+        let mut params_partial = PipelineParams::clean_start(true);
+        params_partial.set_step_enabled(PipelineStep::BackgroundExtraction, true);
+        params_partial.set_step_enabled(PipelineStep::ColourCalibration, true);
+        let expected_partial = process_pipeline(&rho, &params_partial, PipelineStep::StretchGhs);
+        let streamed_partial =
+            StreamingPipelineExport::new(rho.clone(), params_partial, PipelineStep::StretchGhs)
+                .finish();
+        assert_eq!(streamed_partial.r, expected_partial.r);
+        assert_eq!(streamed_partial.g, expected_partial.g);
+        assert_eq!(streamed_partial.b, expected_partial.b);
+        assert_ne!(streamed_partial.r, rho.r, "disabled target_step must preserve enabled upstream stages");
+
+        // 3. Toggle preview flags (`show_model_only`, `star_removal.preview`) must not dirty downstream cache or compare-before image.
+        let mut dag = DagPipelineCache::new(rho, 1);
+        dag.ensure_up_to(&params_all, PipelineStep::FinalAdjustment);
+        let before_toggle = dag.stage_output_for_step(PipelineStep::FinalAdjustment).clone();
+        let mut previewed = params_all.clone();
+        previewed.background.show_model_only = true;
+        previewed.star_removal.preview = StarRemovalPreview::StarsOnly;
+        dag.ensure_up_to(&previewed, PipelineStep::FinalAdjustment);
+        let after_toggle = dag.stage_output_for_step(PipelineStep::FinalAdjustment);
+        assert_eq!(after_toggle.r, before_toggle.r);
+        let compare_prev = dag.image_before_step_with_params(PipelineStep::StarCorrection, &previewed);
+        assert_eq!(compare_prev.r, dag.stage_output_for_step(PipelineStep::BackgroundExtraction).r);
     }
 }

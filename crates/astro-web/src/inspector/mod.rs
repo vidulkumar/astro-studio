@@ -9,7 +9,7 @@ use astro_core::{
 };
 use egui::{RichText, Stroke};
 
-use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
+use crate::state::{AstroStudioApp, EditorExperience, MobileTab, WorkspaceMode};
 use crate::theme::ThemeTokens;
 
 pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
@@ -181,22 +181,22 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     };
 
     let dirty = match step {
-        PipelineStep::SingleExposure => linear::render_single_exposure(app, ui, ctx, tips),
-        PipelineStep::LinearCrop => linear::render_linear_crop(app, ui, tips),
+        PipelineStep::SingleExposure => ControlChange::from(linear::render_single_exposure(app, ui, ctx, tips)),
+        PipelineStep::LinearCrop => ControlChange::from(linear::render_linear_crop(app, ui, tips)),
         PipelineStep::BackgroundExtraction => linear::render_background(app, ui, tips),
-        PipelineStep::StarCorrection => linear::render_star_correction(app, ui, tips),
-        PipelineStep::ColourCalibration => linear::render_color_cal(app, ui, tips),
+        PipelineStep::StarCorrection => ControlChange::from(linear::render_star_correction(app, ui, tips)),
+        PipelineStep::ColourCalibration => ControlChange::from(linear::render_color_cal(app, ui, tips)),
         PipelineStep::StarRemoval => ai_steps::render_star_removal(app, ui, ctx, tips),
-        PipelineStep::Deconvolution => linear::render_deconvolution(app, ui, tips),
-        PipelineStep::Denoise => ai_steps::render_denoise(app, ui, ctx, tips),
-        PipelineStep::StretchGhs => stretch::render_ghs(app, ui, tips),
-        PipelineStep::ChromaCleanup => ai_steps::render_chroma_cleanup(app, ui, tips),
-        PipelineStep::LocalContrast => stretch::render_local_contrast(app, ui, tips),
+        PipelineStep::Deconvolution => ControlChange::from(linear::render_deconvolution(app, ui, tips)),
+        PipelineStep::Denoise => ControlChange::from(ai_steps::render_denoise(app, ui, ctx, tips)),
+        PipelineStep::StretchGhs => ControlChange::from(stretch::render_ghs(app, ui, tips)),
+        PipelineStep::ChromaCleanup => ControlChange::from(ai_steps::render_chroma_cleanup(app, ui, tips)),
+        PipelineStep::LocalContrast => ControlChange::from(stretch::render_local_contrast(app, ui, tips)),
         PipelineStep::StarRecomposition => ai_steps::render_star_recompose(app, ui, tips),
-        PipelineStep::ColourNeutralization => finishing::render_scnr(app, ui, tips),
-        PipelineStep::Vibrance => finishing::render_vibrance(app, ui, tips),
-        PipelineStep::FinalAdjustment => finishing::render_final_adjust(app, ui, ctx, tips),
-        _ => linear::render_stf(app, ui, tips),
+        PipelineStep::ColourNeutralization => ControlChange::from(finishing::render_scnr(app, ui, tips)),
+        PipelineStep::Vibrance => ControlChange::from(finishing::render_vibrance(app, ui, tips)),
+        PipelineStep::FinalAdjustment => ControlChange::from(finishing::render_final_adjust(app, ui, ctx, tips)),
+        _ => ControlChange::from(linear::render_stf(app, ui, tips)),
     };
 
     if let Some(note) = app.step_auto_notes.get(&step) {
@@ -213,9 +213,44 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
         app.auto_tune_active_step();
     } else if reset_clicked {
         app.reset_active_step();
-    } else if dirty {
-        app.mark_step_edited(step);
-        app.refresh_active_stage(true);
+    } else {
+        match dirty {
+            ControlChange::None => {}
+            ControlChange::ViewOnly => {
+                app.refresh_active_stage(false);
+            }
+            ControlChange::ParamsEdited => {
+                app.mark_step_edited(step);
+                app.refresh_active_stage(true);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ControlChange {
+    None,
+    ViewOnly,
+    ParamsEdited,
+}
+
+impl ControlChange {
+    pub(super) fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::ParamsEdited, _) | (_, Self::ParamsEdited) => Self::ParamsEdited,
+            (Self::ViewOnly, _) | (_, Self::ViewOnly) => Self::ViewOnly,
+            (Self::None, Self::None) => Self::None,
+        }
+    }
+}
+
+impl From<bool> for ControlChange {
+    fn from(edited: bool) -> Self {
+        if edited {
+            Self::ParamsEdited
+        } else {
+            Self::None
+        }
     }
 }
 
@@ -416,11 +451,13 @@ pub fn render_diagnostics_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         app.mobile_tab = MobileTab::View;
         app.apply_preset(pid);
         if let Some(step) = jump_to {
+            app.set_editor_mode(EditorExperience::Advanced, false);
             app.select_step(step);
         }
     } else if let Some(step) = jump_to {
         app.workspace_mode = WorkspaceMode::Studio;
         app.mobile_tab = MobileTab::View;
+        app.set_editor_mode(EditorExperience::Advanced, false);
         app.select_step(step);
     }
 }

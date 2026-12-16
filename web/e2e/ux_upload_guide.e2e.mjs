@@ -2,8 +2,8 @@ import path from "node:path";
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
-  FILMSTRIP_14,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
   launchAstroPage,
@@ -57,10 +57,11 @@ function buildSyntheticBayerFits(w = 128, h = 96, rgbTop = [0.65, 0.04, 0.03], r
 }
 
 async function verifyLandingAndGuidesDesktop() {
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const session = await launchAstroPage(E2E_URL, {
     viewport: { width: 1440, height: 900 },
     waitForWasm: false,
   });
+  const { browser, page } = session;
 
   try {
     const wasmRequests = [];
@@ -87,16 +88,19 @@ async function verifyLandingAndGuidesDesktop() {
     // Step 00-17 interactive progression explorer.
     await page.locator("#pipeline").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
-    for (const stepNum of [0, 2, 4, 8, 11, 12, 15, 17]) {
+    for (let stepNum = 0; stepNum <= 17; stepNum++) {
       await page.click(`.step-num-btn[data-step="${stepNum}"]`);
-      await page.waitForTimeout(120);
+      await page.waitForTimeout(80);
       const src = await page.getAttribute("#step_preview_img", "src");
       const imgOk = await page.evaluate(() => {
         const el = document.getElementById("step_preview_img");
         return Boolean(el && el.complete && el.naturalWidth > 0);
       });
       const pad = String(stepNum).padStart(2, "0");
-      assert(src && src.startsWith("/assets/samples/steps/s") && imgOk, `bad preview image at step ${pad}: ${src}`);
+      assert(
+        src === `/assets/samples/steps/s${pad}.jpg` && imgOk,
+        `expected exact /assets/samples/steps/s${pad}.jpg and naturalWidth>0, got ${src} (ok=${imgOk})`,
+      );
       const pi = await page.textContent("#map_pi");
       assert(pi && pi.trim().length > 2, `missing PixInsight equivalent at step ${pad}`);
       const why = await page.textContent("#step_why");
@@ -147,19 +151,20 @@ async function verifyLandingAndGuidesDesktop() {
     );
     saveShot(OUT_DIR, "ux_03_home_resources.png", await page.screenshot());
 
-    assert(pageErrors.length === 0, `landing desktop pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "ux desktop home");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyLandingMobile() {
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const mSession = await launchAstroPage(E2E_URL, {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
     waitForWasm: false,
   });
+  const { browser, page } = mSession;
 
   try {
     await page.waitForTimeout(300);
@@ -176,14 +181,15 @@ async function verifyLandingMobile() {
     const title = await page.textContent("#step_title");
     assert(title && title.includes("12."), `mobile step 12 click failed: ${title}`);
 
-    assert(pageErrors.length === 0, `landing mobile pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "ux mobile home");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyDesktopStudioUploads() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL));
+  const session = await launchAstroPage(studioUrl(E2E_URL));
+  const { browser, page } = session;
 
   try {
     await page.waitForFunction(() => document.body.dataset.astroReady === "1", undefined, {
@@ -316,7 +322,7 @@ async function verifyDesktopStudioUploads() {
     assert(errState.uploadState === "ready", `expected WebP to remain active, got ${errState.uploadState}`);
     assert(bannerDiff > 3.0, `expected visible error banner when unsupported file fails, diff=${bannerDiff}`);
 
-    assert(pageErrors.length === 0, `desktop studio upload pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "ux desktop studio uploads");
   } finally {
     await browser.close();
   }
@@ -324,11 +330,12 @@ async function verifyDesktopStudioUploads() {
 
 async function verifyMobileStudioUploadAndHomeHandoff() {
   // 1. Mobile /studio top bar Upload button
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const mSession = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
   });
+  const { browser, page } = mSession;
 
   try {
     await page.waitForFunction(() => document.body.dataset.astroReady === "1", undefined, {
@@ -376,16 +383,17 @@ async function verifyMobileStudioUploadAndHomeHandoff() {
     const mobDiff = cropMeanAbsDiff(beforeMobile, afterMobile, 20, 120, 370, 720);
     console.log("Mobile button upload canvas diff:", mobDiff.toFixed(2));
     assert(mobDiff > 8.0, `expected mobile uploaded image on canvas, diff=${mobDiff}`);
-    assert(pageErrors.length === 0, `mobile upload pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "ux mobile studio upload");
   } finally {
     await browser.close();
   }
 
   // 2. Homepage "/" Open Your Image -> IndexedDB handoff -> /studio?upload=1
-  const { browser: b2, page: p2, pageErrors: err2 } = await launchAstroPage(E2E_URL, {
+  const hSession = await launchAstroPage(E2E_URL, {
     viewport: { width: 1440, height: 900 },
     waitForWasm: false,
   });
+  const { browser: b2, page: p2 } = hSession;
 
   try {
     const sampleImg = path.resolve("assets/samples/m42_final.jpg");
@@ -407,7 +415,7 @@ async function verifyMobileStudioUploadAndHomeHandoff() {
     const center = cropStats(shotHandoff, 580, 300, 780, 480);
     console.log("Homepage -> Studio handoff canvas center (M42):", center);
     assert(center.meanL > 60, `expected uploaded M42 handoff bright center on canvas, got ${JSON.stringify(center)}`);
-    assert(err2.length === 0, `home handoff pageErrors: ${err2.join("; ")}`);
+    assertNoRuntimeErrors(hSession, "ux home handoff");
   } finally {
     await b2.close();
   }

@@ -297,6 +297,15 @@ fn flip_rows_vertical(plane: &mut [f32], width: usize, height: usize) {
 
 /// Decodes a FITS file (primary HDU or first uncompressed IMAGE extension) into normalized planar `f32`.
 pub fn decode_fits(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    decode_fits_with_limit(bytes, filename, None)
+}
+
+/// Variant of `decode_fits` enforcing an optional pixel ceiling before image allocation.
+pub fn decode_fits_with_limit(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
     let mut header = parse_hdu_header(bytes, 0)?;
     let mut saw_compressed_tile = false;
 
@@ -326,8 +335,10 @@ pub fn decode_fits(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError>
         )));
     }
 
-    let width = header.axes[0] as u32;
-    let height = header.axes[1] as u32;
+    let width = u32::try_from(header.axes[0])
+        .map_err(|_| IoError::UnsupportedFits("FITS NAXIS1 overflows u32".to_owned()))?;
+    let height = u32::try_from(header.axes[1])
+        .map_err(|_| IoError::UnsupportedFits("FITS NAXIS2 overflows u32".to_owned()))?;
     let channels = if header.naxis >= 3 {
         header.axes[2].max(1)
     } else {
@@ -340,8 +351,10 @@ pub fn decode_fits(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError>
         )));
     }
 
-    let plane_len = width as usize * height as usize;
-    let total_samples = plane_len * channels;
+    let plane_len = crate::check_pixel_limit(width, height, max_pixels, "FITS")?;
+    let total_samples = plane_len
+        .checked_mul(channels)
+        .ok_or_else(|| IoError::UnsupportedPixelLayout("FITS sample count overflow".to_owned()))?;
     let data = &bytes[header.data_offset..];
     let mut samples = decode_raw_samples(data, total_samples, &header)?;
 

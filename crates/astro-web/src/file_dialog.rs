@@ -4,16 +4,19 @@ use egui::DroppedFileHandle;
 
 pub enum PendingFileLoad {
     ReadProgress {
+        load_id: u64,
         filename: String,
         loaded: u64,
         total: u64,
     },
     RawBytes {
+        load_id: u64,
         filename: String,
         bytes: Vec<u8>,
     },
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     DecodedRgba {
+        load_id: u64,
         filename: String,
         width: u32,
         height: u32,
@@ -21,13 +24,28 @@ pub enum PendingFileLoad {
         format_label: String,
     },
     Error {
+        load_id: u64,
         filename: String,
         message: String,
     },
-    ClearLoading,
+    ClearLoading {
+        load_id: u64,
+    },
 }
 
-pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context) {
+impl PendingFileLoad {
+    pub fn load_id(&self) -> u64 {
+        match self {
+            Self::ReadProgress { load_id, .. }
+            | Self::RawBytes { load_id, .. }
+            | Self::DecodedRgba { load_id, .. }
+            | Self::Error { load_id, .. }
+            | Self::ClearLoading { load_id } => *load_id,
+        }
+    }
+}
+
+pub fn trigger_open_file_dialog(load_id: u64, tx: Sender<PendingFileLoad>, ctx: egui::Context) {
     #[cfg(target_arch = "wasm32")]
     {
         use eframe::wasm_bindgen::JsCast as _;
@@ -38,6 +56,7 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
         };
         let Ok(bridge) = js_sys::Reflect::get(&window, &"__astroFiles".into()) else {
             let _ = tx.send(PendingFileLoad::Error {
+                load_id,
                 filename: "file_picker".to_owned(),
                 message: "Browser upload bridge not initialized yet; please wait a moment and try again.".to_owned(),
             });
@@ -69,6 +88,7 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0) as u64;
                 let _ = tx_prog.send(PendingFileLoad::ReadProgress {
+                    load_id,
                     filename,
                     loaded,
                     total,
@@ -89,17 +109,18 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
             let _keep_alive = on_progress;
             match wasm_bindgen_futures::JsFuture::from(promise).await {
                 Ok(val) if !val.is_null() && !val.is_undefined() => {
-                    if let Some(msg) = parse_js_file_payload(&val, "selected_image") {
+                    if let Some(msg) = parse_js_file_payload(load_id, &val, "selected_image") {
                         let _ = tx.send(msg);
                     } else {
-                        let _ = tx.send(PendingFileLoad::ClearLoading);
+                        let _ = tx.send(PendingFileLoad::ClearLoading { load_id });
                     }
                 }
                 Ok(_) => {
-                    let _ = tx.send(PendingFileLoad::ClearLoading);
+                    let _ = tx.send(PendingFileLoad::ClearLoading { load_id });
                 }
                 Err(err) => {
                     let _ = tx.send(PendingFileLoad::Error {
+                        load_id,
                         filename: "selected_image".to_owned(),
                         message: format!("Failed to read selected file: {err:?}"),
                     });
@@ -124,14 +145,20 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
                     .unwrap_or_else(|| "image.fits".to_owned());
                 let total = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 let _ = tx.send(PendingFileLoad::ReadProgress {
+                    load_id,
                     filename: filename.clone(),
                     loaded: 0,
                     total,
                 });
                 ctx.request_repaint();
                 let msg = match std::fs::read(&path) {
-                    Ok(bytes) => PendingFileLoad::RawBytes { filename, bytes },
+                    Ok(bytes) => PendingFileLoad::RawBytes {
+                        load_id,
+                        filename,
+                        bytes,
+                    },
                     Err(err) => PendingFileLoad::Error {
+                        load_id,
                         filename,
                         message: err.to_string(),
                     },
@@ -139,7 +166,7 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
                 let _ = tx.send(msg);
                 ctx.request_repaint();
             } else {
-                let _ = tx.send(PendingFileLoad::ClearLoading);
+                let _ = tx.send(PendingFileLoad::ClearLoading { load_id });
                 ctx.request_repaint();
             }
         });
@@ -147,6 +174,7 @@ pub fn trigger_open_file_dialog(tx: Sender<PendingFileLoad>, ctx: egui::Context)
 }
 
 pub fn trigger_browser_image_fallback(
+    load_id: u64,
     filename: String,
     bytes: Vec<u8>,
     orig_err: String,
@@ -159,33 +187,33 @@ pub fn trigger_browser_image_fallback(
 
         wasm_bindgen_futures::spawn_local(async move {
             let Some(window) = web_sys::window() else {
-                let _ = tx.send(PendingFileLoad::Error { filename, message: orig_err });
+                let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
             };
             let Ok(bridge) = js_sys::Reflect::get(&window, &"__astroFiles".into()) else {
-                let _ = tx.send(PendingFileLoad::Error { filename, message: orig_err });
+                let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
             };
             let Ok(fn_val) = js_sys::Reflect::get(&bridge, &"decodeBrowserImage".into()) else {
-                let _ = tx.send(PendingFileLoad::Error { filename, message: orig_err });
+                let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
             };
             let Some(decode_fn) = fn_val.dyn_ref::<js_sys::Function>() else {
-                let _ = tx.send(PendingFileLoad::Error { filename, message: orig_err });
+                let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
             };
             let js_arr = js_sys::Uint8Array::from(bytes.as_slice());
             let Ok(p_val) = decode_fn.call2(&bridge, &js_arr.into(), &filename.clone().into()) else {
-                let _ = tx.send(PendingFileLoad::Error { filename, message: orig_err });
+                let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
             };
             let Ok(promise) = p_val.dyn_into::<js_sys::Promise>() else {
-                let _ = tx.send(PendingFileLoad::Error { filename, message: orig_err });
+                let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
             };
@@ -197,6 +225,7 @@ pub fn trigger_browser_image_fallback(
                     {
                         let _ = err_str;
                         PendingFileLoad::Error {
+                            load_id,
                             filename,
                             message: orig_err,
                         }
@@ -220,6 +249,7 @@ pub fn trigger_browser_image_fallback(
                             && arr.length() as usize == w as usize * h as usize * 4
                         {
                             PendingFileLoad::DecodedRgba {
+                                load_id,
                                 filename,
                                 width: w,
                                 height: h,
@@ -228,6 +258,7 @@ pub fn trigger_browser_image_fallback(
                             }
                         } else {
                             PendingFileLoad::Error {
+                                load_id,
                                 filename,
                                 message: orig_err,
                             }
@@ -235,6 +266,7 @@ pub fn trigger_browser_image_fallback(
                     }
                 }
                 _ => PendingFileLoad::Error {
+                    load_id,
                     filename,
                     message: orig_err,
                 },
@@ -248,13 +280,18 @@ pub fn trigger_browser_image_fallback(
     {
         let _ = (bytes, ctx);
         let _ = tx.send(PendingFileLoad::Error {
+            load_id,
             filename,
             message: orig_err,
         });
     }
 }
 
-pub fn consume_staged_upload_if_present(tx: Sender<PendingFileLoad>, ctx: egui::Context) -> bool {
+pub fn consume_staged_upload_if_present(
+    load_id: u64,
+    tx: Sender<PendingFileLoad>,
+    ctx: egui::Context,
+) -> bool {
     #[cfg(target_arch = "wasm32")]
     {
         use eframe::wasm_bindgen::JsCast as _;
@@ -288,7 +325,7 @@ pub fn consume_staged_upload_if_present(tx: Sender<PendingFileLoad>, ctx: egui::
         wasm_bindgen_futures::spawn_local(async move {
             let sent = match wasm_bindgen_futures::JsFuture::from(promise).await {
                 Ok(val) if !val.is_null() && !val.is_undefined() => {
-                    if let Some(msg) = parse_js_file_payload(&val, "uploaded_image") {
+                    if let Some(msg) = parse_js_file_payload(load_id, &val, "uploaded_image") {
                         let _ = tx.send(msg);
                         true
                     } else {
@@ -298,7 +335,7 @@ pub fn consume_staged_upload_if_present(tx: Sender<PendingFileLoad>, ctx: egui::
                 _ => false,
             };
             if !sent {
-                let _ = tx.send(PendingFileLoad::ClearLoading);
+                let _ = tx.send(PendingFileLoad::ClearLoading { load_id });
             }
             ctx.request_repaint();
         });
@@ -307,13 +344,17 @@ pub fn consume_staged_upload_if_present(tx: Sender<PendingFileLoad>, ctx: egui::
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (tx, ctx);
+        let _ = (load_id, tx, ctx);
         false
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-fn parse_js_file_payload(val: &eframe::wasm_bindgen::JsValue, fallback_name: &str) -> Option<PendingFileLoad> {
+fn parse_js_file_payload(
+    load_id: u64,
+    val: &eframe::wasm_bindgen::JsValue,
+    fallback_name: &str,
+) -> Option<PendingFileLoad> {
     let name = js_sys::Reflect::get(val, &"name".into())
         .ok()
         .and_then(|v| v.as_string())
@@ -323,6 +364,7 @@ fn parse_js_file_payload(val: &eframe::wasm_bindgen::JsValue, fallback_name: &st
         && let Some(err_str) = err_val.as_string()
     {
         return Some(PendingFileLoad::Error {
+            load_id,
             filename: name,
             message: err_str,
         });
@@ -333,12 +375,14 @@ fn parse_js_file_payload(val: &eframe::wasm_bindgen::JsValue, fallback_name: &st
     }
     let arr = js_sys::Uint8Array::new(&bytes_val);
     Some(PendingFileLoad::RawBytes {
+        load_id,
         filename: name,
         bytes: arr.to_vec(),
     })
 }
 
 pub fn process_dropped_file(
+    load_id: u64,
     handle: DroppedFileHandle,
     tx: Sender<PendingFileLoad>,
     ctx: egui::Context,
@@ -350,6 +394,7 @@ pub fn process_dropped_file(
         .unwrap_or_else(|| "dropped_file".to_owned());
 
     let _ = tx.send(PendingFileLoad::ReadProgress {
+        load_id,
         filename: filename.clone(),
         loaded: 0,
         total: 0,
@@ -359,8 +404,16 @@ pub fn process_dropped_file(
     {
         wasm_bindgen_futures::spawn_local(async move {
             let msg = match handle.bytes_async().await {
-                Ok(bytes) => PendingFileLoad::RawBytes { filename, bytes },
-                Err(message) => PendingFileLoad::Error { filename, message },
+                Ok(bytes) => PendingFileLoad::RawBytes {
+                    load_id,
+                    filename,
+                    bytes,
+                },
+                Err(message) => PendingFileLoad::Error {
+                    load_id,
+                    filename,
+                    message,
+                },
             };
             let _ = tx.send(msg);
             ctx.request_repaint();
@@ -370,8 +423,16 @@ pub fn process_dropped_file(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let msg = match handle.bytes() {
-            Ok(bytes) => PendingFileLoad::RawBytes { filename, bytes },
-            Err(message) => PendingFileLoad::Error { filename, message },
+            Ok(bytes) => PendingFileLoad::RawBytes {
+                load_id,
+                filename,
+                bytes,
+            },
+            Err(message) => PendingFileLoad::Error {
+                load_id,
+                filename,
+                message,
+            },
         };
         let _ = tx.send(msg);
         ctx.request_repaint();

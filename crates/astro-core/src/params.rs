@@ -20,6 +20,7 @@ use crate::stf::StfConfig;
 use crate::vibrance::VibranceConfig;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PipelineParams {
     pub stf: StfConfig,
     #[serde(default)]
@@ -235,5 +236,29 @@ impl PipelineParams {
             }
             PipelineStep::SingleExposure | PipelineStep::Stacking => {}
         }
+    }
+
+    /// Returns a copy of `self` with pixel-space spatial radii scaled proportionally when exporting
+    /// a different resolution than the interactive proxy (`src_long_edge` -> `dst_long_edge`).
+    pub fn scaled_for_dimensions(&self, src_long_edge: u32, dst_long_edge: u32) -> Self {
+        let mut out = self.clone();
+        if src_long_edge == 0 || dst_long_edge == 0 {
+            return out;
+        }
+        let scale = dst_long_edge as f32 / src_long_edge as f32;
+        if (scale - 1.0).abs() < 0.05 {
+            return out;
+        }
+        out.background.box_radius =
+            ((self.background.box_radius as f32 * scale).round() as u32).clamp(2, 64);
+        out.star_correction.psf_radius =
+            (self.star_correction.psf_radius * scale).clamp(1.0, 24.0);
+        out.star_removal.star_radius =
+            ((self.star_removal.star_radius as f32 * scale).round() as u32).clamp(3, 24);
+        out.deconvolution.psf_sigma =
+            (self.deconvolution.psf_sigma * scale).clamp(0.4, 6.0);
+        out.local_contrast.kernel_radius =
+            ((self.local_contrast.kernel_radius as f32 * scale).round() as u32).clamp(32, 1024);
+        out
     }
 }

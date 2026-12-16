@@ -23,7 +23,7 @@ impl AstroStudioApp {
         let prev_enabled = self.params.ghs.enabled;
         if let Some(dag) = &mut self.proxy_dag {
             dag.ensure_up_to(&self.params, PipelineStep::Denoise);
-            let dn_img = dag.image_for_step_with_params(PipelineStep::Denoise, &self.params);
+            let dn_img = dag.stage_output_for_step(PipelineStep::Denoise);
             let mask = dag.active_pollution_mask(&self.params);
             let guiding_preset = self
                 .active_preset
@@ -40,35 +40,14 @@ impl AstroStudioApp {
             if prev_enabled {
                 self.auto_synced_steps[PipelineStep::StretchGhs.number() as usize] = true;
                 self.step_auto_notes.insert(PipelineStep::StretchGhs, summary);
+                self.ghs_initialized = true;
             }
         }
         self.pending_auto_ghs = false;
     }
 
-    fn has_active_pollution_vibrance(&self) -> bool {
-        self.params.background.enabled
-            && self.params.vibrance.pollution_guard > 1e-4
-            && self
-                .proxy_dag
-                .as_ref()
-                .and_then(|d| d.active_pollution_mask(&self.params))
-                .is_some_and(|m| m.is_active())
-    }
-
-    pub fn is_live_gpu_finishing_active(&self) -> bool {
-        let step = self.effective_eval_step();
-        if !self.params.final_adjust.crop_rotate.is_identity() {
-            return false;
-        }
-        match step {
-            PipelineStep::ColourNeutralization | PipelineStep::FinalAdjustment => true,
-            PipelineStep::Vibrance => !self.has_active_pollution_vibrance(),
-            _ => false,
-        }
-    }
-
     pub fn live_finishing_config(&self) -> LiveFinishingConfig {
-        if !self.is_live_gpu_finishing_active() {
+        if !self.active_live_finishing {
             return LiveFinishingConfig::default();
         }
         let step = self.effective_eval_step();
@@ -105,13 +84,25 @@ impl AstroStudioApp {
         if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();
         }
-        let live_finishing = self.is_live_gpu_finishing_active();
         let Some(dag) = &mut self.proxy_dag else {
             return;
         };
-
-        let (stats, mut stf_params) = dag.stats_and_stf_for_step(&self.params, eval_step);
+        let (stats, stf_params) = dag.stats_and_stf_for_step(&self.params, eval_step);
         let stats_clone = stats.clone();
+        let gpu_stf = DagPipelineCache::should_apply_stf_view(eval_step, &self.params);
+        let has_pollution_vib = self.params.background.enabled
+            && self.params.vibrance.pollution_guard > 1e-4
+            && dag
+                .active_pollution_mask(&self.params)
+                .is_some_and(|m| m.is_active());
+        let crop_identity = self.params.final_adjust.crop_rotate.is_identity();
+        let live_finishing = !gpu_stf
+            && crop_identity
+            && match eval_step {
+                PipelineStep::ColourNeutralization | PipelineStep::FinalAdjustment => true,
+                PipelineStep::Vibrance => !has_pollution_vib,
+                _ => false,
+            };
 
         // Update Before-reference texture/STF for Split Wipe and Blink comparisons.
         match self.compare_ref {
@@ -146,24 +137,22 @@ impl AstroStudioApp {
         }
 
         let tex_img = if live_finishing {
-            let base = match eval_step {
+            match eval_step {
                 PipelineStep::ColourNeutralization => {
-                    dag.image_for_step_with_params(PipelineStep::StarRecomposition, &self.params)
+                    dag.stage_output_for_step(PipelineStep::StarRecomposition)
                 }
                 PipelineStep::Vibrance => {
-                    dag.image_for_step_with_params(PipelineStep::ColourNeutralization, &self.params)
+                    dag.stage_output_for_step(PipelineStep::ColourNeutralization)
                 }
-                _ => dag.image_for_step_with_params(PipelineStep::Vibrance, &self.params),
-            };
-            let base_stats = compute_stats(base);
-            stf_params = compute_auto_stf(&base_stats, &self.params.stf);
-            base
+                _ => dag.stage_output_for_step(PipelineStep::Vibrance),
+            }
         } else {
             dag.image_for_step_with_params(eval_step, &self.params)
         };
         self.active_dims = [tex_img.width, tex_img.height];
         self.active_rgba_cache = Some(Arc::new(tex_img.to_rgba32f_interleaved()));
         self.active_upload_gen = self.active_upload_gen.saturating_add(1);
+        self.active_live_finishing = live_finishing;
         self.active_stats = Some(stats_clone);
         self.active_stf_params = stf_params;
         if mark_thumbnails_dirty {

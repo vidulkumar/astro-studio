@@ -1,14 +1,13 @@
 // Multi-format upload, chunked DNG progress/ETA, Upload-First empty state,
 // beginner homepage links/guides, PWA isolation, and pipeline edit E2E tests.
 import zlib from "node:zlib";
-import { chromium } from "playwright-core";
 import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropMeanAbsDiff,
   cropStats,
-  findBrowserExecutable,
   launchAstroPage,
   saveShot,
   studioUrl,
@@ -499,10 +498,11 @@ async function verifyPwaAndBeginnerHome() {
     assert(r.status === 200, `icon ${iconPath} HTTP ${r.status}`);
   }
 
-  const { browser, page, pageErrors } = await launchAstroPage(E2E_URL, {
+  const session = await launchAstroPage(E2E_URL, {
     viewport: { width: 1440, height: 900 },
     waitForWasm: false,
   });
+  const { browser, page } = session;
   try {
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -536,32 +536,34 @@ async function verifyPwaAndBeginnerHome() {
       assert(why && why.trim().length > 10, `Step ${s} missing #step_why`);
       assert(href && href.startsWith("https://") && target === "_blank", `Step ${s} bad learn link: ${href}`);
     }
-    assert(pageErrors.length === 0, `Home desktop pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "pwa desktop home");
   } finally {
     await browser.close();
   }
 
   // Mobile homepage check
-  const { browser: mb, page: mp, pageErrors: mErr } = await launchAstroPage(E2E_URL, {
+  const mSession = await launchAstroPage(E2E_URL, {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
     waitForWasm: false,
   });
+  const { browser: mb, page: mp } = mSession;
   try {
     const overflow = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     assert(overflow <= 1, `Mobile home horizontal overflow: ${overflow}px`);
     saveShot(OUT_DIR, "upload_02_home_beginner_mobile.png", await mp.screenshot());
-    assert(mErr.length === 0, `Home mobile pageErrors: ${mErr.join("; ")}`);
+    assertNoRuntimeErrors(mSession, "pwa mobile home");
   } finally {
     await mb.close();
   }
 }
 
 async function verifyDesktopMultiFormatUploadsAndEdits() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 1440, height: 900 },
   });
+  const { browser, page } = session;
   try {
     await page.waitForFunction(
       () =>
@@ -654,18 +656,19 @@ async function verifyDesktopMultiFormatUploadsAndEdits() {
       console.log(`Format ${name}: topR-B=${(top.meanR - top.meanB).toFixed(1)}, botB-R=${(bot.meanB - bot.meanR).toFixed(1)}, ghs=${ghsEnabled}, ghsToggleDiff=${editDiff.toFixed(2)}`);
       assert(ghsEnabled === true && editDiff > 2.5, `${name}: enabling Step 11 GHS did not visibly update canvas (diff=${editDiff})`);
     }
-    assert(pageErrors.length === 0, `Desktop multi-format pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "desktop multi-format uploads");
   } finally {
     await browser.close();
   }
 }
 
 async function verifyMobileDngAndEdits() {
-  const { browser, page, pageErrors } = await launchAstroPage(studioUrl(E2E_URL), {
+  const session = await launchAstroPage(studioUrl(E2E_URL), {
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
   });
+  const { browser, page } = session;
   try {
     await page.waitForFunction(
       () =>
@@ -743,7 +746,7 @@ async function verifyMobileDngAndEdits() {
     const mobDiff = cropMeanAbsDiff(shotBefore, shotAfter, 20, 120, 370, 720);
     console.log("Mobile Deflate Float32 Predictor=3 DNG edit diff:", mobDiff.toFixed(2));
     assert(mobDiff > 2.5, `Expected visible mobile DNG edit diff, got ${mobDiff}`);
-    assert(pageErrors.length === 0, `Mobile DNG pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "mobile dng uploads");
   } finally {
     await browser.close();
   }

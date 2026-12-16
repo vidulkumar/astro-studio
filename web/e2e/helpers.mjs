@@ -3,7 +3,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 import { PNG } from "pngjs";
 
-export const DEFAULT_E2E_URL = process.env.E2E_URL || "https://astro.orosant.com";
+export const DEFAULT_E2E_URL = process.env.E2E_URL || "http://127.0.0.1:8787";
 export const DEFAULT_OUT_DIR =
   process.env.E2E_OUT_DIR || path.resolve(process.cwd(), "e2e/output");
 
@@ -44,10 +44,10 @@ export function cropStats(pngBuf, x0, y0, x1, y1) {
   let sumL2 = 0;
   let count = 0;
 
-  const minX = Math.max(0, x0);
-  const minY = Math.max(0, y0);
-  const maxX = Math.min(png.width, x1);
-  const maxY = Math.min(png.height, y1);
+  const minX = Math.max(0, Math.floor(x0));
+  const minY = Math.max(0, Math.floor(y0));
+  const maxX = Math.min(png.width, Math.ceil(x1));
+  const maxY = Math.min(png.height, Math.ceil(y1));
 
   for (let y = minY; y < maxY; y++) {
     for (let x = minX; x < maxX; x++) {
@@ -64,6 +64,10 @@ export function cropStats(pngBuf, x0, y0, x1, y1) {
       count++;
     }
   }
+  assert(
+    count > 0,
+    `cropStats empty box [${x0}, ${y0}..${x1}, ${y1}] on ${png.width}x${png.height}`,
+  );
 
   const meanR = sumR / count;
   const meanG = sumG / count;
@@ -86,10 +90,14 @@ export function cropMeanAbsDiff(pngBufA, pngBufB, x0, y0, x1, y1) {
     a.width === b.width && a.height === b.height,
     "screenshot dimensions must match",
   );
+  const minX = Math.max(0, Math.floor(x0));
+  const minY = Math.max(0, Math.floor(y0));
+  const maxX = Math.min(a.width, Math.ceil(x1));
+  const maxY = Math.min(a.height, Math.ceil(y1));
   let diff = 0;
   let count = 0;
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
+  for (let y = minY; y < maxY; y++) {
+    for (let x = minX; x < maxX; x++) {
       const idx = (y * a.width + x) * 4;
       diff +=
         Math.abs(a.data[idx] - b.data[idx]) +
@@ -98,7 +106,36 @@ export function cropMeanAbsDiff(pngBufA, pngBufB, x0, y0, x1, y1) {
       count += 3;
     }
   }
+  assert(
+    count > 0,
+    `cropMeanAbsDiff empty box [${x0}, ${y0}..${x1}, ${y1}] on ${a.width}x${a.height}`,
+  );
   return diff / count;
+}
+
+export function cropSaturationMean(pngBuf, x0, y0, x1, y1) {
+  const png = PNG.sync.read(pngBuf);
+  const minX = Math.max(0, Math.floor(x0));
+  const minY = Math.max(0, Math.floor(y0));
+  const maxX = Math.min(png.width, Math.ceil(x1));
+  const maxY = Math.min(png.height, Math.ceil(y1));
+  let sumChroma = 0;
+  let count = 0;
+  for (let y = minY; y < maxY; y++) {
+    for (let x = minX; x < maxX; x++) {
+      const idx = (y * png.width + x) * 4;
+      const r = png.data[idx];
+      const g = png.data[idx + 1];
+      const b = png.data[idx + 2];
+      sumChroma += (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+      count++;
+    }
+  }
+  assert(
+    count > 0,
+    `cropSaturationMean empty box [${x0}, ${y0}..${x1}, ${y1}] on ${png.width}x${png.height}`,
+  );
+  return sumChroma / count;
 }
 
 export function cropDiffMetrics(pngBufA, pngBufB, x0, y0, x1, y1, pixelThreshold = 6) {
@@ -176,6 +213,41 @@ export function studioUrl(baseUrl = DEFAULT_E2E_URL, query = "") {
   return new URL(`/studio${query}`, baseUrl).toString();
 }
 
+export async function waitForFrames(page, n = 2) {
+  const start = await page.evaluate(() => window.__astroUi?.renderFrame ?? null);
+  if (typeof start === "number") {
+    await page.evaluate(
+      (ticks) =>
+        new Promise((resolve) => {
+          let rem = ticks;
+          const step = () => (--rem <= 0 ? resolve() : requestAnimationFrame(step));
+          requestAnimationFrame(step);
+        }),
+      n,
+    );
+    const deadline = Date.now() + 10000;
+    let nudge = 0;
+    while (Date.now() < deadline) {
+      const cur = await page.evaluate(() => window.__astroUi?.renderFrame ?? 0);
+      if (cur >= start + n) return;
+      nudge ^= 1;
+      await page.mouse.move(1 + nudge, 1);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    }
+    throw new Error(`waitForFrames(${n}) timed out waiting for renderFrame >= ${start + n}`);
+  } else {
+    await page.evaluate(
+      (ticks) =>
+        new Promise((resolve) => {
+          let rem = ticks;
+          const step = () => (--rem <= 0 ? resolve() : requestAnimationFrame(step));
+          requestAnimationFrame(step);
+        }),
+      n,
+    );
+  }
+}
+
 export async function selectDesktopStep(page, stepNum) {
   const rect = await page.evaluate((s) => {
     const rects = window.__astroUi?.rects;
@@ -198,26 +270,49 @@ export async function selectDesktopStep(page, stepNum) {
     stepNum,
     { timeout: 8000 },
   );
-  await page.waitForTimeout(350);
+  await waitForFrames(page, 2);
 }
 
-// Bottom 14-card progression filmstrip centers in 1440x900 Studio layout (88x82 cards, 2px gap + '›').
-export const FILMSTRIP_14 = {
-  step1: [52, 822],
-  step3: [150, 822],
-  step4: [248, 822],
-  step5: [346, 822],
-  step6: [444, 822],
-  step7: [542, 822],
-  step8: [640, 822],
-  step9: [738, 822],
-  step10: [836, 822],
-  step11: [934, 822],
-  step12: [1032, 822],
-  step13: [1130, 822],
-  step14: [1228, 822],
-  step15: [1326, 822],
-};
+export function attachRuntimeTrackers(page) {
+  const pageErrors = [];
+  const consoleErrors = [];
+  const networkErrors = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("response", (res) => {
+    if (res.status() >= 400 && !res.url().includes("favicon.ico")) {
+      networkErrors.push(`${res.status()} ${res.url()}`);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    const reason = req.failure()?.errorText || "unknown";
+    if (!reason.includes("ERR_ABORTED")) {
+      networkErrors.push(`FAILED ${req.url()} (${reason})`);
+    }
+  });
+  return { pageErrors, consoleErrors, networkErrors };
+}
+
+export function assertNoRuntimeErrors(tracker, context = "") {
+  const prefix = context ? `${context}: ` : "";
+  const pageErrors = tracker?.pageErrors || [];
+  const consoleErrors = tracker?.consoleErrors || [];
+  const networkErrors = tracker?.networkErrors || [];
+  assert(
+    pageErrors.length === 0,
+    `${prefix}unexpected pageErrors: ${pageErrors.join("; ")}`,
+  );
+  assert(
+    consoleErrors.length === 0,
+    `${prefix}unexpected console.error logs: ${consoleErrors.join("; ")}`,
+  );
+  assert(
+    networkErrors.length === 0,
+    `${prefix}unexpected HTTP>=400/failed requests: ${networkErrors.join("; ")}`,
+  );
+}
 
 export async function launchAstroPage(url = DEFAULT_E2E_URL, options = {}) {
   const {
@@ -241,7 +336,6 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL, options = {}) {
     ],
   });
 
-  const pageErrors = [];
   const context = await browser.newContext({
     viewport,
     deviceScaleFactor: 1,
@@ -249,7 +343,7 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL, options = {}) {
     hasTouch,
   });
   const page = await context.newPage();
-  page.on("pageerror", (err) => pageErrors.push(err.message));
+  const trackers = attachRuntimeTrackers(page);
 
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
   const isolated = await page.evaluate(() => window.crossOriginIsolated);
@@ -270,5 +364,5 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL, options = {}) {
     await page.waitForTimeout(500);
   }
 
-  return { browser, page, pageErrors };
+  return { browser, page, ...trackers };
 }

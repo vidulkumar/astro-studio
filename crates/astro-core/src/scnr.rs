@@ -65,6 +65,7 @@ impl ScnrMethod {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScnrConfig {
     pub enabled: bool,
     pub channel: ScnrChannel,

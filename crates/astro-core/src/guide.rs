@@ -74,7 +74,7 @@ pub const STEP_GUIDES: [StepSoftwareMap; 17] = [
     },
     StepSoftwareMap {
         step: PipelineStep::StarCorrection,
-        goal: "Measure real 2D Moffat star profiles and gently tighten soft or slightly oval stars.",
+        goal: "Measure 2D second-moment star profiles and gently tighten soft or slightly oval stars.",
         aim_for: "Smaller, rounder star cores with no dark rings or halos around them. Skip this step on very noisy short exposures.",
         pixinsight: "BlurXTerminator (Correct Only)",
         siril: "PSF Deconvolution / Star Resynthesis",
@@ -248,7 +248,7 @@ pub fn control_hint(key: &str) -> &'static str {
         "cc_gain" => "Fine manual nudge after auto calibration (>1 boosts channel, <1 trims tint).",
         // Step 8 Star Removal
         "rem_preview" => "Switch between Starless clouds, Stars-Only layer, or Original input before Step 8.",
-        "rem_engine" => "Built-in wavelet works offline instantly; Custom ONNX accepts a local StarNet model.",
+        "rem_engine" => "Built-in wavelet works offline right away; Custom ONNX stores your local .onnx file in OPFS (built-in wavelet engine remains active when no external pass is supplied).",
         "rem_sigma" => "Lower catches fainter stars cleanly; raise if small bright nebula knots are getting erased.",
         "rem_radius" => "Match the brightest star halos you want lifted into the Stars-Only track.",
         "rem_halo" => "Higher widens feathering around bright stars to lift residual soft glow halos.",
@@ -273,7 +273,7 @@ pub fn control_hint(key: &str) -> &'static str {
         "ghs_d" => "Stretch Factor D lifts overall midtone brightness out of darkness — raise slowly until faint dust appears.",
         "ghs_b" => "Local Intensity b focuses slope around SP: higher separates faint dust sharply from empty sky.",
         "ghs_sp" => "Symmetry Point SP sets where contrast peaks — drag the yellow line onto your dark sky shoulder.",
-        "ghs_hp" => "Highlight Protection HP reserves headroom so bright galaxy cores and Orion stay detailed, never pure white.",
+        "ghs_hp" => "Highlight Protection (HP) cutoff: lower values (0.65–0.85) compress bright galaxy and nebula cores sooner so they stay detailed; 1.00 disables highlight protection.",
         "ghs_bp" => "Black Point BP deepens shadows; stop BEFORE the left histogram wall clips to zero.",
         "ghs_color" => "Higher preserves native RGB color ratios during stretch instead of washing bright clouds toward pastel white.",
         "ghs_rolloff" => "Gently calms stretch lift and color inside heavily polluted low-SNR corners so rainbow bands don't appear.",
@@ -294,7 +294,7 @@ pub fn control_hint(key: &str) -> &'static str {
         "rec_preview" => "Inspect merged result, Starless track, or Stretched Stars alone.",
         "rec_stretch" => "Arcsinh stretch on stars only — higher reveals fainter background stars cleanly.",
         "rec_sat" => "Lifts warm golden and crisp blue star core colors gently.",
-        "rec_size" => "Higher pulls star wings tighter so dense Milky Way stars look like crisp pinpoints.",
+        "rec_size" => "Higher values tighten star wings further so dense star fields stay crisp pinpoints.",
         "rec_opacity" => "Master star presence (0.80–1.00); dial slightly lower to showcase wispy starless nebulae.",
         // Step 15 SCNR Cast Cleanup
         "scnr_channel" => "Green fixes Bayer green haze; Magenta (inverted green SCNR) wipes purple/magenta corners & mottling.",

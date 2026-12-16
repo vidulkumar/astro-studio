@@ -7,23 +7,24 @@ use egui::RichText;
 use crate::ai_bridge::{clear_cached_model, pick_and_cache_onnx_model};
 use crate::state::AstroStudioApp;
 
-use super::{TipContext, control_hint_line};
+use super::{ControlChange, TipContext, control_hint_line};
 
-pub fn render_star_removal(
+pub(super) fn render_star_removal(
     app: &mut AstroStudioApp,
     ui: &mut egui::Ui,
     ctx: &egui::Context,
     tips: TipContext,
-) -> bool {
+) -> ControlChange {
     let theme = app.theme();
     let mut dirty = false;
+    let mut view_only = false;
 
     {
         let cfg = &mut app.params.star_removal;
         ui.label(RichText::new("Branch View").small().color(theme.text_secondary));
         ui.horizontal_wrapped(|ui| {
             for mode in StarRemovalPreview::ALL {
-                dirty |= ui
+                view_only |= ui
                     .selectable_value(&mut cfg.preview, mode, mode.label())
                     .on_hover_text(control_hint("rem_preview"))
                     .changed();
@@ -100,7 +101,11 @@ pub fn render_star_removal(
         "StarNetv2 / Custom Starless ONNX",
         app.ai.starless_onnx_bytes,
     );
-    dirty
+    ControlChange::from(dirty).combine(if view_only {
+        ControlChange::ViewOnly
+    } else {
+        ControlChange::None
+    })
 }
 
 pub fn render_denoise(
@@ -146,16 +151,13 @@ pub fn render_denoise(
         && let Some(res) = app.proxy_dag.as_ref().and_then(|d| d.denoise_result())
     {
         ui.add_space(4.0);
-        let red = if res.noise_before > 1e-6 {
-            ((res.noise_before - res.noise_after) / res.noise_before * 100.0).clamp(-99.0, 99.9)
-        } else {
-            0.0
-        };
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.label(
                 RichText::new(format!(
-                    "Noise sigma: {:.5} -> {:.5} (-{red:.1}%)",
-                    res.noise_before, res.noise_after
+                    "Noise sigma: {:.5} -> {:.5} ({})",
+                    res.noise_before,
+                    res.noise_after,
+                    format_reduction_delta(res.noise_before, res.noise_after)
                 ))
                 .small()
                 .monospace()
@@ -200,17 +202,13 @@ pub fn render_chroma_cleanup(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
         && let Some(res) = app.proxy_dag.as_ref().and_then(|d| d.chroma_cleanup_result())
     {
         ui.add_space(4.0);
-        let red = if res.chroma_noise_before > 1e-6 {
-            ((res.chroma_noise_before - res.chroma_noise_after) / res.chroma_noise_before * 100.0)
-                .clamp(-99.0, 99.9)
-        } else {
-            0.0
-        };
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.label(
                 RichText::new(format!(
-                    "Chroma blotch (a*/b*): {:.4} -> {:.4} (-{red:.1}%)",
-                    res.chroma_noise_before, res.chroma_noise_after
+                    "Chroma blotch (a*/b*): {:.4} -> {:.4} ({})",
+                    res.chroma_noise_before,
+                    res.chroma_noise_after,
+                    format_reduction_delta(res.chroma_noise_before, res.chroma_noise_after)
                 ))
                 .small()
                 .monospace()
@@ -221,9 +219,10 @@ pub fn render_chroma_cleanup(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
     dirty
 }
 
-pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
+pub(super) fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> ControlChange {
     let theme = app.theme();
     let mut dirty = false;
+    let mut view_only = false;
 
     let star_removal_enabled = app.params.star_removal.enabled;
     let cfg = &mut app.params.star_recompose;
@@ -244,7 +243,7 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
     ui.label(RichText::new("Preview Stream").small().color(theme.text_secondary));
     ui.horizontal_wrapped(|ui| {
         for prev in RecomposePreview::ALL {
-            dirty |= ui
+            view_only |= ui
                 .selectable_value(&mut cfg.preview, prev, prev.label())
                 .on_hover_text(control_hint("rec_preview"))
                 .changed();
@@ -254,8 +253,8 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
         control_hint_line(ui, control_hint("rec_preview"), theme);
     }
 
-    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_stretch, 0.0..=12.0).text("Arcsinh Stretch").fixed_decimals(2), "rec_stretch").changed();
-    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_saturation, -0.5..=1.5).text("Star Saturation").fixed_decimals(2), "rec_sat").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_stretch, 0.0..=7.0).text("Arcsinh Stretch").fixed_decimals(2), "rec_stretch").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_saturation, -0.5..=1.0).text("Star Saturation").fixed_decimals(2), "rec_sat").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.star_size_reduction, 0.0..=0.8).text("Size Reduction").fixed_decimals(2), "rec_size").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.opacity, 0.0..=1.0).text("Blend Opacity").fixed_decimals(2), "rec_opacity").changed();
 
@@ -276,7 +275,24 @@ pub fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
                 .color(theme.accent),
         );
     }
-    dirty
+    ControlChange::from(dirty).combine(if view_only {
+        ControlChange::ViewOnly
+    } else {
+        ControlChange::None
+    })
+}
+
+fn format_reduction_delta(before: f32, after: f32) -> String {
+    let red = if before > 1e-6 {
+        ((before - after) / before * 100.0).clamp(-99.0, 99.9)
+    } else {
+        0.0
+    };
+    if red >= 0.0 {
+        format!("-{red:.1}%")
+    } else {
+        format!("+{:.1}%", -red)
+    }
 }
 
 fn render_onnx_slot_box(
@@ -290,10 +306,10 @@ fn render_onnx_slot_box(
     let theme = app.theme();
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.label(RichText::new(title).small().strong().color(theme.accent));
-        let ep = match (app.ai.webgpu_available, app.ai.available) {
-            (true, true) => "WebGPU EP + OPFS Model Cache",
-            (false, true) => "OPFS Model Cache (CPU Wavelet Fallback)",
-            (_, false) => "CPU Wavelet Engine (OPFS Unavailable)",
+        let ep = if app.ai.available {
+            "Local OPFS ONNX Cache Slot (Built-in Wavelet Engine Active)"
+        } else {
+            "Built-in Wavelet Engine (OPFS Cache Unavailable)"
         };
         ui.label(RichText::new(ep).small().color(theme.text_secondary));
         if let Some(msg) = &app.ai.last_message {
@@ -303,7 +319,7 @@ fn render_onnx_slot_box(
         if cached_bytes > 0 {
             ui.label(
                 RichText::new(format!(
-                    "Cached in OPFS: {:.2} MB",
+                    "Cached in OPFS: {:.2} MB (local wavelet engine active unless supplied via external buffer)",
                     cached_bytes as f64 / (1024.0 * 1024.0)
                 ))
                 .small()
@@ -312,7 +328,7 @@ fn render_onnx_slot_box(
             );
         } else {
             ui.label(
-                RichText::new("Using built-in pure-Rust engine (no external download needed).")
+                RichText::new("Built-in pure-Rust engine executes offline (no external model required).")
                     .small()
                     .color(theme.text_muted),
             );

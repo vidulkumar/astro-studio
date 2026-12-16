@@ -66,7 +66,9 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     .pan_by_screen_delta([delta.x * ppp, delta.y * ppp]);
             }
 
-            if app.active_step == PipelineStep::BackgroundExtraction {
+            if app.active_step == PipelineStep::BackgroundExtraction
+                && app.editor_mode == crate::state::EditorExperience::Advanced
+            {
                 handle_background_sample_clicks(app, &response, rect, canvas_px, tex_dims);
             }
 
@@ -157,12 +159,20 @@ pub fn render_viewport_panel(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             );
             ui.painter().add(callback);
 
-            if app.active_step == PipelineStep::BackgroundExtraction
+            let show_samples = app.active_step == PipelineStep::BackgroundExtraction
+                && app.editor_mode == crate::state::EditorExperience::Advanced
                 && (app.params.background.enabled
                     || app.params.background.show_model_only
-                    || app.params.background.show_pollution_map)
-            {
-                draw_background_sample_overlay(app, ui.painter_at(rect), rect, canvas_px, tex_dims);
+                    || app.params.background.show_pollution_map);
+            if app.params.background.show_pollution_map || show_samples {
+                draw_background_sample_overlay(
+                    app,
+                    ui.painter_at(rect),
+                    rect,
+                    canvas_px,
+                    tex_dims,
+                    show_samples,
+                );
             }
 
             if app.compare.side_by_side {
@@ -374,6 +384,7 @@ fn draw_background_sample_overlay(
     rect: Rect,
     canvas_px: [f32; 2],
     tex_dims: [u32; 2],
+    show_samples: bool,
 ) {
     let theme = app.theme();
     let Some(dag) = &app.proxy_dag else {
@@ -385,6 +396,10 @@ fn draw_background_sample_overlay(
 
     if app.params.background.show_pollution_map {
         draw_pollution_heatmap(app, &bg_res.pollution_mask, &painter, rect, canvas_px, tex_dims);
+    }
+
+    if !show_samples {
+        return;
     }
 
     for s in &bg_res.samples {

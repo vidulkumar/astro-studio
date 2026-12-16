@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::color_space::rec709_luma;
 use crate::image::AstroImage;
-use crate::stats::strided_median;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LinearCropConfig {
     pub enabled: bool,
     pub left: f32,
@@ -107,11 +107,25 @@ pub fn detect_black_borders(img: &AstroImage) -> LinearCropConfig {
         return LinearCropConfig::default();
     }
 
-    let g_med = strided_median(&img.g, 32_768);
-    if g_med < 0.0015 {
+    let n = img.pixel_count();
+    let stride = (n / 32_768).max(1);
+    let mut non_black: Vec<f32> = (0..n)
+        .step_by(stride)
+        .filter_map(|i| {
+            let l = rec709_luma([img.r[i], img.g[i], img.b[i]]);
+            (l > 1e-5).then_some(l)
+        })
+        .collect();
+    if non_black.len() < 16 {
         return LinearCropConfig::default();
     }
-    let dead_thresh = (g_med * 0.14).max(1e-4);
+    let p75_idx = (non_black.len() * 3 / 4).min(non_black.len() - 1);
+    let (_, p75_ref, _) = non_black.select_nth_unstable_by(p75_idx, f32::total_cmp);
+    let p75 = *p75_ref;
+    if p75 < 0.0015 {
+        return LinearCropConfig::default();
+    }
+    let dead_thresh = (p75 * 0.06).max(1e-4);
 
     let max_x = (w * 18 / 100).max(1);
     let max_y = (h * 18 / 100).max(1);
@@ -129,7 +143,7 @@ pub fn detect_black_borders(img: &AstroImage) -> LinearCropConfig {
             }
             total += 1;
         }
-        total > 0 && (dead as f32 / total as f32) > 0.35
+        total > 0 && (dead as f32 / total as f32) > 0.55
     };
 
     let row_is_dead = |y: usize| -> bool {
@@ -144,7 +158,7 @@ pub fn detect_black_borders(img: &AstroImage) -> LinearCropConfig {
             }
             total += 1;
         }
-        total > 0 && (dead as f32 / total as f32) > 0.35
+        total > 0 && (dead as f32 / total as f32) > 0.55
     };
 
     let mut left = 0_usize;

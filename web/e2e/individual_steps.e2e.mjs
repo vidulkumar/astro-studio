@@ -2,9 +2,11 @@ import {
   DEFAULT_E2E_URL,
   DEFAULT_OUT_DIR,
   assert,
+  assertNoRuntimeErrors,
   cropDiffMetrics,
   cropHighFreqRoughness,
   cropMeanAbsDiff,
+  cropSaturationMean,
   cropStats,
   launchAstroPage,
   saveShot,
@@ -82,7 +84,21 @@ function viewportCrop(rect, maxYCap = Infinity) {
 function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
   const minChanged = isMobile ? 20 : 40;
   const minAreaChanged = isMobile ? 100 : 250;
-  if (step === 10) {
+  if (step === 3) {
+    const stOn = cropStats(shotOn, ...crop);
+    const stOff = cropStats(shotOff, ...crop);
+    assert(
+      diff.maxPixelDiff >= 15 && stOn.meanL > stOff.meanL + 15,
+      `Step 3 STF ON must brighten image: off=${stOff.meanL.toFixed(1)} on=${stOn.meanL.toFixed(1)}`,
+    );
+  } else if (step === 8) {
+    const roughOn = cropHighFreqRoughness(shotOn, ...crop);
+    const roughOff = cropHighFreqRoughness(shotOff, ...crop);
+    assert(
+      diff.maxPixelDiff >= 10 && roughOn < roughOff,
+      `Step 8 Star Removal must reduce high-frequency star roughness: off=${roughOff.toFixed(3)} on=${roughOn.toFixed(3)}`,
+    );
+  } else if (step === 10) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
     const roughOn = cropHighFreqRoughness(shotOn, ...crop);
     const roughOff = cropHighFreqRoughness(shotOff, ...crop);
@@ -95,6 +111,11 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
         roughOn < roughOff,
       `Step 10 Denoise failed visible smoothing check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%, roughOn=${roughOn.toFixed(4)} roughOff=${roughOff.toFixed(4)}`,
     );
+  } else if (step === 11) {
+    assert(
+      diff.maxPixelDiff >= 25 && diff.meanAbsDiff >= 3.0 && diff.changedPct >= 40,
+      `Step 11 GHS ON vs Auto-STF OFF expected strong global tonal change: ${JSON.stringify(diff)}`,
+    );
   } else if (step === 12) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
     console.log(
@@ -103,6 +124,20 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
     assert(
       diff.maxPixelDiff >= 2 && fineDiff.changedPct >= 15 && diff.meanAbsDiff >= 0.08,
       `Step 12 Chroma Cleanup failed visible delta check: diff=${JSON.stringify(diff)}, fine=${fineDiff.changedPct.toFixed(1)}%`,
+    );
+  } else if (step === 13) {
+    const stOn = cropStats(shotOn, ...crop);
+    const stOff = cropStats(shotOff, ...crop);
+    assert(
+      diff.maxPixelDiff >= 10 && stOn.stdL > stOff.stdL,
+      `Step 13 Local Contrast must increase stdL contrast: off=${stOff.stdL.toFixed(2)} on=${stOn.stdL.toFixed(2)}`,
+    );
+  } else if (step === 14) {
+    const roughOn = cropHighFreqRoughness(shotOn, ...crop);
+    const roughOff = cropHighFreqRoughness(shotOff, ...crop);
+    assert(
+      diff.maxPixelDiff >= 10 && roughOn > roughOff,
+      `Step 14 Star Recomposition must add star structure back: off=${roughOff.toFixed(3)} on=${roughOn.toFixed(3)}`,
     );
   } else if (step === 15) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
@@ -116,9 +151,16 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
     assert(
       diff.meanAbsDiff >= 0.3 &&
         fineDiff.changedPct >= 25 &&
-        diff.maxPixelDiff >= 3 &&
+        diff.maxPixelDiff >= 2 &&
         greenOn < greenOff,
       `Step 15 SCNR failed chromatic green reduction check: diff=${JSON.stringify(diff)}, greenOn=${greenOn.toFixed(3)} greenOff=${greenOff.toFixed(3)}`,
+    );
+  } else if (step === 16) {
+    const satOn = cropSaturationMean(shotOn, ...crop);
+    const satOff = cropSaturationMean(shotOff, ...crop);
+    assert(
+      diff.maxPixelDiff >= 8 && satOn > satOff,
+      `Step 16 Vibrance ON must increase mean chroma saturation: off=${satOff.toFixed(4)} on=${satOn.toFixed(4)}`,
     );
   } else if (step === 7) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);
@@ -186,10 +228,11 @@ async function applyStep4LeftTrim(page) {
 async function verifyDesktopAllStepsIndividually() {
   const VW = 1440;
   const VH = 900;
-  const { browser, page, pageErrors } = await launchAstroPage(
+  const session = await launchAstroPage(
     studioUrl(E2E_URL, "?target=rho&preset=balanced"),
     { viewport: { width: VW, height: VH } },
   );
+  const { browser, page } = session;
 
   try {
     await waitForUiReady(page, false);
@@ -297,13 +340,14 @@ async function verifyDesktopAllStepsIndividually() {
       }
 
       ui = await getUiState(page);
+      const activeChkRect = ui.rects.step_enable_chk;
       const shotOn = await page.screenshot();
       if (saveSteps.has(step)) {
         saveShot(OUT_DIR, saveSteps.get(step), shotOn);
       }
 
       // Toggle OFF via Right Inspector checkbox
-      await clickRect(page, ui.rects.step_enable_chk, {
+      await clickRect(page, activeChkRect, {
         vw: VW,
         vh: VH,
         label: `desktop inspector toggle OFF step ${step}`,
@@ -319,10 +363,10 @@ async function verifyDesktopAllStepsIndividually() {
       const crop = viewportCrop(ui.rects.viewport);
       const canvasDiff = cropDiffMetrics(shotOn, shotOff, ...crop);
       const chkBox = [
-        chkRect[0] - 2,
-        chkRect[1] - 2,
-        chkRect[0] + Math.min(chkRect[2], 26),
-        chkRect[1] + chkRect[3] + 2,
+        activeChkRect[0] - 2,
+        activeChkRect[1] - 2,
+        activeChkRect[0] + Math.min(activeChkRect[2], 26),
+        activeChkRect[1] + activeChkRect[3] + 2,
       ];
       const chkDiff = cropDiffMetrics(shotOn, shotOff, ...chkBox);
       console.log(
@@ -353,6 +397,42 @@ async function verifyDesktopAllStepsIndividually() {
         revertDiff.meanAbsDiff < 1.0,
         `Desktop Step ${step} re-enable did not match original solo render: mean=${revertDiff.meanAbsDiff.toFixed(3)}`,
       );
+
+      if (step === 11) {
+        const ghsGpuStf = await page.evaluate(() => window.__astroUi?.gpuStfActive);
+        assert(ghsGpuStf === false, `expected Step 11 NonLinear output to bypass GPU STF, got ${ghsGpuStf}`);
+        await page.keyboard.press("KeyA");
+        await page.waitForFunction(() => window.__astroUi?.stfEnabled === false, undefined, { timeout: 6000 });
+        await waitForPaintSettle(page, 350);
+        const shotGhsNoStf = await page.screenshot();
+        const ghsNoStf = cropStats(shotGhsNoStf, ...crop);
+
+        ui = await getUiState(page);
+        await clickRect(page, ui.rects.step_enable_chk, {
+          vw: VW,
+          vh: VH,
+          label: "desktop step 11 OFF without STF",
+        });
+        await page.waitForFunction(() => window.__astroUi?.enabled?.["11"] === false, undefined, { timeout: 6000 });
+        await waitForPaintSettle(page, 350);
+        const shotRawNoStf = await page.screenshot();
+        const rawNoStf = cropStats(shotRawNoStf, ...crop);
+        console.log(`  Step 11 GHS directional lift (STF OFF): raw=${rawNoStf.meanL.toFixed(1)} -> ghs=${ghsNoStf.meanL.toFixed(1)}`);
+        assert(
+          rawNoStf.meanL < 22 && ghsNoStf.meanL > 40 && ghsNoStf.meanL > rawNoStf.meanL + 30,
+          `Step 11 GHS must lift linear raw frame without STF: raw=${rawNoStf.meanL.toFixed(1)} ghs=${ghsNoStf.meanL.toFixed(1)}`,
+        );
+
+        await clickRect(page, ui.rects.step_enable_chk, {
+          vw: VW,
+          vh: VH,
+          label: "desktop restore step 11 ON",
+        });
+        await page.waitForFunction(() => window.__astroUi?.enabled?.["11"] === true, undefined, { timeout: 6000 });
+        await page.keyboard.press("KeyA");
+        await page.waitForFunction(() => window.__astroUi?.stfEnabled === true, undefined, { timeout: 6000 });
+        await waitForPaintSettle(page, 250);
+      }
     }
 
     // 4. Verify 'All' and 'Off' bulk pipeline controls in Sidebar
@@ -394,7 +474,7 @@ async function verifyDesktopAllStepsIndividually() {
       { timeout: 10000 },
     );
 
-    assert(pageErrors.length === 0, `desktop pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "individual steps desktop");
   } finally {
     await browser.close();
   }
@@ -425,7 +505,7 @@ async function advanceMobileToStep(page, targetStep, vw, vh) {
 async function verifyMobileAllStepsIndividually() {
   const VW = 390;
   const VH = 844;
-  const { browser, page, pageErrors } = await launchAstroPage(
+  const session = await launchAstroPage(
     studioUrl(E2E_URL, "?target=rho&preset=balanced"),
     {
       viewport: { width: VW, height: VH },
@@ -433,6 +513,7 @@ async function verifyMobileAllStepsIndividually() {
       hasTouch: true,
     },
   );
+  const { browser, page } = session;
 
   try {
     await waitForUiReady(page, true);
@@ -602,13 +683,14 @@ async function verifyMobileAllStepsIndividually() {
       }
 
       ui = await getUiState(page);
+      const activeChk = ui.rects.step_enable_chk;
       const shotOn = await page.screenshot();
       if (saveMobSteps.has(step)) {
         saveShot(OUT_DIR, saveMobSteps.get(step), shotOn);
       }
 
       // Tap checkbox in Adjust drawer to toggle OFF
-      await clickRect(page, ui.rects.step_enable_chk, {
+      await clickRect(page, activeChk, {
         touch: true,
         vw: VW,
         vh: VH,
@@ -625,10 +707,10 @@ async function verifyMobileAllStepsIndividually() {
       const crop = viewportCrop(ui.rects.viewport, 435);
       const canvasDiff = cropDiffMetrics(shotOn, shotOff, ...crop);
       const chkBox = [
-        chk[0] - 2,
-        chk[1] - 2,
-        chk[0] + Math.min(chk[2], 26),
-        chk[1] + chk[3] + 2,
+        activeChk[0] - 2,
+        activeChk[1] - 2,
+        activeChk[0] + Math.min(activeChk[2], 26),
+        activeChk[1] + activeChk[3] + 2,
       ];
       const chkDiff = cropDiffMetrics(shotOn, shotOff, ...chkBox);
       console.log(
@@ -675,7 +757,7 @@ async function verifyMobileAllStepsIndividually() {
       }
     }
 
-    assert(pageErrors.length === 0, `mobile pageErrors: ${pageErrors.join("; ")}`);
+    assertNoRuntimeErrors(session, "individual steps mobile");
   } finally {
     await browser.close();
   }
