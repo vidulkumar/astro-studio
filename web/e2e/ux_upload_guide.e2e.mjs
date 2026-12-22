@@ -122,7 +122,9 @@ async function verifyLandingAndGuidesDesktop() {
     await page.waitForTimeout(200);
     saveShot(OUT_DIR, "ux_02_home_steps_0_15.png", await page.screenshot());
 
-    // Community Troubleshooter filters + Toolkit resources.
+    // Community Troubleshooter filters + Toolkit resources live on /learn.
+    await page.goto(new URL("/learn", E2E_URL).toString(), { waitUntil: "networkidle" });
+    assert(wasmRequests.length === 0, `expected 0 .wasm requests on /learn, got ${wasmRequests.length}`);
     await page.locator("#troubleshoot").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
     const popularIssues = await page.locator(".issue-card:not(.is-hidden)").count();

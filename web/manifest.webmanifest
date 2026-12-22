@@ -7,8 +7,8 @@
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
-  "background_color": "#090909",
-  "theme_color": "#090909",
+  "background_color": "#080809",
+  "theme_color": "#080809",
   "orientation": "any",
   "categories": ["photography", "photo", "utilities", "education"],
   "icons": [
@@ -47,7 +47,7 @@
     {
       "name": "Beginner Guide",
       "short_name": "Guide",
-      "url": "/#pipeline",
+      "url": "/learn",
       "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
     }
   ],

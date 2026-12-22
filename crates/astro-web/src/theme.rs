@@ -3,31 +3,31 @@ use egui::Color32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemePreset {
     #[default]
+    HighContrastSlate,
     ObservatoryDark,
     NightVisionRed,
-    HighContrastSlate,
 }
 
 impl ThemePreset {
     pub const ALL: [Self; 3] = [
+        Self::HighContrastSlate,
         Self::ObservatoryDark,
         Self::NightVisionRed,
-        Self::HighContrastSlate,
     ];
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::ObservatoryDark => "Observatory Darkroom",
-            Self::NightVisionRed => "Night Vision Red",
             Self::HighContrastSlate => "Neutral Color-Accurate",
+            Self::ObservatoryDark => "Observatory Copper",
+            Self::NightVisionRed => "Night Vision Red",
         }
     }
 
     pub const fn next(self) -> Self {
         match self {
+            Self::HighContrastSlate => Self::ObservatoryDark,
             Self::ObservatoryDark => Self::NightVisionRed,
             Self::NightVisionRed => Self::HighContrastSlate,
-            Self::HighContrastSlate => Self::ObservatoryDark,
         }
     }
 }
@@ -64,6 +64,32 @@ pub struct ThemeTokens {
 impl ThemeTokens {
     pub const fn from_preset(preset: ThemePreset) -> Self {
         match preset {
+            ThemePreset::HighContrastSlate => Self {
+                bg_app: Color32::from_rgb(8, 8, 9),
+                bg_panel: Color32::from_rgb(19, 20, 23),
+                bg_card: Color32::from_rgb(28, 30, 34),
+                bg_card_selected: Color32::from_rgb(40, 42, 48),
+                bg_canvas: Color32::from_rgb(8, 8, 9),
+                border_subtle: Color32::from_rgb(38, 40, 46),
+                border_copper: Color32::from_rgb(58, 61, 70),
+                border_active: Color32::from_rgb(255, 179, 107),
+                text_primary: Color32::from_rgb(244, 244, 245),
+                text_secondary: Color32::from_rgb(176, 179, 188),
+                text_muted: Color32::from_rgb(156, 163, 175),
+                accent: Color32::from_rgb(255, 179, 107),
+                accent_fill: Color32::from_rgb(46, 36, 26),
+                primary_cta: Color32::from_rgb(244, 244, 245),
+                primary_cta_text: Color32::from_rgb(9, 9, 10),
+                info_amber: Color32::from_rgb(255, 179, 107),
+                success: Color32::from_rgb(76, 208, 128),
+                warning: Color32::from_rgb(255, 179, 107),
+                danger: Color32::from_rgb(242, 99, 104),
+                curve_master: Color32::from_rgb(244, 244, 245),
+                curve_r: Color32::from_rgb(242, 108, 104),
+                curve_g: Color32::from_rgb(76, 208, 128),
+                curve_b: Color32::from_rgb(104, 168, 248),
+                sp_marker: Color32::from_rgb(255, 179, 107),
+            },
             ThemePreset::ObservatoryDark => Self {
                 bg_app: Color32::from_rgb(9, 9, 9),
                 bg_panel: Color32::from_rgb(20, 16, 14),
@@ -75,11 +101,11 @@ impl ThemeTokens {
                 border_active: Color32::from_rgb(241, 90, 36),
                 text_primary: Color32::from_rgb(242, 233, 226),
                 text_secondary: Color32::from_rgb(169, 157, 150),
-                text_muted: Color32::from_rgb(122, 111, 105),
+                text_muted: Color32::from_rgb(154, 141, 134),
                 accent: Color32::from_rgb(255, 179, 107),
                 accent_fill: Color32::from_rgb(74, 32, 19),
                 primary_cta: Color32::from_rgb(241, 90, 36),
-                primary_cta_text: Color32::from_rgb(255, 248, 244),
+                primary_cta_text: Color32::from_rgb(9, 9, 9),
                 info_amber: Color32::from_rgb(255, 179, 107),
                 success: Color32::from_rgb(76, 208, 128),
                 warning: Color32::from_rgb(255, 179, 107),
@@ -101,10 +127,10 @@ impl ThemeTokens {
                 border_active: Color32::from_rgb(239, 68, 68),
                 text_primary: Color32::from_rgb(254, 202, 202),
                 text_secondary: Color32::from_rgb(220, 130, 130),
-                text_muted: Color32::from_rgb(145, 76, 80),
+                text_muted: Color32::from_rgb(201, 123, 126),
                 accent: Color32::from_rgb(248, 113, 113),
                 accent_fill: Color32::from_rgb(127, 29, 29),
-                primary_cta: Color32::from_rgb(220, 38, 38),
+                primary_cta: Color32::from_rgb(185, 28, 28),
                 primary_cta_text: Color32::from_rgb(254, 226, 226),
                 info_amber: Color32::from_rgb(251, 146, 60),
                 success: Color32::from_rgb(252, 165, 165),
@@ -116,38 +142,12 @@ impl ThemeTokens {
                 curve_b: Color32::from_rgb(244, 114, 182),
                 sp_marker: Color32::from_rgb(251, 191, 36),
             },
-            ThemePreset::HighContrastSlate => Self {
-                bg_app: Color32::from_rgb(9, 9, 10),
-                bg_panel: Color32::from_rgb(20, 20, 22),
-                bg_card: Color32::from_rgb(29, 30, 33),
-                bg_card_selected: Color32::from_rgb(44, 45, 50),
-                bg_canvas: Color32::from_rgb(9, 9, 10),
-                border_subtle: Color32::from_rgb(52, 54, 60),
-                border_copper: Color32::from_rgb(84, 52, 38),
-                border_active: Color32::from_rgb(241, 90, 36),
-                text_primary: Color32::from_rgb(244, 244, 245),
-                text_secondary: Color32::from_rgb(176, 179, 188),
-                text_muted: Color32::from_rgb(122, 126, 136),
-                accent: Color32::from_rgb(255, 179, 107),
-                accent_fill: Color32::from_rgb(72, 34, 20),
-                primary_cta: Color32::from_rgb(241, 90, 36),
-                primary_cta_text: Color32::from_rgb(255, 250, 246),
-                info_amber: Color32::from_rgb(255, 179, 107),
-                success: Color32::from_rgb(76, 208, 128),
-                warning: Color32::from_rgb(255, 179, 107),
-                danger: Color32::from_rgb(242, 99, 104),
-                curve_master: Color32::from_rgb(244, 244, 245),
-                curve_r: Color32::from_rgb(242, 108, 104),
-                curve_g: Color32::from_rgb(76, 208, 128),
-                curve_b: Color32::from_rgb(104, 168, 248),
-                sp_marker: Color32::from_rgb(255, 179, 107),
-            },
         }
     }
 
     pub fn apply(&self, ctx: &egui::Context) {
         let mut visuals = egui::Visuals::dark();
-        let radius = egui::CornerRadius::same(5);
+        let radius = egui::CornerRadius::same(3);
         visuals.window_fill = self.bg_panel;
         visuals.panel_fill = self.bg_panel;
         visuals.faint_bg_color = self.bg_card_selected;

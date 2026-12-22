@@ -1,264 +1,923 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="neutral">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#090909" />
-    <title>Learn Astrophotography Editing — Astro Studio</title>
+    <meta name="theme-color" content="#080809" />
+    <title>Learn &amp; Reference Hub — Astro Studio</title>
     <meta
       name="description"
-      content="Plain-English astrophotography editing guides, target-specific processing recipes, and a beginner-friendly glossary connected directly to Astro Studio."
+      content="Plain-English astrophotography guides, target recipes, troubleshooting fixes, filter advisor, free practice FITS/RAW datasets, companion tools, and glossary."
     />
+    <script>
+      (function () {
+        var colors = { neutral: "#080809", copper: "#090909", night: "#0c0405" };
+        try {
+          var t = localStorage.getItem("astro_studio_theme_v1");
+          var theme = t === "copper" || t === "night" ? t : "neutral";
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", colors[theme]);
+        } catch (e) {
+          document.documentElement.dataset.theme = "neutral";
+        }
+      })();
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/assets/icons/favicon.svg" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
     <link rel="stylesheet" href="/landing.css" />
   </head>
   <body>
+    <a class="skip-link" href="#main_content">Skip to main content</a>
+
     <header class="site-nav">
       <div class="nav-inner">
         <a class="brand" href="/">
           <svg class="brand-mark" width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.4" />
-            <path d="M2 10 A8 8 0 0 1 10 2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-            <path d="M18 10 A8 8 0 0 1 10 18" stroke="#ffb36b" stroke-width="2" stroke-linecap="round" />
-            <circle cx="10" cy="10" r="2.2" fill="#ffb36b" />
+            <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.35" />
+            <path d="M2 10 A8 8 0 0 1 10 2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            <path class="brand-mark-accent" d="M18 10 A8 8 0 0 1 10 18" stroke-width="1.75" stroke-linecap="round" />
+            <circle class="brand-mark-dot" cx="10" cy="10" r="2" />
           </svg>
-          <span>ASTRO STUDIO</span>
+          <span>Astro Studio</span>
         </a>
+
         <nav class="nav-links" aria-label="Primary navigation">
           <a href="/">Home</a>
-          <a href="/#pipeline">Editing Steps</a>
-          <a href="/#troubleshoot">Fix Issues</a>
-          <a href="/#filters">Filters</a>
-          <a class="is-current" href="/learn">Learn</a>
-          <a class="btn btn-primary btn-sm" href="/studio?mode=beginner&amp;target=rho" data-launch-studio>Open Studio &rarr;</a>
+          <a href="/#pipeline">Pipeline</a>
+          <a href="#troubleshoot">Fix Issues</a>
+          <a href="#filters">Filters</a>
+          <a class="is-current" aria-current="page" href="/learn">Learn</a>
+          <button class="nav-link-btn" id="nav_install_btn" type="button" data-install-app>Install</button>
         </nav>
+
+        <div class="nav-right">
+          <div class="theme-switcher" role="group" aria-label="Darkroom color theme">
+            <button class="theme-btn is-active" type="button" data-theme-choice="neutral" aria-pressed="true">Neutral</button>
+            <button class="theme-btn" type="button" data-theme-choice="copper" aria-pressed="false">Copper</button>
+            <button class="theme-btn" type="button" data-theme-choice="night" aria-pressed="false">Night Red</button>
+          </div>
+          <a class="btn btn-primary btn-sm" href="/studio?mode=beginner&amp;target=rho" data-launch-studio>
+            Open Studio
+            <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8h10m-4-4 4 4-4 4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </a>
+          <button
+            class="mobile-menu-btn"
+            id="mobile_menu_btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="mobile_nav_drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg id="menu_icon_open" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 6h14M3 10h14M3 14h14" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+            <svg id="menu_icon_close" width="18" height="18" viewBox="0 0 20 20" fill="none" hidden aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="mobile-nav-drawer" id="mobile_nav_drawer" hidden>
+        <div class="mobile-theme-row">
+          <span class="mono-tag">THEME</span>
+          <div class="theme-switcher" role="group" aria-label="Darkroom color theme mobile">
+            <button class="theme-btn is-active" type="button" data-theme-choice="neutral" aria-pressed="true">Neutral</button>
+            <button class="theme-btn" type="button" data-theme-choice="copper" aria-pressed="false">Copper</button>
+            <button class="theme-btn" type="button" data-theme-choice="night" aria-pressed="false">Night Red</button>
+          </div>
+        </div>
+        <div class="mobile-nav-list">
+          <a class="mobile-nav-link" href="/">Home</a>
+          <a class="mobile-nav-link" href="/#pipeline">Pipeline (00–17)</a>
+          <a class="mobile-nav-link" href="#recipes">Target Recipes</a>
+          <a class="mobile-nav-link" href="#troubleshoot">Fix Issues</a>
+          <a class="mobile-nav-link" href="#filters">Filters &amp; Spectrum</a>
+          <a class="mobile-nav-link" href="#datasets">Practice Files</a>
+          <a class="mobile-nav-link" href="#resources">Sky Tools</a>
+          <a class="mobile-nav-link" href="#glossary">Glossary</a>
+          <button class="mobile-nav-link" type="button" data-install-app>Install Offline App</button>
+        </div>
       </div>
     </header>
 
-    <main class="container">
-      <section class="learn-hero">
-        <div class="eyebrow">Learning Hub &bull; Plain-English Guides &bull; Zero Jargon Required</div>
-        <h1>Learn how astrophotography processing actually works.</h1>
-        <p class="lead">
-          Every guide below pairs simple explanations with a real interactive recipe inside Studio so
-          you can practice each technique immediately on built-in data or your own captures.
-        </p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="/studio?mode=beginner&amp;target=rho">Practice in Beginner Mode &rarr;</a>
-          <a class="btn btn-secondary" href="#recipes">Target Recipes</a>
-          <a class="btn btn-ghost" href="#glossary">Glossary</a>
-        </div>
-      </section>
+    <div class="jump-bar" aria-label="Page sections">
+      <div class="jump-bar-inner">
+        <a class="jump-link is-active" href="#start">Core Rules</a>
+        <a class="jump-link" href="#recipes">Recipes</a>
+        <a class="jump-link" href="#troubleshoot">Fix Issues</a>
+        <a class="jump-link" href="#filters">Filters</a>
+        <a class="jump-link" href="#datasets">Practice Files</a>
+        <a class="jump-link" href="#resources">Sky Tools</a>
+        <a class="jump-link" href="#glossary">Glossary</a>
+      </div>
+    </div>
 
-      <section class="section" id="start">
-        <div class="section-head">
-          <div class="section-kicker">01 &middot; START HERE</div>
-          <h2>The 4 core rules of night-sky editing</h2>
-          <p>
-            Unlike daytime photography, deep-sky images begin almost pitch black. Understanding these
-            four rules saves hours of trial and error.
+    <main id="main_content">
+      <section class="band">
+        <div class="wrap learn-hero">
+          <div class="section-kicker">Learning &amp; reference hub &bull; Plain-English guides</div>
+          <h1>Everything you need to master night-sky editing.</h1>
+          <p class="lead">
+            Field playbooks, artifact diagnostics, filter guidance, free telescope datasets, companion software, and a searchable glossary—linked directly into Astro Studio.
           </p>
-        </div>
-
-        <div class="workflow-strip">
-          <div class="workflow-step">
-            <span class="workflow-num">RULE 01</span>
-            <strong>Dark RAW files are healthy</strong>
-            <p>Cameras record dim starlight linearly. Turn on Step 03 Auto-STF to inspect safely before permanently stretching.</p>
-          </div>
-          <div class="workflow-step">
-            <span class="workflow-num">RULE 02</span>
-            <strong>Clean gradients while linear</strong>
-            <p>Always trim dark stack borders (Step 04) and remove streetlight glow (Step 05) BEFORE stretching contrast.</p>
-          </div>
-          <div class="workflow-step">
-            <span class="workflow-num">RULE 03</span>
-            <strong>Separate stars before stretching</strong>
-            <p>Forking stars out (Step 08) lets you lift faint dust clouds in Step 11 without turning pinpoint stars into white blobs.</p>
-          </div>
-          <div class="workflow-step">
-            <span class="workflow-num">RULE 04</span>
-            <strong>Fix color casts before vibrance</strong>
-            <p>Neutralize green or magenta casts in Step 07 and Step 15 first so Step 16 Vibrance enriches true nebula colors only.</p>
+          <div class="learn-hero-actions">
+            <a class="btn btn-primary" href="/studio?mode=beginner&amp;target=rho">Practice in Beginner Mode &rarr;</a>
+            <a class="btn btn-secondary" href="#troubleshoot">Fix an Image Issue</a>
+            <a class="btn btn-ghost" href="#datasets">Download Practice Files</a>
           </div>
         </div>
       </section>
 
-      <section class="section" id="recipes">
-        <div class="section-head">
-          <div class="section-kicker">02 &middot; TARGET RECIPES</div>
-          <h2>Recommended playbooks by target and sky condition</h2>
-          <p>
-            Click any recipe below to launch Astro Studio pre-configured with its matching adaptive preset and practice target.
-          </p>
-        </div>
+      <!-- Core Rules -->
+      <section class="band band-alt" id="start">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">Start here</div>
+            <h2>The 4 core rules of night-sky editing</h2>
+            <p>
+              Unlike daytime photography, deep-sky images begin almost pitch black. Understanding these four rules saves hours of trial and error.
+            </p>
+          </div>
 
-        <div class="playbook-grid">
-          <article class="playbook-card">
-            <div class="issue-top"><span class="issue-tag">DARK / SUBURBAN SKY</span><code>Balanced Deep-Sky</code></div>
-            <h3>Emission &amp; Reflection Nebulae (Rho Ophiuchi, Rosette, Lagoon)</h3>
-            <p class="issue-cause">Balanced workflow emphasizing dust structure, crisp color separation, and gentle star presence.</p>
-            <ol class="playbook-steps">
-              <li>Step 05 Thin-Plate RBF background subtraction + Step 07 color balance</li>
-              <li>Step 08 Starless fork &rarr; Step 09 gentle deconvolution &rarr; Step 10 linear NR</li>
-              <li>Step 11 GHS stretch with Highlight Protection &rarr; Step 13 CLAHE depth</li>
-              <li>Step 14 Arcsinh star merge &rarr; Step 15 SCNR &rarr; Step 16 Warm/Blue vibrance</li>
-            </ol>
-            <div class="issue-action">
-              <a class="btn btn-sm btn-primary" href="/studio?target=rho&amp;preset=balanced&amp;mode=beginner">Practice Nebula Recipe &rarr;</a>
+          <div class="rules-grid">
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">RULE 01</span>
+              <strong>Dark RAW files are healthy</strong>
+              <p>Cameras record dim starlight linearly. Turn on Step 03 Auto-STF to inspect safely before permanently stretching.</p>
             </div>
-          </article>
-
-          <article class="playbook-card">
-            <div class="issue-top"><span class="issue-tag">HIGH DYNAMIC RANGE</span><code>Bright Core HDR</code></div>
-            <h3>Galaxies &amp; Bright Cores (Orion M42, Andromeda M31)</h3>
-            <p class="issue-cause">Protects bright Trapezium / galactic centers from blowing white while revealing outer spiral dust.</p>
-            <ol class="playbook-steps">
-              <li>Step 05 Protect Center raised so bright galaxy cores aren't sampled as sky</li>
-              <li>Step 11 High Highlight Protection (HP &ge; 0.95) &amp; higher Local Intensity (b)</li>
-              <li>Step 13 Multi-scale CIELAB L* CLAHE to carve dark dust lanes across bright cores</li>
-              <li>Step 17 Gentle HDR curve leaving highlight headroom below 1.0</li>
-            </ol>
-            <div class="issue-action">
-              <a class="btn btn-sm btn-primary" href="/studio?target=m42&amp;preset=hdr_core&amp;mode=beginner">Practice Bright Core Recipe &rarr;</a>
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">RULE 02</span>
+              <strong>Clean gradients while linear</strong>
+              <p>Trim dark stack borders (Step 04) and remove streetlight glow (Step 05) before stretching contrast.</p>
             </div>
-          </article>
-
-          <article class="playbook-card">
-            <div class="issue-top"><span class="issue-tag">CITY / MOONLIGHT</span><code>Heavy Side Light Pollution</code></div>
-            <h3>Backyard &amp; Horizon Streetlight Glow</h3>
-            <p class="issue-cause">Separates smooth warm streetlight domes and corner shading from textured deep-sky clouds.</p>
-            <ol class="playbook-steps">
-              <li>Step 04 Auto trim black stack edges so gradients don't bend along borders</li>
-              <li>Step 05 Vignette + Glow two-pass division + Thin-Plate RBF with Pollution Map</li>
-              <li>Step 10 + 12 6-scale chroma smoothing weighted on polluted zones</li>
-              <li>Step 11 Polluted Edge Roll-off + Step 15 Magenta/Green SCNR + Step 16 Guard</li>
-            </ol>
-            <div class="issue-action">
-              <a class="btn btn-sm btn-primary" href="/studio?target=m31&amp;preset=city_lp&amp;mode=beginner">Practice City LP Recipe &rarr;</a>
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">RULE 03</span>
+              <strong>Separate stars first</strong>
+              <p>Forking stars out (Step 08) lets you lift faint dust clouds in Step 11 without turning pinpoint stars into white blobs.</p>
             </div>
-          </article>
-
-          <article class="playbook-card">
-            <div class="issue-top"><span class="issue-tag">SMARTPHONE / WIDEFIELD</span><code>Milky Way &amp; Noisy Subs</code></div>
-            <h3>Milky Way Landscapes &amp; Short Smartphone RAWs</h3>
-            <p class="issue-cause">Calms high-ISO color mottling without smearing dark dust lanes or hollowing Milky Way cores.</p>
-            <ol class="playbook-steps">
-              <li>Open phone DNG or RAW directly—Studio decodes 10/12/16-bit Bayer locally</li>
-              <li>Skip sharpening steps (06 &amp; 09) so high-ISO grain never turns wormy</li>
-              <li>Run 6-scale CIELAB chroma smoothing (Steps 10 &amp; 12) targeting 16&ndash;32px blotches</li>
-              <li>Reduce star density subtly in Step 14 so Milky Way dust rifts shine through</li>
-            </ol>
-            <div class="issue-action">
-              <a class="btn btn-sm btn-primary" href="/studio?target=rho&amp;preset=milky_way&amp;mode=beginner">Practice Milky Way Recipe &rarr;</a>
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">RULE 04</span>
+              <strong>Fix casts before vibrance</strong>
+              <p>Neutralize green or magenta casts in Step 07 and Step 15 first so Step 16 Vibrance enriches true nebula hues only.</p>
             </div>
-          </article>
+          </div>
         </div>
       </section>
 
-      <section class="section" id="glossary">
-        <div class="section-head">
-          <div class="section-kicker">03 &middot; ASTRO GLOSSARY</div>
-          <h2>Technical terms translated into plain English</h2>
-          <p>Filter any term below to understand what it means and which step in Astro Studio handles it.</p>
-        </div>
+      <!-- Target Playbooks -->
+      <section class="band" id="recipes">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">Target recipes</div>
+            <h2>Recommended playbooks by target and sky</h2>
+            <p>Launch Astro Studio pre-configured with the matching adaptive preset and built-in practice target.</p>
+          </div>
 
-        <input
-          id="glossary_filter"
-          class="glossary-search"
-          type="search"
-          placeholder="Filter terms (e.g. GHS, SCNR, Bayer, PSF, RBF, Linear)..."
-          aria-label="Filter glossary terms"
-        />
+          <div class="playbook-grid">
+            <article class="playbook-card">
+              <div class="issue-top"><span class="issue-tag">DARK / SUBURBAN SKY</span><code>Balanced Deep-Sky</code></div>
+              <h3>Emission &amp; Reflection Nebulae (Rho Ophiuchi, Rosette, Lagoon)</h3>
+              <p class="issue-cause">Balanced workflow emphasizing dust structure, crisp color separation, and gentle star presence.</p>
+              <ol class="playbook-steps">
+                <li><span class="step-chip">Step 05</span> Thin-Plate RBF background subtraction + <span class="step-chip">Step 07</span> color balance</li>
+                <li><span class="step-chip">Step 08</span> Starless fork &rarr; <span class="step-chip">Step 09</span> gentle deconvolution &rarr; <span class="step-chip">Step 10</span> linear NR</li>
+                <li><span class="step-chip">Step 11</span> GHS stretch with Highlight Protection &rarr; <span class="step-chip">Step 13</span> CLAHE depth</li>
+                <li><span class="step-chip">Step 14</span> Arcsinh star merge &rarr; <span class="step-chip">Step 15</span> SCNR &rarr; <span class="step-chip">Step 16</span> Warm/Blue vibrance</li>
+              </ol>
+              <div class="issue-action">
+                <a class="btn btn-sm btn-secondary" href="/studio?target=rho&amp;preset=balanced&amp;mode=beginner">Practice Nebula Recipe &rarr;</a>
+              </div>
+            </article>
 
-        <div class="glossary-grid" id="glossary_grid">
-          <article class="glossary-card" data-term="linear non-linear stretch data">
-            <h3>Linear vs. Non-Linear Data</h3>
-            <p>Linear pixels keep exact camera photon counts (so dim nebulae look almost black). Stretching converts linear data into non-linear tones visible to human eyes. Always clean gradients and balance color while linear.</p>
-          </article>
-          <article class="glossary-card" data-term="stf screen transfer function auto stretch preview">
-            <h3>STF (Screen Transfer Function) — Step 03</h3>
-            <p>A temporary night-vision preview computed from your image's median and noise spread. It lets you inspect dark linear data on screen without permanently altering pixel values.</p>
-          </article>
-          <article class="glossary-card" data-term="bayer cfa debayer rggb bggr mosaic raw">
-            <h3>Bayer CFA &amp; Debayering — Step 01</h3>
-            <p>Color sensors capture light through a repeating 2&times;2 checkerboard of Red, Green, and Blue filters (usually RGGB). Debayering interpolates that grid into a smooth full-color RGB photo.</p>
-          </article>
-          <article class="glossary-card" data-term="rbf thin-plate spline background extraction vignetting pollution mask">
-            <h3>RBF Background Extraction &amp; Pollution Mask — Step 05</h3>
-            <p>Samples clean empty patches of sky while ignoring textured nebulae and stars, then fits a smooth Thin-Plate Spline surface to divide out corner vignetting and subtract streetlight glow.</p>
-          </article>
-          <article class="glossary-card" data-term="psf moffat star correction fwhm elongation">
-            <h3>PSF &amp; FWHM (Star Correction) — Step 06</h3>
-            <p>Point Spread Function describes how tightly your optics focus a pinpoint star. FWHM is the star's width in pixels; Step 06 measures stars and gently rounds mild seeing blur or tracking drift.</p>
-          </article>
-          <article class="glossary-card" data-term="starless fork star removal starnet recomposition screen">
-            <h3>Starless Fork &amp; Screen Blend — Steps 08 &amp; 14</h3>
-            <p>Separates stars onto a dedicated layer so you can stretch faint clouds deeply without bloating stars, then merges gently stretched colored stars back via Screen blend.</p>
-          </article>
-          <article class="glossary-card" data-term="deconvolution richardson lucy sharpening ringing">
-            <h3>Richardson-Lucy Deconvolution — Step 09</h3>
-            <p>Mathematically reverses mild atmospheric blur inside starless gas clouds using wavelet deringing so background sky noise stays calm.</p>
-          </article>
-          <article class="glossary-card" data-term="ghs generalized hyperbolic stretch symmetry point highlight protection">
-            <h3>GHS (Generalized Hyperbolic Stretch) — Step 11</h3>
-            <p>Precision brightness stretch anchored at your dark sky peak (Symmetry Point SP) with dedicated Highlight Protection (HP) so bright cores never clip white.</p>
-          </article>
-          <article class="glossary-card" data-term="cielab chroma cleanup wavelet blotches noise mottling">
-            <h3>CIELAB Chroma Wavelet Cleanup — Step 12</h3>
-            <p>Separates lightness (L*) from color opponents (a*/b*) and smooths wide 16&ndash;32 pixel rainbow blotches strictly in the color channels while leaving fine brightness detail 100% sharp.</p>
-          </article>
-          <article class="glossary-card" data-term="clahe local contrast histogram equalization">
-            <h3>CLAHE Local Contrast — Step 13</h3>
-            <p>Contrast-Limited Adaptive Histogram Equalization boosts local separation between dark dust veins and glowing nebula clouds with optional automatic star protection.</p>
-          </article>
-          <article class="glossary-card" data-term="scnr subtractive chromatic noise reduction green magenta cast">
-            <h3>SCNR (Green &amp; Magenta Cast Cleanup) — Step 15</h3>
-            <p>Clamps stray green pixels (from dual-green Bayer sensors) or inverted purple/magenta casts (from heavy light pollution) back toward neutral gray before final vibrance.</p>
-          </article>
-          <article class="glossary-card" data-term="fits xisf dng tiff 16-bit 32-bit float export">
-            <h3>FITS, XISF, DNG &amp; 16-Bit TIFF</h3>
-            <p>Astronomical formats storing 16-bit integer or 32-bit floating-point values without JPEG compression loss. Export finished photos as 16-bit TIFF/PNG for printing or 95% JPEG for sharing.</p>
-          </article>
+            <article class="playbook-card">
+              <div class="issue-top"><span class="issue-tag">HIGH DYNAMIC RANGE</span><code>Bright Core HDR</code></div>
+              <h3>Galaxies &amp; Bright Cores (Orion M42, Andromeda M31)</h3>
+              <p class="issue-cause">Protects bright Trapezium / galactic centers from blowing white while revealing outer spiral dust.</p>
+              <ol class="playbook-steps">
+                <li><span class="step-chip">Step 05</span> Protect Center raised so bright galaxy cores aren't sampled as sky</li>
+                <li><span class="step-chip">Step 11</span> High Highlight Protection (HP &ge; 0.95) &amp; higher Local Intensity (b)</li>
+                <li><span class="step-chip">Step 13</span> Multi-scale CIELAB L* CLAHE to carve dark dust lanes across bright cores</li>
+                <li><span class="step-chip">Step 17</span> Gentle HDR curve leaving highlight headroom below 1.0</li>
+              </ol>
+              <div class="issue-action">
+                <a class="btn btn-sm btn-secondary" href="/studio?target=m42&amp;preset=hdr_core&amp;mode=beginner">Practice Bright Core Recipe &rarr;</a>
+              </div>
+            </article>
+
+            <article class="playbook-card">
+              <div class="issue-top"><span class="issue-tag">CITY / MOONLIGHT</span><code>Heavy Side LP</code></div>
+              <h3>Backyard &amp; Horizon Streetlight Glow</h3>
+              <p class="issue-cause">Separates smooth warm streetlight domes and corner shading from textured deep-sky clouds.</p>
+              <ol class="playbook-steps">
+                <li><span class="step-chip">Step 04</span> Auto trim black stack edges so gradients don't bend along borders</li>
+                <li><span class="step-chip">Step 05</span> Vignette + Glow two-pass division + Thin-Plate RBF with Pollution Map</li>
+                <li><span class="step-chip">Steps 10&ndash;12</span> 6-scale chroma smoothing weighted on polluted zones</li>
+                <li><span class="step-chip">Step 11</span> Edge Roll-off + <span class="step-chip">Step 15</span> SCNR + <span class="step-chip">Step 16</span> Sky-floor Guard</li>
+              </ol>
+              <div class="issue-action">
+                <a class="btn btn-sm btn-secondary" href="/studio?target=m31&amp;preset=city_lp&amp;mode=beginner">Practice City LP Recipe &rarr;</a>
+              </div>
+            </article>
+
+            <article class="playbook-card">
+              <div class="issue-top"><span class="issue-tag">PHONE / WIDEFIELD</span><code>Milky Way</code></div>
+              <h3>Milky Way Landscapes &amp; Short Smartphone RAWs</h3>
+              <p class="issue-cause">Calms high-ISO color mottling without smearing dark dust lanes or hollowing Milky Way cores.</p>
+              <ol class="playbook-steps">
+                <li>Open phone DNG or RAW directly—Studio decodes 10/12/16-bit Bayer locally</li>
+                <li>Skip sharpening (<span class="step-chip">Steps 06 &amp; 09</span>) so high-ISO grain never turns wormy</li>
+                <li>Run 6-scale CIELAB chroma smoothing (<span class="step-chip">Steps 10 &amp; 12</span>) targeting 16&ndash;32px blotches</li>
+                <li>Reduce star density subtly in <span class="step-chip">Step 14</span> so Milky Way dust rifts shine through</li>
+              </ol>
+              <div class="issue-action">
+                <a class="btn btn-sm btn-secondary" href="/studio?target=rho&amp;preset=milky_way&amp;mode=beginner">Practice Milky Way Recipe &rarr;</a>
+              </div>
+            </article>
+          </div>
         </div>
       </section>
 
-      <section class="cta-banner">
-        <div>
-          <h2>Put these techniques to work right now</h2>
-          <p>Try Beginner Mode on a built-in deep-sky target, or open your own RAW / FITS capture locally.</p>
+      <!-- Visual Diagnostics / Troubleshooting -->
+      <section class="band band-alt" id="troubleshoot">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">Visual diagnostics</div>
+            <h2>Fix typical night-sky photo problems inside Studio</h2>
+            <p>Spot the artifact below and jump straight to its matching tool and preset inside the editor, or read how to avoid it outdoors.</p>
+          </div>
+
+          <div class="filter-bar">
+            <div class="pill-row" role="group" aria-label="Filter common image problems">
+              <button class="issue-filter is-active" type="button" aria-pressed="true" data-issue-cat="popular">Most Common (4)</button>
+              <button class="issue-filter" type="button" aria-pressed="false" data-issue-cat="all">All Issues (11)</button>
+              <button class="issue-filter" type="button" aria-pressed="false" data-issue-cat="color">Color</button>
+              <button class="issue-filter" type="button" aria-pressed="false" data-issue-cat="gradient">Light Pollution &amp; Corners</button>
+              <button class="issue-filter" type="button" aria-pressed="false" data-issue-cat="stars">Stars</button>
+              <button class="issue-filter" type="button" aria-pressed="false" data-issue-cat="noise">Noise &amp; Stretch</button>
+            </div>
+          </div>
+
+          <div class="issue-grid" id="issue_grid">
+            <article class="issue-card" data-issue-cat="color" data-popular="1">
+              <div class="issue-swatch swatch-green" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">COLOR</span><code>Steps 07 &amp; 15</code></div>
+                <h3>Green tint across the sky</h3>
+                <p class="issue-cause">Most color cameras record twice as many green pixels as red or blue, leaving raw frames subtly green.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Run Step 07 Color Calibration, then clean lingering haze with Step 15 SCNR.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Completely normal—uncheck Linked RGB in Step 03 while inspecting.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=15">Try Fix in Studio (Step 15) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="gradient" data-popular="1">
+              <div class="issue-swatch swatch-lp" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">LIGHT POLLUTION</span><code>Step 05 / City Preset</code></div>
+                <h3>Orange or gray glow along edges</h3>
+                <p class="issue-cause">Streetlights, porch lamps, or low moonlight pour a sloped light wash across one side of the sky.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Apply the <em>City / Side LP</em> preset, or enable Step 05 Vignette + Glow with Pollution Map.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Wait for targets to rise higher above the horizon and use a lens hood.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=m31&amp;preset=city_lp&amp;step=5">Try Fix in Studio (Step 05) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="gradient" data-popular="1">
+              <div class="issue-swatch swatch-vignette" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">LENS FALLOFF</span><code>Step 05 Divide</code></div>
+                <h3>Dark or overly bright vignetted corners</h3>
+                <p class="issue-cause">Lenses gather less light at corners than in the center; missing or mismatched Flats exaggerate corner falloff.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Trim ragged stack rims in Step 04, then run Step 05 Mode = <em>Vignette + Glow</em>.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Shoot 20&ndash;30 evenly lit Flat frames before removing the lens.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=m31&amp;preset=city_lp&amp;step=4">Try Fix in Studio (Step 04) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="noise" data-popular="1">
+              <div class="issue-swatch swatch-noise" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">SHORT EXPOSURE</span><code>Steps 10 &amp; 12</code></div>
+                <h3>Grainy sky or purple/green blotches</h3>
+                <p class="issue-cause">Short exposure time, warm nights, or phone sensors leave colorful mottling in dim shadows.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Use <em>Noisy / Phone</em> preset, or raise 6-scale Step 10 Linear NR and Step 12 Chroma Cleanup.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Total exposure time beats high ISO—capture more frames and dither slightly.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=noisy&amp;step=10">Try Fix in Studio (Step 10) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="noise">
+              <div class="issue-swatch swatch-core" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">BRIGHT CORES</span><code>Steps 11 &amp; 13</code></div>
+                <h3>Blown-out Orion or galaxy core</h3>
+                <p class="issue-cause">Exposing long enough for outer dust often pushes bright centers solid white.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Pick <em>Bright Core HDR</em> to lift Highlight Protection in Step 11 + CLAHE Step 13.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Shoot a quick batch of 10-second frames to preserve core detail.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=m42&amp;preset=hdr_core&amp;step=11">Try Fix in Studio (Step 11) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="stars">
+              <div class="issue-swatch swatch-stars" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">STARS</span><code>Steps 06, 08 &amp; 14</code></div>
+                <h3>Oversized bloated stars hiding faint gas</h3>
+                <p class="issue-cause">Soft focus, humid haze, or heavy stretching swells tiny pinpoints into big white disks.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Separate stars in Step 08, stretch the nebula in Step 11, then blend softly back in Step 14.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Verify focus with a Bahtinov mask and add a UV/IR Cut filter.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=8">Try Fix in Studio (Step 08) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="stars">
+              <div class="issue-swatch swatch-oval" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">TRACKING / OPTICS</span><code>Step 06 Elong Fix</code></div>
+                <h3>Slightly oval or egg-shaped stars</h3>
+                <p class="issue-cause">Wind gusts, mount drift, or slightly off spacer distance stretches stars along one axis.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Enable Step 06 Star PSF Correction and nudge <em>Elongation Fix</em> up gently.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Tune flattener backfocus by 1 mm if only corners elongate.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=6">Try Fix in Studio (Step 06) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="noise">
+              <div class="issue-swatch swatch-rain" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">TRACKING NOISE</span><code>Steps 08 &amp; 10</code></div>
+                <h3>Diagonal rain streaks ("walking noise")</h3>
+                <p class="issue-cause">Slow polar drift drags fixed sensor pattern noise diagonally across stacked frames.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Fork stars into Step 08, then calm streaks gently inside Step 10 Linear NR.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Enable dithering (8&ndash;15 px every few shots) between frames.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=noisy&amp;step=10">Try Fix in Studio (Step 10) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="noise">
+              <div class="issue-swatch swatch-clip" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">HISTOGRAM</span><code>Steps 03 &amp; 11</code></div>
+                <h3>Crushed black shadows or pale gray sky</h3>
+                <p class="issue-cause">Pushing Black Point too far clips dust; leaving Step 03 STF on over bright JPEGs washes shadows pale.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Keep Shadow Floor around 0.02, check Clip view (<code>C</code>), or toggle STF (<code>A</code>).</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Keep camera Offset high enough that the sky peak clears zero.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=3">Try Fix in Studio (Step 03) &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="color">
+              <div class="issue-swatch swatch-bayer" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">COLOR MATRIX</span><code>Step 01 CFA</code></div>
+                <h3>Checkered grid or swapped red/blue colors</h3>
+                <p class="issue-cause">Some 2D FITS files omit the sensor Bayer header or store rows flipped top-to-bottom.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Open Step 01 and toggle Bayer CFA between RGGB, BGGR, GRBG, and GBRG.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Keep <code>BAYERPAT</code> header tags turned on in your capture app.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;step=1">Open Step 01 &rarr;</a></div>
+              </div>
+            </article>
+
+            <article class="issue-card" data-issue-cat="stars">
+              <div class="issue-swatch swatch-ring" aria-hidden="true"></div>
+              <div class="issue-body">
+                <div class="issue-top"><span class="issue-tag">RINGING HALOS</span><code>Steps 08 &amp; 09</code></div>
+                <h3>Dark rings ("raccoons") around bright stars</h3>
+                <p class="issue-cause">Running sharpening straight across unseparated bright stars carves dark moats around cores.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Always turn Step 08 Starless ON before enabling Step 09 Deconvolution.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Clean optics and avoid aggressive sharpening before isolating stars.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=9">Try Fix in Studio (Step 09) &rarr;</a></div>
+              </div>
+            </article>
+          </div>
         </div>
-        <div class="cta-links">
-          <a class="btn btn-primary btn-lg" href="/studio?mode=beginner&amp;target=rho">Start Beginner Mode &rarr;</a>
-          <a class="btn btn-secondary btn-lg" href="/studio?mode=advanced&amp;target=rho">Open Advanced Pipeline &rarr;</a>
-          <a class="btn btn-ghost" href="/#datasets">Free Practice Files</a>
+      </section>
+
+      <!-- Filter Advisor & Wavelength Chart -->
+      <section class="band" id="filters">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">H&alpha; 656.3nm &bull; OIII 500.7nm</div>
+            <h2>Which camera filter actually helps your target?</h2>
+            <p>Select your target, sky brightness, and camera sensor for a practical filter pick and matching Studio workflow.</p>
+          </div>
+
+          <div class="advisor-shell" id="filter_advisor">
+            <div class="advisor-controls">
+              <div class="adv-group" role="group" aria-label="Target type">
+                <span class="adv-label">1. What are you shooting?</span>
+                <div class="pill-row">
+                  <button class="adv-pill is-active" type="button" aria-pressed="true" data-adv-group="target" data-adv-val="emission">Emission Nebulae (H&alpha;/OIII)</button>
+                  <button class="adv-pill" type="button" aria-pressed="false" data-adv-group="target" data-adv-val="galaxy">Galaxies &amp; Clusters</button>
+                  <button class="adv-pill" type="button" aria-pressed="false" data-adv-group="target" data-adv-val="reflection">Reflection &amp; Dark Dust</button>
+                  <button class="adv-pill" type="button" aria-pressed="false" data-adv-group="target" data-adv-val="mixed">General Learning</button>
+                </div>
+              </div>
+
+              <div class="adv-group" role="group" aria-label="Sky quality">
+                <span class="adv-label">2. How bright is your sky?</span>
+                <div class="pill-row">
+                  <button class="adv-pill" type="button" aria-pressed="false" data-adv-group="sky" data-adv-val="dark">Dark Country Sky</button>
+                  <button class="adv-pill is-active" type="button" aria-pressed="true" data-adv-group="sky" data-adv-val="suburban">Suburban Backyard</button>
+                  <button class="adv-pill" type="button" aria-pressed="false" data-adv-group="sky" data-adv-val="city">Bright City / Full Moon</button>
+                </div>
+              </div>
+
+              <div class="adv-group" role="group" aria-label="Camera sensor">
+                <span class="adv-label">3. Camera type</span>
+                <div class="pill-row">
+                  <button class="adv-pill is-active" type="button" aria-pressed="true" data-adv-group="cam" data-adv-val="osc">Color / DSLR / Phone</button>
+                  <button class="adv-pill" type="button" aria-pressed="false" data-adv-group="cam" data-adv-val="mono">Monochrome Camera</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="advisor-output" id="advisor_output" aria-live="polite">
+              <div class="adv-badge-row">
+                <span class="badge-accent">BEST MATCH</span>
+                <span class="adv-runner" id="adv_runner">Runner-up: UV/IR Cut + RBF Background Extraction</span>
+              </div>
+              <h3 id="adv_primary">Dual-Band Narrowband (H&alpha; + OIII, 5&ndash;7nm)</h3>
+              <p class="adv-why" id="adv_why"></p>
+              <div class="adv-meta-grid">
+                <div class="adv-meta-box">
+                  <strong>Skip / Watch Out</strong>
+                  <span id="adv_avoid"></span>
+                </div>
+                <div class="adv-meta-box">
+                  <strong>Suggested Studio Steps</strong>
+                  <span id="adv_steps"></span>
+                </div>
+              </div>
+              <div>
+                <a class="btn btn-sm btn-secondary" id="adv_studio_link" href="/studio?target=m42&amp;preset=balanced&amp;mode=beginner">Open Recommended Workflow &rarr;</a>
+              </div>
+            </div>
+          </div>
+
+          <details class="learn-drawer" id="filter_details">
+            <summary>Compare all 6 filter types &amp; light wavelength chart</summary>
+            <div class="drawer-body">
+              <div class="spectrum-card">
+                <div class="spectrum-head">
+                  <h3>Where common filters block or pass light (380nm &ndash; 720nm)</h3>
+                  <div class="spectrum-legend">
+                    <span><i class="dot dot-uv"></i> UV/IR Cut</span>
+                    <span><i class="dot dot-dual"></i> Dual-Band (OIII + H&alpha;)</span>
+                    <span><i class="dot dot-sho"></i> SII (672nm)</span>
+                  </div>
+                </div>
+                <svg
+                  class="spectrum-svg"
+                  viewBox="0 0 760 190"
+                  role="img"
+                  aria-label="Wavelength chart from 380nm to 720nm comparing UV/IR Cut, H-beta, OIII 500.7nm, H-alpha 656.3nm, and SII 672.4nm"
+                >
+                  <defs>
+                    <linearGradient id="visGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.16" />
+                      <stop offset="28%" stop-color="#06b6d4" stop-opacity="0.14" />
+                      <stop offset="48%" stop-color="#22c55e" stop-opacity="0.12" />
+                      <stop offset="70%" stop-color="#eab308" stop-opacity="0.12" />
+                      <stop offset="90%" stop-color="#ef4444" stop-opacity="0.20" />
+                      <stop offset="100%" stop-color="#991b1b" stop-opacity="0.12" />
+                    </linearGradient>
+                  </defs>
+                  <rect x="44" y="22" width="690" height="128" rx="3" fill="url(#visGrad)" stroke="rgba(255,179,107,0.22)" />
+                  <line x1="44" y1="54" x2="734" y2="54" stroke="rgba(255,255,255,0.08)" stroke-dasharray="4 4" />
+                  <line x1="44" y1="102" x2="734" y2="102" stroke="rgba(255,255,255,0.08)" stroke-dasharray="4 4" />
+                  <line x1="259" y1="22" x2="259" y2="150" stroke="#78b7e8" stroke-width="1.3" stroke-dasharray="3 3" />
+                  <text x="253" y="14" fill="#9cc8eb" font-size="11" text-anchor="end">H&beta; 486</text>
+                  <line x1="289" y1="22" x2="289" y2="150" stroke="#4cd080" stroke-width="1.8" />
+                  <text x="292" y="14" fill="#81cf9f" font-size="11" font-weight="700">OIII 501nm</text>
+                  <line x1="605" y1="22" x2="605" y2="150" stroke="#f15a24" stroke-width="1.8" />
+                  <text x="601" y="14" fill="#ff9a72" font-size="11" font-weight="700" text-anchor="end">H&alpha; 656nm</text>
+                  <line x1="637" y1="22" x2="637" y2="150" stroke="#ffb36b" stroke-width="1.5" stroke-dasharray="3 2" />
+                  <text x="641" y="14" fill="#ffb36b" font-size="11">SII 672nm</text>
+                  <path d="M 44 146 L 78 146 L 94 36 L 664 36 L 680 146 L 734 146" fill="none" stroke="#a99d96" stroke-width="2" />
+                  <path d="M 44 148 L 278 148 L 285 32 L 293 32 L 300 148 L 594 148 L 601 30 L 609 30 L 616 148 L 734 148" fill="rgba(76,208,128,0.14)" stroke="#4cd080" stroke-width="2.2" />
+                  <path d="M 627 148 L 634 42 L 640 42 L 647 148" fill="rgba(255,179,107,0.16)" stroke="#ffb36b" stroke-width="2" />
+                  <text x="44" y="172" fill="#a99d96" font-size="11">380nm (UV)</text>
+                  <text x="206" y="172" fill="#a99d96" font-size="11" text-anchor="middle">460nm Blue</text>
+                  <text x="368" y="172" fill="#a99d96" font-size="11" text-anchor="middle">540nm Green</text>
+                  <text x="531" y="172" fill="#a99d96" font-size="11" text-anchor="middle">620nm Orange</text>
+                  <text x="734" y="172" fill="#a99d96" font-size="11" text-anchor="end">720nm (IR)</text>
+                </svg>
+              </div>
+
+              <div class="filter-cards">
+                <article class="filter-card">
+                  <h3>UV/IR Cut (Luminance)</h3>
+                  <p><strong>Good for:</strong> Galaxies, reflection nebulae, clusters, dark dust.</p>
+                  <p><strong>Skip on:</strong> Unmodified DSLRs (already block IR inside).</p>
+                  <p>Keeps star sizes crisp without altering natural star or dust color.</p>
+                </article>
+                <article class="filter-card">
+                  <h3>Broadband CLS / UHC</h3>
+                  <p><strong>Good for:</strong> Older orange streetlamps or visual eyepiece views.</p>
+                  <p><strong>Skip on:</strong> Galaxies under modern white-LED city streetlights.</p>
+                  <p>White LEDs span nearly the whole rainbow, so CLS passes most LED glow anyway.</p>
+                </article>
+                <article class="filter-card">
+                  <h3>Dual-Band H&alpha; + OIII (3&ndash;7nm)</h3>
+                  <p><strong>Good for:</strong> Color cameras shooting emission nebulae from bright backyards.</p>
+                  <p><strong>Skip on:</strong> Galaxies, brown dust, and reflection nebulae.</p>
+                  <p>Lets red hydrogen and teal oxygen through while cutting out ~90% of city sky glow.</p>
+                </article>
+                <article class="filter-card">
+                  <h3>Tri / Quad-Band Multi-Line</h3>
+                  <p><strong>Good for:</strong> Wide nebula views where you still want fuller star tints.</p>
+                  <p><strong>Skip on:</strong> Downtown skies where a tight 3&ndash;5nm dual-band blocks more glow.</p>
+                  <p>Trades a little sky contrast for easier color balance on bright stars.</p>
+                </article>
+                <article class="filter-card">
+                  <h3>Mono LRGB Filters</h3>
+                  <p><strong>Good for:</strong> Monochrome cameras imaging galaxies under darker skies.</p>
+                  <p><strong>Skip on:</strong> One-shot color cameras (requires filter wheel + mono sensor).</p>
+                  <p>A clear Luminance filter captures full sensor brightness without Bayer light loss.</p>
+                </article>
+                <article class="filter-card">
+                  <h3>Mono Narrowband (SHO)</h3>
+                  <p><strong>Good for:</strong> Hubble-palette emission clouds even during half or full moon.</p>
+                  <p><strong>Skip on:</strong> Pure reflection targets (combine with RGB stars when needed).</p>
+                  <p>Cleanest possible gas contrast; tame excess green or magenta in Step 15.</p>
+                </article>
+              </div>
+            </div>
+          </details>
+
+          <details class="learn-drawer">
+            <summary>Four things to check before buying a filter</summary>
+            <div class="drawer-body">
+              <div class="checklist-grid">
+                <div class="check-item">
+                  <span class="check-num">01</span>
+                  <div>
+                    <strong>Fast lenses (<code>f/2&ndash;f/3.5</code>)</strong>
+                    <p>Very fast optics bend light steeply and shift ultra-tight 3nm passbands slightly—pick 6&ndash;7nm or pre-shifted filters below f/3.5.</p>
+                  </div>
+                </div>
+                <div class="check-item">
+                  <span class="check-num">02</span>
+                  <div>
+                    <strong>Don't narrowband a galaxy</strong>
+                    <p>Galaxies shine in continuous starlight; narrowband filters cut away most of their signal and skew spiral colors.</p>
+                  </div>
+                </div>
+                <div class="check-item">
+                  <span class="check-num">03</span>
+                  <div>
+                    <strong>Anti-reflective halo coatings</strong>
+                    <p>Bright stars expose cheap filter glass reflections—good AR coatings avoid giant glowing doughnut halos.</p>
+                  </div>
+                </div>
+                <div class="check-item">
+                  <span class="check-num">04</span>
+                  <div>
+                    <strong>Stock vs modified DSLR</strong>
+                    <p>Unmodified DSLRs still capture bright emission clouds cleanly; start practicing before modifying your body.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- Practice Datasets (Asymmetric Editorial Index) -->
+      <section class="band band-alt" id="datasets">
+        <div class="wrap section">
+          <div class="editorial-split">
+            <div class="editorial-sticky">
+              <div class="section-kicker">Practice archives</div>
+              <h2>Free night-sky files to practice on</h2>
+              <p>Grab a calibrated telescope stack, space telescope frame, or camera RAW exposure and drop it straight into Studio.</p>
+              <div class="pill-row" role="group" aria-label="Filter raw data repositories">
+                <button class="dataset-filter is-active" type="button" aria-pressed="true" data-filter="all">All (11)</button>
+                <button class="dataset-filter" type="button" aria-pressed="false" data-filter="stacks">Ready Stacks (5)</button>
+                <button class="dataset-filter" type="button" aria-pressed="false" data-filter="archives">Observatories (5)</button>
+                <button class="dataset-filter" type="button" aria-pressed="false" data-filter="raw">Camera RAW (1)</button>
+              </div>
+            </div>
+
+            <div>
+              <div class="dataset-list" id="dataset_grid">
+                <article class="dataset-card" data-cat="stacks">
+                  <div class="ds-main"><h3>Seti Astro Public Data</h3><span class="ds-fmts">FITS &bull; XISF</span></div>
+                  <p>Multi-hour calibrated master stacks of galaxies and nebulae with zero sign-up needed.</p>
+                  <a class="ds-link" href="https://www.setiastro.com" target="_blank" rel="noopener noreferrer">setiastro.com <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="stacks">
+                  <div class="ds-main"><h3>Siril Tutorial Datasets</h3><span class="ds-fmts">FITS</span></div>
+                  <p>Approachable practice stacks paired with background, color, and stretch guides.</p>
+                  <a class="ds-link" href="https://siril.org/tutorials/" target="_blank" rel="noopener noreferrer">siril.org <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="stacks">
+                  <div class="ds-main"><h3>Telescope Live</h3><span class="ds-fmts">FITS</span></div>
+                  <p>Southern and northern hemisphere observatory data great for LRGB and narrowband practice.</p>
+                  <a class="ds-link" href="https://telescope.live" target="_blank" rel="noopener noreferrer">telescope.live <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="stacks">
+                  <div class="ds-main"><h3>Hellas Sky Practice Sets</h3><span class="ds-fmts">FITS &bull; XISF</span></div>
+                  <p>Dark-sky telescope stacks downloadable in both FITS and XISF formats.</p>
+                  <a class="ds-link" href="https://hellas-sky.com" target="_blank" rel="noopener noreferrer">hellas-sky.com <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="stacks">
+                  <div class="ds-main"><h3>Astrophotography Shared Data</h3><span class="ds-fmts">FITS &bull; TIFF &bull; RAW</span></div>
+                  <p>Real backyard and dark-sky stacks shared openly by amateur imagers to practice on.</p>
+                  <a class="ds-link" href="https://www.reddit.com/r/astrophotography/" target="_blank" rel="noopener noreferrer">r/astrophotography <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="archives">
+                  <div class="ds-main"><h3>ESA / Hubble Liberator</h3><span class="ds-fmts">FITS</span></div>
+                  <p>Public Hubble Space Telescope FITS exposures organized cleanly by filter.</p>
+                  <a class="ds-link" href="https://esahubble.org/projects/fits_liberator/datasets_archives/" target="_blank" rel="noopener noreferrer">esahubble.org <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="archives">
+                  <div class="ds-main"><h3>NASA MAST Archive</h3><span class="ds-fmts">FITS &bull; FITS.GZ</span></div>
+                  <p>Direct science exposures from Hubble and JWST in <code>.fits</code> and <code>.fits.gz</code>.</p>
+                  <a class="ds-link" href="https://mast.stsci.edu" target="_blank" rel="noopener noreferrer">mast.stsci.edu <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="archives">
+                  <div class="ds-main"><h3>Legacy Survey Sky Viewer</h3><span class="ds-fmts">FITS &bull; JPEG</span></div>
+                  <p>Click any galaxy in the sky map to download deep FITS cutouts right in your browser.</p>
+                  <a class="ds-link" href="https://www.legacysurvey.org/viewer" target="_blank" rel="noopener noreferrer">legacysurvey.org <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="archives">
+                  <div class="ds-main"><h3>NSF NOIRLab Astro Archive</h3><span class="ds-fmts">FITS &bull; FITS.GZ</span></div>
+                  <p>Wide-field DECam and Gemini Observatory calibrated science exposures.</p>
+                  <a class="ds-link" href="https://astroarchive.noirlab.edu" target="_blank" rel="noopener noreferrer">noirlab.edu <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="archives">
+                  <div class="ds-main"><h3>ESA Sky Explorer</h3><span class="ds-fmts">FITS</span></div>
+                  <p>All-sky explorer for browsing deep-sky targets and grabbing science FITS images.</p>
+                  <a class="ds-link" href="https://sky.esa.int" target="_blank" rel="noopener noreferrer">sky.esa.int <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+                <article class="dataset-card" data-cat="raw">
+                  <div class="ds-main"><h3>PIXLS.US Camera Samples</h3><span class="ds-fmts">DNG &bull; CR2 &bull; NEF &bull; ARW</span></div>
+                  <p>Creative-commons camera raw photos across brands for testing Bayer decoding.</p>
+                  <a class="ds-link" href="https://raw.pixls.us" target="_blank" rel="noopener noreferrer">raw.pixls.us <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+                </article>
+              </div>
+
+              <details class="learn-drawer" id="format_details">
+                <summary>Supported file formats (FITS, XISF, DNG, Camera RAW, TIFF, PNG, JPEG)</summary>
+                <div class="drawer-body">
+                  <div class="format-chips">
+                    <div class="fmt-chip"><strong>FITS / FITS.GZ</strong><span>8/16/32-bit int &amp; 32/64-bit float, Bayer &amp; compressed archives</span></div>
+                    <div class="fmt-chip"><strong>XISF (PixInsight)</strong><span>Integer &amp; Float32/64 with zlib &amp; lz4 decompression</span></div>
+                    <div class="fmt-chip"><strong>Camera RAW</strong><span>DNG (uncompressed, Lossless JPEG, Deflate), CR2, NEF, ARW, ORF, RW2, RAF, PEF</span></div>
+                    <div class="fmt-chip"><strong>TIFF</strong><span>8/16/32-bit integer and 16/32-bit floating-point stacks</span></div>
+                    <div class="fmt-chip"><strong>PNG, JPEG, WebP</strong><span>Standard web and phone exports decoded locally</span></div>
+                    <div class="fmt-chip"><strong>Canon CR3 note</strong><span>Convert CR3 to DNG first with free <code>dnglab</code> or Adobe DNG Converter</span></div>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Companion Tools (Asymmetric Editorial Index) -->
+      <section class="band" id="resources">
+        <div class="wrap section">
+          <div class="editorial-split">
+            <div class="editorial-sticky">
+              <div class="section-kicker">Companion software</div>
+              <h2>Plate solvers, sky planners &amp; capture tools</h2>
+              <p>Free astronomy utilities for identifying stars, planning framing, checking clouds, and capturing calibrated subs before editing here.</p>
+            </div>
+
+            <div class="tools-groups">
+              <div class="tool-group">
+                <h3>Plate Solving &amp; Star Maps</h3>
+                <div class="tool-list">
+                  <a class="tool-item" href="https://astrometry.net" target="_blank" rel="noopener noreferrer">
+                    <strong>Astrometry.net</strong>
+                    <span>Upload any sky shot to find exact coordinates, rotation, and object labels.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://www.hnsky.org/astap.htm" target="_blank" rel="noopener noreferrer">
+                    <strong>ASTAP Plate Solver</strong>
+                    <span>Fast offline plate solver with sensor tilt check and FITS calibration.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://aladin.cds.unistra.fr/AladinLite/" target="_blank" rel="noopener noreferrer">
+                    <strong>Aladin Lite Sky Atlas</strong>
+                    <span>All-sky photographic overlays and object lookup right in the browser.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <h3>Framing &amp; Field Planning</h3>
+                <div class="tool-list">
+                  <a class="tool-item" href="https://telescopius.com" target="_blank" rel="noopener noreferrer">
+                    <strong>Telescopius</strong>
+                    <span>Preview lens/telescope framing, target altitude, and mosaic panels.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://astronomy.tools" target="_blank" rel="noopener noreferrer">
+                    <strong>Astronomy.Tools</strong>
+                    <span>Pixel-scale calculators, reducer spacing, and FOV visualizers.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://stellarium-web.org" target="_blank" rel="noopener noreferrer">
+                    <strong>Stellarium Web</strong>
+                    <span>Interactive night-sky map from your exact backyard coordinates.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <h3>Clouds &amp; Dark-Sky Maps</h3>
+                <div class="tool-list">
+                  <a class="tool-item" href="https://clearoutside.com" target="_blank" rel="noopener noreferrer">
+                    <strong>Clear Outside</strong>
+                    <span>Hourly cloud layers, dew point, moon phase, and true dark hours.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://www.astrospheric.com" target="_blank" rel="noopener noreferrer">
+                    <strong>Astrospheric</strong>
+                    <span>Seeing, transparency, and smoke forecasts for imaging nights.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://www.lightpollutionmap.info" target="_blank" rel="noopener noreferrer">
+                    <strong>Light Pollution Map</strong>
+                    <span>Global Bortle sky-brightness map to scout darker spots nearby.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                </div>
+              </div>
+
+              <div class="tool-group">
+                <h3>Capture, Stacking &amp; Converters</h3>
+                <div class="tool-list">
+                  <a class="tool-item" href="https://nighttime-imaging.eu" target="_blank" rel="noopener noreferrer">
+                    <strong>N.I.N.A. Sequencer</strong>
+                    <span>Automated focusing, target centering, dithering, and FITS capture.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://openphdguiding.org" target="_blank" rel="noopener noreferrer">
+                    <strong>PHD2 Autoguiding</strong>
+                    <span>Multi-star guiding and dithering between sub-exposures.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://siril.org" target="_blank" rel="noopener noreferrer">
+                    <strong>Siril</strong>
+                    <span>Free desktop stacker that builds clean linear FITS masters for further editing.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://graxpert.com" target="_blank" rel="noopener noreferrer">
+                    <strong>GraXpert</strong>
+                    <span>Standalone background flattening &amp; open-weight ONNX denoiser.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                  <a class="tool-item" href="https://github.com/dnglab/dnglab" target="_blank" rel="noopener noreferrer">
+                    <strong>dnglab</strong>
+                    <span>Open-source converter from Canon CR3 and camera RAW files to DNG.</span>
+                    <span class="tool-ext" aria-hidden="true"><svg class="icon-arrow" viewBox="0 0 16 16" fill="none"><path d="M5 11 11 5m0 0H6m5 0v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Enhanced Glossary -->
+      <section class="band band-alt" id="glossary">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">Astro glossary</div>
+            <h2>Technical terms translated into plain English</h2>
+            <p>Filter any term below to see what it means and which step in Astro Studio handles it.</p>
+          </div>
+
+          <div class="glossary-toolbar">
+            <div class="glossary-search-wrap">
+              <label class="sr-only" for="glossary_filter">Search glossary terms</label>
+              <span class="glossary-search-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
+                  <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.75" />
+                  <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                </svg>
+              </span>
+              <input
+                id="glossary_filter"
+                class="glossary-search"
+                type="search"
+                placeholder="Search terms (GHS, SCNR, Bayer)..."
+              />
+              <button class="glossary-clear-btn" id="glossary_clear" type="button" hidden>Clear</button>
+            </div>
+            <span class="glossary-count" id="glossary_count" aria-live="polite">Showing 12 of 12 terms</span>
+          </div>
+
+          <div class="glossary-empty" id="glossary_empty" hidden>
+            No glossary terms match your search. Try <code>GHS</code>, <code>SCNR</code>, <code>Bayer</code>, <code>PSF</code>, or <code>RBF</code>.
+          </div>
+
+          <div class="glossary-grid" id="glossary_grid">
+            <article class="glossary-card" data-term="linear non-linear stretch data">
+              <h3>Linear vs. Non-Linear Data</h3>
+              <p>Linear pixels keep exact camera photon counts (so dim nebulae look almost black). Stretching converts linear data into non-linear tones visible to human eyes. Always clean gradients and balance color while linear.</p>
+            </article>
+            <article class="glossary-card" data-term="stf screen transfer function auto stretch preview">
+              <h3>STF (Screen Transfer Function) &mdash; Step 03</h3>
+              <p>A temporary night-vision preview computed from your image's median and noise spread. It lets you inspect dark linear data on screen without permanently altering pixel values.</p>
+            </article>
+            <article class="glossary-card" data-term="bayer cfa debayer rggb bggr mosaic raw">
+              <h3>Bayer CFA &amp; Debayering &mdash; Step 01</h3>
+              <p>Color sensors capture light through a repeating 2&times;2 checkerboard of Red, Green, and Blue filters (usually RGGB). Debayering interpolates that grid into a smooth full-color RGB photo.</p>
+            </article>
+            <article class="glossary-card" data-term="rbf thin-plate spline background extraction vignetting pollution mask">
+              <h3>RBF Background Extraction &amp; Pollution Mask &mdash; Step 05</h3>
+              <p>Samples clean empty patches of sky while ignoring textured nebulae and stars, then fits a smooth Thin-Plate Spline surface to divide out corner vignetting and subtract streetlight glow.</p>
+            </article>
+            <article class="glossary-card" data-term="psf moffat star correction fwhm elongation">
+              <h3>PSF &amp; FWHM (Star Correction) &mdash; Step 06</h3>
+              <p>Point Spread Function describes how tightly your optics focus a pinpoint star. FWHM is the star's width in pixels; Step 06 measures stars and gently rounds mild seeing blur or tracking drift.</p>
+            </article>
+            <article class="glossary-card" data-term="starless fork star removal starnet recomposition screen">
+              <h3>Starless Fork &amp; Screen Blend &mdash; Steps 08 &amp; 14</h3>
+              <p>Separates stars onto a dedicated layer so you can stretch faint clouds deeply without bloating stars, then merges gently stretched colored stars back via Screen blend.</p>
+            </article>
+            <article class="glossary-card" data-term="deconvolution richardson lucy sharpening ringing">
+              <h3>Richardson-Lucy Deconvolution &mdash; Step 09</h3>
+              <p>Mathematically reverses mild atmospheric blur inside starless gas clouds using wavelet deringing so background sky noise stays calm.</p>
+            </article>
+            <article class="glossary-card" data-term="ghs generalized hyperbolic stretch symmetry point highlight protection">
+              <h3>GHS (Generalized Hyperbolic Stretch) &mdash; Step 11</h3>
+              <p>Precision brightness stretch anchored at your dark sky peak (Symmetry Point SP) with dedicated Highlight Protection (HP) so bright cores never clip white.</p>
+            </article>
+            <article class="glossary-card" data-term="cielab chroma cleanup wavelet blotches noise mottling">
+              <h3>CIELAB Chroma Wavelet Cleanup &mdash; Step 12</h3>
+              <p>Separates lightness (L*) from color opponents (a*/b*) and smooths wide 16&ndash;32 pixel rainbow blotches strictly in the color channels while leaving fine brightness detail 100% sharp.</p>
+            </article>
+            <article class="glossary-card" data-term="clahe local contrast histogram equalization">
+              <h3>CLAHE Local Contrast &mdash; Step 13</h3>
+              <p>Contrast-Limited Adaptive Histogram Equalization boosts local separation between dark dust veins and glowing nebula clouds with optional automatic star protection.</p>
+            </article>
+            <article class="glossary-card" data-term="scnr subtractive chromatic noise reduction green magenta cast">
+              <h3>SCNR (Green &amp; Magenta Cast Cleanup) &mdash; Step 15</h3>
+              <p>Clamps stray green pixels (from dual-green Bayer sensors) or inverted purple/magenta casts (from heavy light pollution) back toward neutral gray before final vibrance.</p>
+            </article>
+            <article class="glossary-card" data-term="fits xisf dng tiff 16-bit 32-bit float export">
+              <h3>FITS, XISF, DNG &amp; 16-Bit TIFF</h3>
+              <p>Astronomical formats storing 16-bit integer or 32-bit floating-point values without JPEG compression loss. Export finished photos as 16-bit TIFF/PNG for printing or 95% JPEG for sharing.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="wrap">
+          <div class="cta-banner">
+            <div>
+              <h2>Put these techniques to work right now</h2>
+              <p>Try Beginner Mode on a built-in deep-sky target, or open your own RAW / FITS capture locally.</p>
+            </div>
+            <div class="cta-links">
+              <a class="btn btn-primary btn-lg" href="/studio?mode=beginner&amp;target=rho">Start Beginner Mode &rarr;</a>
+              <a class="btn btn-secondary btn-lg" href="/studio?mode=advanced&amp;target=rho">Open Advanced Pipeline &rarr;</a>
+            </div>
+          </div>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Astro Studio Learning Hub &bull; 0 WASM loaded on guide pages</span>
-      <div style="display:flex;gap:14px">
-        <a href="/">&larr; Back to Home</a>
-        <a href="/studio">Open Studio &rarr;</a>
+      <div class="footer-inner">
+        <span><span class="footer-brand">Astro Studio</span> &bull; Lightweight offline guides &mdash; opens Studio only when you launch it</span>
+        <div class="footer-links">
+          <a href="/">&larr; Back to Home</a>
+          <a href="/studio">Open Studio &rarr;</a>
+        </div>
       </div>
     </footer>
 
-    <script>
-      (function () {
-        var input = document.getElementById("glossary_filter");
-        var cards = Array.from(document.querySelectorAll(".glossary-card"));
-        if (!input || !cards.length) return;
-        input.addEventListener("input", function () {
-          var q = (input.value || "").trim().toLowerCase();
-          cards.forEach(function (card) {
-            var hay = ((card.getAttribute("data-term") || "") + " " + (card.textContent || "")).toLowerCase();
-            card.classList.toggle("is-hidden", Boolean(q) && hay.indexOf(q) === -1);
-          });
-        });
-      })();
-    </script>
+    <div class="install-modal" id="install_modal" hidden role="dialog" aria-modal="true" aria-labelledby="install_modal_title">
+      <div class="install-modal-card">
+        <div class="install-modal-head">
+          <h3 id="install_modal_title">Install Astro Studio as an App</h3>
+          <button class="btn btn-ghost btn-sm" id="install_modal_close" type="button">Close &times;</button>
+        </div>
+        <ol class="install-steps">
+          <li><strong>Chrome / Edge (Desktop):</strong> Click the <em>Install</em> icon in your address bar, or open menu <strong>&vellip; &rarr; Cast, save, and share &rarr; Install page as app</strong>.</li>
+          <li><strong>Android (Chrome):</strong> Tap menu <strong>&vellip; &rarr; Add to Home screen &rarr; Install</strong> for full-screen editing offline.</li>
+          <li><strong>iPhone / iPad (Safari):</strong> Tap <strong>Share</strong> and choose <strong>Add to Home Screen</strong>.</li>
+        </ol>
+        <a class="btn btn-primary btn-sm" href="/studio" data-launch-studio>Open Studio Now &rarr;</a>
+      </div>
+    </div>
+
+    <script defer src="/landing.js"></script>
   </body>
 </html>

@@ -573,16 +573,16 @@ fn render_exposure_metadata(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.small_button("Common Issues ↗").clicked() {
-                    crate::top_bar::navigate_to_path("/#troubleshoot");
+                    crate::top_bar::navigate_to_path("/learn#troubleshoot");
                 }
                 if ui.small_button("Filters ↗").clicked() {
-                    crate::top_bar::navigate_to_path("/#filters");
+                    crate::top_bar::navigate_to_path("/learn#filters");
                 }
                 if ui.small_button("Practice Files ↗").clicked() {
-                    crate::top_bar::navigate_to_path("/#datasets");
+                    crate::top_bar::navigate_to_path("/learn#datasets");
                 }
                 if ui.small_button("Sky Tools ↗").clicked() {
-                    crate::top_bar::navigate_to_path("/#resources");
+                    crate::top_bar::navigate_to_path("/learn#resources");
                 }
             });
         });

@@ -5,8 +5,10 @@ use astro_core::{PipelineParams, PipelineStep, PresetId};
 use serde::{Deserialize, Serialize};
 
 use crate::state::EditorExperience;
+use crate::theme::ThemePreset;
 
 const MODE_PREF_KEY: &str = "astro_studio_mode_v1";
+const THEME_PREF_KEY: &str = "astro_studio_theme_v1";
 const RECIPE_PREFIX: &str = "astro_studio_recipe_v1:";
 pub const RECIPE_SCHEMA_VERSION: u32 = 2;
 
@@ -94,6 +96,37 @@ pub fn save_mode_pref(mode: EditorExperience) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = mode;
+}
+
+pub fn load_theme_pref() -> Option<ThemePreset> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let st = local_storage()?;
+        match st.get_item(THEME_PREF_KEY).ok().flatten()?.as_str() {
+            "neutral" => Some(ThemePreset::HighContrastSlate),
+            "copper" => Some(ThemePreset::ObservatoryDark),
+            "night" => Some(ThemePreset::NightVisionRed),
+            _ => None,
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
+pub fn save_theme_pref(preset: ThemePreset) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(st) = local_storage() {
+        let val = match preset {
+            ThemePreset::HighContrastSlate => "neutral",
+            ThemePreset::ObservatoryDark => "copper",
+            ThemePreset::NightVisionRed => "night",
+        };
+        let _ = st.set_item(THEME_PREF_KEY, val);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = preset;
 }
 
 pub fn save_recipe(recipe: &SavedRecipe) -> Result<(), String> {

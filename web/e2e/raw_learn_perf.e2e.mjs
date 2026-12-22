@@ -28,6 +28,8 @@ async function verifyLandingDesktop() {
     await page.reload({ waitUntil: "networkidle" });
     assert(wasmRequests.length === 0, `expected 0 .wasm requests on /, got ${wasmRequests.length}`);
 
+    await page.goto(new URL("/learn", E2E_URL).toString(), { waitUntil: "networkidle" });
+    assert(wasmRequests.length === 0, `expected 0 .wasm requests on /learn, got ${wasmRequests.length}`);
     await page.locator("#filters").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
 
@@ -106,6 +108,7 @@ async function verifyLandingMobile() {
   const { browser, page } = mSession;
 
   try {
+    await page.goto(new URL("/learn", E2E_URL).toString(), { waitUntil: "networkidle" });
     await page.locator("#filters").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
     await page.tap('[data-adv-group="target"][data-adv-val="galaxy"]');

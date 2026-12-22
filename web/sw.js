@@ -1,4 +1,4 @@
-const CACHE_NAME = "astro-studio-v3";
+const CACHE_NAME = "astro-studio-v4";
 const PRECACHE_URLS = [
   "/",
   "/learn",

@@ -234,7 +234,7 @@ impl AstroStudioApp {
             collapsed_groups: [false; 4],
             workspace_mode: WorkspaceMode::Studio,
             mobile_tab: MobileTab::View,
-            theme_preset: ThemePreset::default(),
+            theme_preset: crate::storage::load_theme_pref().unwrap_or_default(),
             selected_sample: None,
             active_preset: Some(PresetId::CleanStart),
             recommended_preset: None,
@@ -559,6 +559,7 @@ impl AstroStudioApp {
 
     pub fn set_theme(&mut self, preset: ThemePreset, ctx: &egui::Context) {
         self.theme_preset = preset;
+        crate::storage::save_theme_pref(preset);
         self.theme().apply(ctx);
         self.status_message = format!("Theme skin: {}", preset.label());
     }

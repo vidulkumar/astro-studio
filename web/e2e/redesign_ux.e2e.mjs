@@ -67,8 +67,7 @@ async function verifyHomepageLearnAndDeepLinks() {
     const visibleGlossary = await page.locator(".glossary-card:not(.is-hidden)").count();
     assert(visibleGlossary === 1, `expected 1 matching SCNR glossary card, got ${visibleGlossary}`);
 
-    // Test Troubleshooting deep-link directly into Studio Step 15.
-    await page.goto(E2E_URL, { waitUntil: "networkidle" });
+    // Test Troubleshooting deep-link directly into Studio Step 15 from /learn.
     await page.click('.issue-card a[href*="step=15"]');
     await page.waitForURL("**/studio?target=rho&preset=balanced&step=15*", { timeout: 20000 });
     await page.waitForFunction(

@@ -1,16 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="neutral">
   <head>
     <meta charset="utf-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#090909" />
+    <meta name="theme-color" content="#080809" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Astro Studio" />
     <title>Astro Studio — Interactive Darkroom Workspace</title>
+    <script>
+      (function () {
+        var colors = { neutral: "#080809", copper: "#090909", night: "#0c0405" };
+        try {
+          var t = localStorage.getItem("astro_studio_theme_v1");
+          var theme = t === "copper" || t === "night" ? t : "neutral";
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", colors[theme]);
+        } catch (e) {
+          document.documentElement.dataset.theme = "neutral";
+        }
+      })();
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/assets/icons/favicon.svg" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
@@ -30,17 +44,73 @@
     <script defer src="/opfs.js"></script>
     <script defer src="/ai_onnx.js"></script>
     <style>
+      :root {
+        --bg: #080809;
+        --surface: #131417;
+        --surface-raised: #1c1e22;
+        --border: #26282e;
+        --border-card: #3a3d46;
+        --text: #f4f4f5;
+        --muted: #9ca3af;
+        --accent: #ffb36b;
+        --track: #26282e;
+        --bar: #f4f4f5;
+        --spinner-track: rgba(244, 244, 245, 0.16);
+        --spinner-head: #ffb36b;
+        --scrim: rgba(8, 8, 9, 0.48);
+        --pill-bg: rgba(19, 20, 23, 0.92);
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        color-scheme: dark;
+      }
+      :root[data-theme="copper"] {
+        --bg: #090909;
+        --surface: #14100e;
+        --surface-raised: #1f1714;
+        --border: #36231c;
+        --border-card: #542619;
+        --text: #f2e9e2;
+        --muted: #9a8d86;
+        --accent: #ffb36b;
+        --track: #2d201b;
+        --bar: #f15a24;
+        --spinner-track: rgba(242, 233, 226, 0.16);
+        --spinner-head: #f15a24;
+        --scrim: rgba(9, 9, 9, 0.45);
+        --pill-bg: rgba(20, 16, 14, 0.92);
+      }
+      :root[data-theme="night"] {
+        --bg: #0c0405;
+        --surface: #180709;
+        --surface-raised: #20090b;
+        --border: #4c161c;
+        --border-card: #701c22;
+        --text: #fecaca;
+        --muted: #c97b7e;
+        --accent: #f87171;
+        --track: #380f13;
+        --bar: #b91c1c;
+        --spinner-track: rgba(254, 202, 202, 0.16);
+        --spinner-head: #f87171;
+        --scrim: rgba(12, 4, 5, 0.56);
+        --pill-bg: rgba(24, 7, 9, 0.92);
+      }
+      :where(a, button):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: 3px;
+      }
       html,
       body {
         margin: 0;
         padding: 0;
         width: 100%;
         height: 100%;
+        height: 100dvh;
         overflow: hidden;
         touch-action: none;
         overscroll-behavior: none;
-        background: #090909;
-        color: #f2e9e2;
+        background: var(--bg);
+        color: var(--text);
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
       #astro_canvas {
@@ -54,7 +124,7 @@
         inset: 0;
         display: flex;
         flex-direction: column;
-        background: #090909;
+        background: var(--bg);
         z-index: 10;
       }
       .shell-top {
@@ -63,19 +133,34 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        border-bottom: 1px solid #36231c;
-        background: #14100e;
+        gap: 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
         font-size: 12px;
       }
+      .shell-links {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
       .shell-brand {
+        font-family: var(--font-mono);
+        font-size: 11px;
         font-weight: 600;
-        letter-spacing: 0.08em;
-        color: #f2e9e2;
+        letter-spacing: 0.1em;
+        color: var(--text);
       }
       .shell-back {
-        color: #a99d96;
+        display: inline-flex;
+        align-items: center;
+        color: var(--muted);
         text-decoration: none;
         font-weight: 500;
+        padding: 4px 2px;
+        transition: color 0.15s ease-out;
+      }
+      .shell-back:hover {
+        color: var(--text);
       }
       .shell-body {
         flex: 1;
@@ -86,20 +171,20 @@
       }
       .load-card {
         width: min(440px, 100%);
-        background: #14100e;
-        border: 1px solid #542619;
-        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border-card);
+        border-radius: 3px;
         padding: 16px;
       }
       .load-preview-wrap {
         position: relative;
         width: 100%;
         aspect-ratio: 3 / 2;
-        border-radius: 6px;
+        border-radius: 2px;
         overflow: hidden;
-        background: #090909;
+        background: var(--bg);
         margin-bottom: 14px;
-        border: 1px solid #36231c;
+        border: 1px solid var(--border);
       }
       .load-preview-wrap img {
         width: 100%;
@@ -107,6 +192,9 @@
         object-fit: cover;
         opacity: 0.72;
         display: block;
+      }
+      :root[data-theme="night"] .load-preview-wrap img {
+        filter: grayscale(1) sepia(1) hue-rotate(-52deg) saturate(2.6) brightness(0.68);
       }
       .load-reticle {
         position: absolute;
@@ -116,22 +204,23 @@
         align-items: center;
         justify-content: center;
         gap: 8px;
-        background: rgba(9, 9, 9, 0.45);
+        background: var(--scrim);
       }
       .load-pill {
         padding: 4px 10px;
-        border-radius: 4px;
-        background: rgba(20, 16, 14, 0.9);
-        border: 1px solid #542619;
+        border-radius: 2px;
+        background: var(--pill-bg);
+        border: 1px solid var(--border-card);
+        font-family: var(--font-mono);
         font-size: 11px;
-        font-weight: 600;
-        color: #f2e9e2;
+        font-weight: 500;
+        color: var(--text);
       }
       .spinner {
         width: 24px;
         height: 24px;
-        border: 2px solid rgba(242, 233, 226, 0.16);
-        border-top-color: #f15a24;
+        border: 2px solid var(--spinner-track);
+        border-top-color: var(--spinner-head);
         border-radius: 50%;
         animation: spin 0.9s linear infinite;
       }
@@ -139,32 +228,33 @@
         width: 100%;
         height: 3px;
         border-radius: 2px;
-        background: #2d201b;
+        background: var(--track);
         overflow: hidden;
         margin-bottom: 10px;
       }
       #load_bar {
         width: 8%;
         height: 100%;
-        background: #f15a24;
+        background: var(--bar);
         transition: width 0.18s ease-out;
       }
       #load_status {
         font-size: 13px;
         font-weight: 600;
-        color: #f2e9e2;
+        color: var(--text);
         margin-bottom: 4px;
+        font-variant-numeric: tabular-nums;
       }
       .load-hint {
-        font-size: 11px;
-        color: #a99d96;
+        font-size: 12px;
+        color: var(--muted);
         line-height: 1.45;
       }
       .err {
         margin: auto;
         max-width: 520px;
         padding: 16px 20px;
-        border-radius: 8px;
+        border-radius: 3px;
         background: #211011;
         border: 1px solid #f26368;
         color: #fda4af;
@@ -175,13 +265,36 @@
           transform: rotate(360deg);
         }
       }
+      @media (max-width: 680px) {
+        .shell-top {
+          height: auto;
+          min-height: 44px;
+          padding: 0 12px;
+        }
+        .shell-back {
+          min-height: 44px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner {
+          animation: none;
+          border-color: var(--spinner-head);
+          opacity: 0.72;
+        }
+        #load_bar {
+          transition: none;
+        }
+      }
     </style>
   </head>
   <body>
     <canvas id="astro_canvas"></canvas>
     <div id="loading_overlay">
       <div class="shell-top">
-        <a class="shell-back" href="/">&larr; Filter Guide &amp; Raw Data</a>
+        <div class="shell-links">
+          <a class="shell-back" href="/">&larr; Home</a>
+          <a class="shell-back" href="/learn">Guides</a>
+        </div>
         <span class="shell-brand">ASTRO STUDIO</span>
       </div>
       <div class="shell-body">
@@ -189,12 +302,21 @@
           <div class="load-preview-wrap" id="load_preview_wrap">
             <img id="load_preview_img" alt="Target preview" style="display:none" />
             <div class="load-reticle">
-              <div class="spinner"></div>
+              <div class="spinner" aria-hidden="true"></div>
               <span class="load-pill" id="load_target_name">Upload-First Local Darkroom</span>
             </div>
           </div>
-          <div class="load-track"><div id="load_bar"></div></div>
-          <div id="load_status">Downloading Astro Engine (8%)...</div>
+          <div
+            class="load-track"
+            role="progressbar"
+            aria-label="Astro Engine loading progress"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="8"
+          >
+            <div id="load_bar"></div>
+          </div>
+          <div id="load_status" role="status" aria-live="polite">Downloading Astro Engine (8%)...</div>
           <div class="load-hint" id="load_eta">
             Starting local darkroom in your browser. Cached offline for near-instant repeat visits.
           </div>
@@ -204,6 +326,7 @@
     <script>
       (function () {
         var bar = document.getElementById("load_bar");
+        var trackEl = document.querySelector(".load-track");
         var statusEl = document.getElementById("load_status");
         var etaEl = document.getElementById("load_eta");
         var imgEl = document.getElementById("load_preview_img");
@@ -235,6 +358,7 @@
         window.__astroSetLoadStage = function (pct, msg, etaText) {
           var clamped = Math.max(4, Math.min(100, pct));
           if (bar) bar.style.width = clamped + "%";
+          if (trackEl) trackEl.setAttribute("aria-valuenow", String(Math.round(clamped)));
           if (statusEl && msg) statusEl.textContent = msg;
           if (etaEl && etaText) etaEl.textContent = etaText;
         };

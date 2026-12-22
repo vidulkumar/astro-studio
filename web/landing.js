@@ -3,8 +3,13 @@
     rho: {
       raw: "/assets/samples/rho_raw.jpg",
       stf: "/assets/samples/rho_stf.jpg",
+      starless: "/assets/samples/rho_starless.jpg",
+      stars: "/assets/samples/rho_stars.jpg",
       after: "/assets/samples/rho_final.jpg",
       caption: "Rho Ophiuchi — golden dust clouds and glowing starlight",
+      ra: "RA 16h 25m 36s",
+      dec: "DEC −24° 27′ 36″",
+      plate: "PLATE I — RHO OPHIUCHI COMPLEX",
       href: "/studio?target=rho",
     },
     m42: {
@@ -12,6 +17,9 @@
       stf: "/assets/samples/m42_stf.jpg",
       after: "/assets/samples/m42_final.jpg",
       caption: "Orion Nebula (M42) — bright core detail and surrounding hydrogen clouds",
+      ra: "RA 05h 35m 17s",
+      dec: "DEC −05° 23′ 28″",
+      plate: "PLATE II — ORION NEBULA (M42)",
       href: "/studio?target=m42",
     },
     m31: {
@@ -19,6 +27,9 @@
       stf: "/assets/samples/m31_stf.jpg",
       after: "/assets/samples/m31_final.jpg",
       caption: "Andromeda Galaxy (M31) — flattened sky glow and spiral dust lanes",
+      ra: "RA 00h 42m 44s",
+      dec: "DEC +41° 16′ 09″",
+      plate: "PLATE III — ANDROMEDA GALAXY (M31)",
       href: "/studio?target=m31",
     },
   };
@@ -296,6 +307,161 @@
     },
   ];
 
+  const THEME_STORAGE_KEY = "astro_studio_theme_v1";
+  const THEME_COLORS = {
+    neutral: "#080809",
+    copper: "#090909",
+    night: "#0c0405",
+  };
+
+  const LAYER_META = {
+    raw: {
+      pill: "00 \u00b7 Raw Camera",
+      alt: "Unstretched raw exposure straight from camera",
+      hist: "LINEAR",
+      med: "MED 0.012",
+      r: "M1 27 L4 27 L8 5 L14 27 L87 27",
+      g: "M1 27 L6 27 L10 2 L16 27 L87 27",
+      b: "M1 27 L4 27 L7 8 L13 27 L87 27",
+    },
+    stf: {
+      pill: "03 \u00b7 Preview",
+      alt: "Non-destructive auto-stretched screen preview",
+      hist: "STF UNLINK",
+      med: "MED 0.240",
+      r: "M1 27 C12 27 18 8 30 14 C44 21 62 24 87 27",
+      g: "M1 27 C16 27 24 4 36 12 C50 21 68 24 87 27",
+      b: "M1 27 C10 27 16 11 28 17 C42 22 60 25 87 27",
+    },
+    starless: {
+      pill: "08 \u00b7 Starless Gas",
+      alt: "Starless nebula layer with stars separated out",
+      hist: "STARLESS",
+      med: "MED 0.165",
+      r: "M1 27 C14 27 22 7 34 11 C46 15 62 23 87 27",
+      g: "M1 27 C14 27 20 9 30 14 C42 19 58 24 87 27",
+      b: "M1 27 C14 27 19 10 31 15 C45 20 60 25 87 27",
+    },
+    stars: {
+      pill: "14 \u00b7 Stars Only",
+      alt: "Isolated stars-only track before Screen blend",
+      hist: "STARS",
+      med: "MED 0.004",
+      r: "M1 27 L2 14 L5 27 L60 27 L76 16 L84 27 L87 27",
+      g: "M1 27 L2 12 L5 27 L60 27 L77 15 L85 27 L87 27",
+      b: "M1 27 L2 15 L5 27 L58 27 L74 17 L83 27 L87 27",
+    },
+  };
+
+  function initThemeSwitcher() {
+    const buttons = Array.from(document.querySelectorAll("[data-theme-choice]"));
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+
+    const applyTheme = (raw) => {
+      const theme = raw === "copper" || raw === "night" ? raw : "neutral";
+      document.documentElement.dataset.theme = theme;
+      if (metaTheme) metaTheme.setAttribute("content", THEME_COLORS[theme]);
+      buttons.forEach((btn) => {
+        const active = btn.getAttribute("data-theme-choice") === theme;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, theme);
+      } catch {}
+    };
+
+    const current = document.documentElement.dataset.theme || "neutral";
+    applyTheme(current);
+
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyTheme(btn.getAttribute("data-theme-choice") || "neutral");
+      });
+    });
+  }
+
+  let closeMobileMenuFn = () => {};
+
+  function initMobileMenu() {
+    const btn = document.getElementById("mobile_menu_btn");
+    const drawer = document.getElementById("mobile_nav_drawer");
+    const iconOpen = document.getElementById("menu_icon_open");
+    const iconClose = document.getElementById("menu_icon_close");
+    if (!btn || !drawer) return;
+
+    const setOpen = (open) => {
+      drawer.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      if (iconOpen) iconOpen.toggleAttribute("hidden", open);
+      if (iconClose) iconClose.toggleAttribute("hidden", !open);
+    };
+
+    closeMobileMenuFn = () => setOpen(false);
+
+    btn.addEventListener("click", () => setOpen(drawer.hidden));
+    drawer.querySelectorAll(".mobile-nav-link").forEach((el) => {
+      el.addEventListener("click", () => setOpen(false));
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !drawer.hidden) {
+        setOpen(false);
+        btn.focus();
+      }
+    });
+  }
+
+  async function stageSelectedFile(file) {
+    if (!file) return;
+    const statusEl = document.getElementById("home_upload_status");
+    const box = document.getElementById("home_upload_progress");
+    const stageEl = document.getElementById("home_upload_stage");
+    const pctEl = document.getElementById("home_upload_pct");
+    const fillEl = document.getElementById("home_upload_fill");
+    const etaEl = document.getElementById("home_upload_eta");
+    const trackEl = box?.querySelector('[role="progressbar"]');
+
+    if (box) box.hidden = false;
+    if (statusEl) {
+      statusEl.textContent = `Reading ${file.name} locally before opening Studio...`;
+    }
+    const updateBar = (info) => {
+      const pct = Math.max(2, Math.min(100, Number(info.pct || 0)));
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (fillEl) fillEl.style.width = `${pct}%`;
+      if (trackEl) trackEl.setAttribute("aria-valuenow", String(Math.round(pct)));
+      if (stageEl) {
+        stageEl.textContent =
+          info.phase === "staging"
+            ? `Opening ${file.name} in Studio...`
+            : `Reading ${file.name}...`;
+      }
+      if (etaEl && info.startedAt) {
+        const elapsed = Math.max(0.05, (performance.now() - info.startedAt) / 1000);
+        const ratio = Math.max(0.04, pct / 100);
+        const estTotal = Math.max(elapsed + 0.2, elapsed / ratio);
+        const left = Math.max(0.0, estTotal - elapsed);
+        etaEl.textContent = `Elapsed ${elapsed.toFixed(1)}s \u00b7 Expected ~${estTotal.toFixed(1)}s \u00b7 ~${left.toFixed(1)}s left`;
+      }
+    };
+
+    try {
+      if (window.__astroFiles && typeof window.__astroFiles.stageUpload === "function") {
+        await window.__astroFiles.stageUpload(file, updateBar);
+        window.location.href = "/studio?upload=1";
+        return;
+      }
+      throw new Error("Local file staging unavailable in this browser.");
+    } catch (err) {
+      if (box) box.hidden = true;
+      if (statusEl) {
+        statusEl.textContent = `Could not stage ${file.name}: ${
+          err && err.message ? err.message : String(err)
+        }`;
+      }
+    }
+  }
+
   function initWipe() {
     const stage = document.getElementById("wipe_stage");
     const beforeWrap = document.getElementById("wipe_before_wrap");
@@ -305,30 +471,87 @@
     const captionEl = document.getElementById("target_caption");
     const openLink = document.getElementById("open_target_link");
     const beforePill = document.getElementById("wipe_before_pill");
+    const raEl = document.getElementById("atlas_ra");
+    const decEl = document.getElementById("atlas_dec");
+    const plateEl = document.getElementById("atlas_plate");
+    const readoutEl = document.getElementById("wipe_readout");
+    const histLabelEl = document.getElementById("hist_label");
+    const histMedEl = document.getElementById("hist_med");
+    const histR = document.getElementById("hist_r");
+    const histG = document.getElementById("hist_g");
+    const histB = document.getElementById("hist_b");
+    const dropOverlay = document.getElementById("hero_drop_overlay");
     if (!stage || !beforeWrap || !divider) return;
 
     let currentTarget = "rho";
     let beforeMode = "raw";
     let pct = 50;
 
+    const modeButtons = Array.from(document.querySelectorAll(".mode-pill"));
+    const targetButtons = Array.from(document.querySelectorAll(".target-tab"));
+    const quickPosButtons = Array.from(document.querySelectorAll(".quick-pos-btn"));
+
+    const syncModeAvailability = (meta) => {
+      modeButtons.forEach((btn) => {
+        const mode = btn.getAttribute("data-before-mode") || "raw";
+        const available = Boolean(meta[mode]);
+        btn.disabled = !available;
+        if (!available && mode === beforeMode) {
+          beforeMode = "raw";
+        }
+      });
+    };
+
     const refreshImgs = () => {
       const meta = TARGETS[currentTarget];
       if (!meta) return;
-      if (beforeImg) beforeImg.src = beforeMode === "raw" ? meta.raw : meta.stf;
+      syncModeAvailability(meta);
+      const lMeta = LAYER_META[beforeMode] || LAYER_META.raw;
+      const src = meta[beforeMode] || meta.raw;
+
+      if (beforeImg) {
+        beforeImg.src = src;
+        beforeImg.alt = lMeta.alt;
+      }
       if (afterImg) afterImg.src = meta.after;
       if (captionEl) captionEl.textContent = meta.caption;
       if (openLink) openLink.href = meta.href;
-      if (beforePill) {
-        beforePill.textContent =
-          beforeMode === "raw" ? "00 \u00b7 Raw Camera" : "03 \u00b7 Preview";
-      }
+      if (beforePill) beforePill.textContent = lMeta.pill;
+      if (raEl) raEl.textContent = meta.ra;
+      if (decEl) decEl.textContent = meta.dec;
+      if (plateEl) plateEl.textContent = meta.plate;
+      if (histLabelEl) histLabelEl.textContent = lMeta.hist;
+      if (histMedEl) histMedEl.textContent = lMeta.med;
+      if (histR) histR.setAttribute("d", lMeta.r);
+      if (histG) histG.setAttribute("d", lMeta.g);
+      if (histB) histB.setAttribute("d", lMeta.b);
+
+      modeButtons.forEach((btn) => {
+        const active = (btn.getAttribute("data-before-mode") || "") === beforeMode;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
+      targetButtons.forEach((btn) => {
+        const active = (btn.getAttribute("data-target") || "") === currentTarget;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+      });
     };
 
     const setWipe = (next) => {
       pct = Math.max(5, Math.min(95, next));
+      const rounded = Math.round(pct);
       beforeWrap.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
       divider.style.left = `${pct}%`;
-      divider.setAttribute("aria-valuenow", String(Math.round(pct)));
+      divider.setAttribute("aria-valuenow", String(rounded));
+      if (readoutEl) {
+        readoutEl.textContent = `WIPE ${rounded}% \u00b7 DROP FITS / RAW HERE`;
+      }
+      quickPosButtons.forEach((btn) => {
+        const targetPos = Number(btn.getAttribute("data-wipe-pos") || 50);
+        const active = Math.abs(targetPos - rounded) <= 5;
+        btn.classList.toggle("is-active", active);
+      });
     };
 
     let dragging = false;
@@ -339,6 +562,7 @@
     };
 
     stage.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("#hero_drop_overlay")) return;
       dragging = true;
       stage.setPointerCapture?.(e.pointerId);
       updateFromClientX(e.clientX);
@@ -353,34 +577,191 @@
     stage.addEventListener("pointercancel", endDrag);
 
     divider.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowLeft") setWipe(pct - 5);
-      if (e.key === "ArrowRight") setWipe(pct + 5);
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setWipe(pct - 5);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setWipe(pct + 5);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        setWipe(8);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        setWipe(92);
+      }
     });
 
-    document.querySelectorAll(".target-tab").forEach((btn) => {
+    quickPosButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setWipe(Number(btn.getAttribute("data-wipe-pos") || 50));
+      });
+    });
+
+    targetButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-target");
         if (!key || !TARGETS[key]) return;
         currentTarget = key;
-        document.querySelectorAll(".target-tab").forEach((b) => b.classList.remove("is-active"));
-        btn.classList.add("is-active");
         refreshImgs();
       });
     });
 
-    document.querySelectorAll(".mode-pill").forEach((btn) => {
+    modeButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (btn.disabled) return;
         const mode = btn.getAttribute("data-before-mode");
-        if (mode !== "raw" && mode !== "stf") return;
+        if (!mode || !LAYER_META[mode]) return;
         beforeMode = mode;
-        document.querySelectorAll(".mode-pill").forEach((b) => b.classList.remove("is-active"));
-        btn.classList.add("is-active");
         refreshImgs();
       });
     });
+
+    // Drag-and-drop directly onto hero wipe stage.
+    if (dropOverlay) {
+      let dragDepth = 0;
+      stage.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dragDepth += 1;
+        dropOverlay.hidden = false;
+      });
+      stage.addEventListener("dragover", (e) => {
+        e.preventDefault();
+      });
+      stage.addEventListener("dragleave", () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) dropOverlay.hidden = true;
+      });
+      stage.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        dropOverlay.hidden = true;
+        const file = e.dataTransfer?.files?.[0];
+        if (file) stageSelectedFile(file);
+      });
+    }
 
     refreshImgs();
     setWipe(50);
+  }
+
+  function initBortleSelector() {
+    const cards = Array.from(document.querySelectorAll("[data-sky-choice]"));
+    if (!cards.length) return;
+    const titleEl = document.getElementById("sky_rec_title");
+    const detailEl = document.getElementById("sky_rec_detail");
+    const linkEl = document.getElementById("sky_rec_link");
+
+    const PRESETS = {
+      dark: {
+        title: "Dark-Sky Broadband Preset",
+        detail: "\u2014 Gentle RBF + natural star color + deeper shadow floor",
+        href: "/studio?target=rho&preset=balanced&mode=beginner",
+        cta: "Launch Dark-Sky Preset \u2192",
+      },
+      suburban: {
+        title: "Balanced Deep-Sky Preset",
+        detail: "\u2014 RBF sky flatten + Starless fork + SCNR 0.65",
+        href: "/studio?target=rho&preset=balanced&mode=beginner",
+        cta: "Launch Suburban Preset \u2192",
+      },
+      city: {
+        title: "City / Light Pollution Preset",
+        detail: "\u2014 Two-pass Vignette+Glow + Pollution Map + 6-scale chroma NR",
+        href: "/studio?target=m31&preset=city_lp&mode=beginner",
+        cta: "Launch City LP Preset \u2192",
+      },
+    };
+
+    cards.forEach((card) => {
+      card.addEventListener("click", () => {
+        const key = card.getAttribute("data-sky-choice") || "suburban";
+        const meta = PRESETS[key] || PRESETS.suburban;
+        cards.forEach((c) => {
+          const active = c === card;
+          c.classList.toggle("is-active", active);
+          c.setAttribute("aria-pressed", String(active));
+        });
+        if (titleEl) titleEl.textContent = meta.title;
+        if (detailEl) detailEl.textContent = meta.detail;
+        if (linkEl) {
+          linkEl.href = meta.href;
+          linkEl.textContent = meta.cta;
+        }
+      });
+    });
+  }
+
+  function initModePreview() {
+    const buttons = Array.from(document.querySelectorAll("[data-mode-choice]"));
+    if (!buttons.length) return;
+    const headingEl = document.getElementById("mode_heading");
+    const tagEl = document.getElementById("mode_tag");
+    const bulletsEl = document.getElementById("mode_bullets");
+    const ctaEl = document.getElementById("mode_cta");
+
+    const MODES = {
+      beginner: {
+        heading: "Guided Darkroom \u2014 Zero Jargon",
+        tag: "AUTO MATCH",
+        bullets: [
+          "One-click Auto Match adapts to your actual sky noise and horizon glare",
+          "Plain-English sliders: Sky Brightness, Noise, Core Protection, and Color",
+          "Visual guides showing what to aim for at each stage",
+        ],
+        cta: "Launch Beginner Mode \u2192",
+        href: "/studio?mode=beginner&target=rho",
+      },
+      advanced: {
+        heading: "Full 17-Step Linear & Starless DAG",
+        tag: "STEPS 01\u201317",
+        bullets: [
+          "Thin-Plate RBF background extraction with live Pollution & Signal Map",
+          "Star PSF fitting, Starless DAG fork, RL Deconvolution, and GHS stretch",
+          "6-scale CIELAB chroma cleanup, SCNR, spline curves, Undo & History",
+        ],
+        cta: "Launch Full Pipeline \u2192",
+        href: "/studio?mode=advanced&target=rho",
+      },
+    };
+
+    const render = (key) => {
+      const m = MODES[key] || MODES.beginner;
+      if (headingEl) headingEl.textContent = m.heading;
+      if (tagEl) tagEl.textContent = m.tag;
+      if (ctaEl) {
+        ctaEl.textContent = m.cta;
+        ctaEl.href = m.href;
+      }
+      if (bulletsEl) {
+        bulletsEl.innerHTML = "";
+        m.bullets.forEach((text) => {
+          const li = document.createElement("li");
+          const dash = document.createElement("span");
+          dash.className = "mode-bullet-dash";
+          dash.setAttribute("aria-hidden", "true");
+          dash.textContent = "\u2014";
+          const span = document.createElement("span");
+          span.textContent = text;
+          li.appendChild(dash);
+          li.appendChild(span);
+          bulletsEl.appendChild(li);
+        });
+      }
+      buttons.forEach((b) => {
+        const active = b.getAttribute("data-mode-choice") === key;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+    };
+
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        render(btn.getAttribute("data-mode-choice") || "beginner");
+      });
+    });
+
+    render("beginner");
   }
 
   function initStepExplorer() {
@@ -402,12 +783,26 @@
     const tryLink = document.getElementById("step_try_link");
     const prevBtn = document.getElementById("step_prev_btn");
     const nextBtn = document.getElementById("step_next_btn");
+    const chapterPills = Array.from(document.querySelectorAll(".chapter-pill"));
+
+    const chapterForStep = (idx) => {
+      if (idx <= 4) return 0;
+      if (idx <= 7) return 1;
+      if (idx <= 13) return 2;
+      return 3;
+    };
 
     const selectStep = (idx) => {
       activeIdx = Math.max(0, Math.min(STEPS_0_17.length - 1, idx));
       const meta = STEPS_0_17[activeIdx];
       rail.querySelectorAll(".step-num-btn").forEach((btn) => {
-        btn.classList.toggle("is-active", Number(btn.getAttribute("data-step")) === activeIdx);
+        const active = Number(btn.getAttribute("data-step")) === activeIdx;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+      });
+      const ch = chapterForStep(activeIdx);
+      chapterPills.forEach((pill) => {
+        pill.classList.toggle("is-active", Number(pill.getAttribute("data-ch")) === ch);
       });
       if (imgEl) imgEl.src = meta.img;
       if (tagEl) tagEl.textContent = meta.branch;
@@ -460,12 +855,6 @@
   function initHomeUploadHandoff() {
     const btn = document.getElementById("home_upload_btn");
     const input = document.getElementById("home_upload_input");
-    const statusEl = document.getElementById("home_upload_status");
-    const box = document.getElementById("home_upload_progress");
-    const stageEl = document.getElementById("home_upload_stage");
-    const pctEl = document.getElementById("home_upload_pct");
-    const fillEl = document.getElementById("home_upload_fill");
-    const etaEl = document.getElementById("home_upload_eta");
     if (!btn || !input) return;
 
     btn.addEventListener("click", () => {
@@ -473,47 +862,9 @@
       input.click();
     });
 
-    input.addEventListener("change", async () => {
+    input.addEventListener("change", () => {
       const file = input.files && input.files[0];
-      if (!file) return;
-      if (box) box.hidden = false;
-      if (statusEl) {
-        statusEl.textContent = `Reading ${file.name} locally before opening Studio...`;
-      }
-      const updateBar = (info) => {
-        const pct = Math.max(2, Math.min(100, Number(info.pct || 0)));
-        if (pctEl) pctEl.textContent = `${pct}%`;
-        if (fillEl) fillEl.style.width = `${pct}%`;
-        if (stageEl) {
-          stageEl.textContent =
-            info.phase === "staging"
-              ? `Opening ${file.name} in Studio...`
-              : `Reading ${file.name}...`;
-        }
-        if (etaEl && info.startedAt) {
-          const elapsed = Math.max(0.05, (performance.now() - info.startedAt) / 1000);
-          const ratio = Math.max(0.04, pct / 100);
-          const estTotal = Math.max(elapsed + 0.2, elapsed / ratio);
-          const left = Math.max(0.0, estTotal - elapsed);
-          etaEl.textContent = `Elapsed ${elapsed.toFixed(1)}s · Expected ~${estTotal.toFixed(1)}s · ~${left.toFixed(1)}s left`;
-        }
-      };
-
-      try {
-        if (window.__astroFiles && typeof window.__astroFiles.stageUpload === "function") {
-          await window.__astroFiles.stageUpload(file, updateBar);
-          window.location.href = "/studio?upload=1";
-          return;
-        }
-        throw new Error("Local file staging unavailable in this browser.");
-      } catch (err) {
-        if (box) box.hidden = true;
-        if (statusEl) {
-          statusEl.textContent = `Could not stage ${file.name}: ${
-            err && err.message ? err.message : String(err)
-          }`;
-        }
-      }
+      if (file) stageSelectedFile(file);
     });
   }
 
@@ -525,6 +876,7 @@
     }
 
     let deferredPrompt = null;
+    let lastTrigger = null;
     const installButtons = Array.from(document.querySelectorAll("[data-install-app]"));
     const modal = document.getElementById("install_modal");
     const closeBtn = document.getElementById("install_modal_close");
@@ -537,6 +889,23 @@
       });
     });
 
+    const openModal = (trigger) => {
+      if (!modal) return;
+      closeMobileMenuFn();
+      lastTrigger = trigger;
+      modal.hidden = false;
+      closeBtn?.focus();
+    };
+
+    const closeModal = () => {
+      if (!modal || modal.hidden) return;
+      modal.hidden = true;
+      if (lastTrigger && typeof lastTrigger.focus === "function") {
+        lastTrigger.focus();
+      }
+      lastTrigger = null;
+    };
+
     installButtons.forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (deferredPrompt) {
@@ -547,16 +916,37 @@
           deferredPrompt = null;
           return;
         }
-        if (modal) modal.hidden = false;
+        openModal(btn);
       });
     });
 
     if (closeBtn && modal) {
-      closeBtn.addEventListener("click", () => {
-        modal.hidden = true;
-      });
+      closeBtn.addEventListener("click", closeModal);
       modal.addEventListener("click", (e) => {
-        if (e.target === modal) modal.hidden = true;
+        if (e.target === modal) closeModal();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (modal.hidden) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeModal();
+          return;
+        }
+        if (e.key === "Tab") {
+          const focusables = Array.from(
+            modal.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+          );
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
       });
     }
   }
@@ -567,9 +957,11 @@
     if (!buttons.length || !cards.length) return;
 
     const applyFilter = (cat) => {
-      buttons.forEach((b) =>
-        b.classList.toggle("is-active", (b.getAttribute("data-issue-cat") || "") === cat),
-      );
+      buttons.forEach((b) => {
+        const active = (b.getAttribute("data-issue-cat") || "") === cat;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
       cards.forEach((card) => {
         const match =
           cat === "all" ||
@@ -595,27 +987,27 @@
         return {
           primary:
             sky === "city"
-              ? "3nm Narrowband Set (Hα + OIII + SII / SHO)"
-              : "5nm–7nm Mono Narrowband (Hα + OIII + SII)",
-          runner: "HaLRGB (Luminance + R/G/B + Hα blend)",
+              ? "3nm Narrowband Set (H\u03b1 + OIII + SII / SHO)"
+              : "5nm\u20137nm Mono Narrowband (H\u03b1 + OIII + SII)",
+          runner: "HaLRGB (Luminance + R/G/B + H\u03b1 blend)",
           why: "Monochrome sensors capture emission lines using 100% of photosites with zero Bayer efficiency loss, cutting cleanly through city light and Moonlight.",
-          avoid: "Broadband CLS/UHC filters — dedicated LRGB or narrowband isolates far better on mono sensors.",
+          avoid: "Broadband CLS/UHC filters \u2014 dedicated LRGB or narrowband isolates far better on mono sensors.",
           steps: "Step 05 RBF Background -> Step 08 Starless Fork -> Step 15 SCNR -> Step 16 Vibrance.",
         };
       }
       if (target === "reflection" || target === "galaxy") {
         return {
           primary: "Mono LRGB Filter Set (Clean Luminance + RGB)",
-          runner: target === "galaxy" ? "LRGB + Optional 7nm Hα for star-forming knots" : "Deep Luminance (L) + RGB",
-          why: "Galaxies, spiral dust lanes, and reflection nebulae emit continuous starlight spectra — a wide Luminance channel captures 3x photon throughput for sharp structure.",
-          avoid: "Pure SHO narrowband — it strips continuum reflection dust and warps natural galaxy core colors.",
+          runner: target === "galaxy" ? "LRGB + Optional 7nm H\u03b1 for star-forming knots" : "Deep Luminance (L) + RGB",
+          why: "Galaxies, spiral dust lanes, and reflection nebulae emit continuous starlight spectra \u2014 a wide Luminance channel captures 3x photon throughput for sharp structure.",
+          avoid: "Pure SHO narrowband \u2014 it strips continuum reflection dust and warps natural galaxy core colors.",
           steps: "Step 05 Thin-Plate RBF -> Step 07 Star White-Reference Calibration -> Step 11 GHS Stretch -> Step 13 CIELAB CLAHE.",
         };
       }
       return {
-        primary: "Mono LRGB + 5nm–7nm Hα Filter",
+        primary: "Mono LRGB + 5nm\u20137nm H\u03b1 Filter",
         runner: "Add OIII 5nm next for bi-color / SHO emission nebulae",
-        why: "LRGB handles galaxies, clusters, and dust under darker nights while Hα unlocks bright emission nebulae even during half-moon.",
+        why: "LRGB handles galaxies, clusters, and dust under darker nights while H\u03b1 unlocks bright emission nebulae even during half-moon.",
         avoid: "Un-parfocal off-brand filters that force large refocus offsets between channels.",
         steps: "Step 05 RBF Background -> Step 07 Color Calibration -> Step 09 Deconvolution -> Step 14 Star Recomposition.",
       };
@@ -625,27 +1017,27 @@
       return {
         primary:
           sky === "city"
-            ? "3nm–5nm Dual-Band Narrowband (Hα 656nm + OIII 501nm)"
-            : "5nm–7nm Dual-Band Narrowband (or Tri-Band with Hβ)",
-        runner: sky === "dark" ? "Unfiltered / UV-IR Cut + Hα-mod DSLR for natural star colors" : "Tri/Quad-Band Multi-Line",
-        why: "Dual-band isolates Hα (656.3nm on red pixels) and OIII (500.7nm on green/blue pixels) simultaneously, rejecting >90% of LED sky glow.",
+            ? "3nm\u20135nm Dual-Band Narrowband (H\u03b1 656nm + OIII 501nm)"
+            : "5nm\u20137nm Dual-Band Narrowband (or Tri-Band with H\u03b2)",
+        runner: sky === "dark" ? "Unfiltered / UV-IR Cut + H\u03b1-mod DSLR for natural star colors" : "Tri/Quad-Band Multi-Line",
+        why: "Dual-band isolates H\u03b1 (656.3nm on red pixels) and OIII (500.7nm on green/blue pixels) simultaneously, rejecting >90% of LED sky glow.",
         avoid:
           sky === "dark"
-            ? "Ultra-narrow 3nm below f/3 optics (use 5–7nm or f/2 pre-shifted to prevent bandpass shift)."
-            : "Broadband CLS filters under white LED streetlights — dual-band gives 4–8x stronger nebula SNR.",
+            ? "Ultra-narrow 3nm below f/3 optics (use 5\u20137nm or f/2 pre-shifted to prevent bandpass shift)."
+            : "Broadband CLS filters under white LED streetlights \u2014 dual-band gives 4\u20138x stronger nebula SNR.",
         steps: "Step 05 RBF Background -> Step 08 Starless Fork -> Step 12 Chroma NR -> Step 14 Star Merge -> Step 15 SCNR.",
       };
     }
 
     if (target === "galaxy" || target === "reflection") {
       return {
-        primary: "UV/IR Cut (Luminance Only — No Color Cast)",
+        primary: "UV/IR Cut (Luminance Only \u2014 No Color Cast)",
         runner:
           sky === "city"
             ? "Short broadband subs + Step 05 RBF Extraction (plus UV/IR Cut)"
             : "Stock DSLR built-in filter / dedicated UV/IR Cut on cooled OSC",
-        why: "Broadband reflection dust (M45, Iris, Rho Ophiuchi) and galaxies radiate across the whole visible spectrum — notch filters block real dust signal and skew hues.",
-        avoid: "Dual-Band or UHC/CLS filters on galaxies or brown dust — they attenuate continuum light severely.",
+        why: "Broadband reflection dust (M45, Iris, Rho Ophiuchi) and galaxies radiate across the whole visible spectrum \u2014 notch filters block real dust signal and skew hues.",
+        avoid: "Dual-Band or UHC/CLS filters on galaxies or brown dust \u2014 they attenuate continuum light severely.",
         steps: "Step 05 Auto-Sample RBF Subtraction -> Step 07 Color Calibration -> Step 11 GHS Stretch -> Step 16 Warm Dust / Blue Reflection Boost.",
       };
     }
@@ -653,11 +1045,11 @@
     return {
       primary:
         sky === "city"
-          ? "UV/IR Cut (Galaxies) + 5nm–7nm Dual-Band Hα/OIII (Nebulae)"
+          ? "UV/IR Cut (Galaxies) + 5nm\u20137nm Dual-Band H\u03b1/OIII (Nebulae)"
           : "UV/IR Cut for Broadband + Optional 7nm Dual-Band for Nebulae",
       runner: "Tri-Band Multi-Line for mixed Milky Way emission fields",
       why: "Two dedicated filters cover 95% of astrophotography: UV/IR Cut keeps natural galaxy and dust colors true, while Dual-Band unlocks emission nebulae from bright skies.",
-      avoid: "Single 'do-everything' CLS light-pollution glass — modern white LED streetlights pass right through CLS orange/blue gaps.",
+      avoid: "Single 'do-everything' CLS light-pollution glass \u2014 modern white LED streetlights pass right through CLS orange/blue gaps.",
       steps: "Step 03 Unlinked STF Inspect -> Step 05 Background Extraction -> Step 07 Color Balance -> Step 17 Spline Curves.",
     };
   }
@@ -699,10 +1091,11 @@
         const val = btn.getAttribute("data-adv-val");
         if (!group || !val) return;
         state[group] = val;
-        shell
-          .querySelectorAll(`.adv-pill[data-adv-group="${group}"]`)
-          .forEach((b) => b.classList.remove("is-active"));
-        btn.classList.add("is-active");
+        shell.querySelectorAll(`.adv-pill[data-adv-group="${group}"]`).forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("is-active", active);
+          b.setAttribute("aria-pressed", String(active));
+        });
         render();
       });
     });
@@ -718,8 +1111,11 @@
     buttons.forEach((btn) => {
       btn.addEventListener("click", () => {
         const filter = btn.getAttribute("data-filter") || "all";
-        buttons.forEach((b) => b.classList.remove("is-active"));
-        btn.classList.add("is-active");
+        buttons.forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("is-active", active);
+          b.setAttribute("aria-pressed", String(active));
+        });
         cards.forEach((card) => {
           const match = filter === "all" || card.getAttribute("data-cat") === filter;
           card.classList.toggle("is-hidden", !match);
@@ -728,11 +1124,85 @@
     });
   }
 
+  function initGlossaryFilter() {
+    const input = document.getElementById("glossary_filter");
+    const clearBtn = document.getElementById("glossary_clear");
+    const countEl = document.getElementById("glossary_count");
+    const emptyEl = document.getElementById("glossary_empty");
+    const cards = Array.from(document.querySelectorAll(".glossary-card"));
+    if (!input || !cards.length) return;
+
+    const total = cards.length;
+    const apply = () => {
+      const q = (input.value || "").trim().toLowerCase();
+      let shown = 0;
+      cards.forEach((card) => {
+        const hay = `${card.getAttribute("data-term") || ""} ${card.textContent || ""}`.toLowerCase();
+        const hidden = Boolean(q) && hay.indexOf(q) === -1;
+        card.classList.toggle("is-hidden", hidden);
+        if (!hidden) shown += 1;
+      });
+      if (countEl) {
+        countEl.textContent = q
+          ? `Showing ${shown} of ${total} matching terms`
+          : `Showing ${total} of ${total} terms`;
+      }
+      if (clearBtn) clearBtn.hidden = !q;
+      if (emptyEl) emptyEl.hidden = shown > 0;
+    };
+
+    input.addEventListener("input", apply);
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        input.value = "";
+        apply();
+        input.focus();
+      });
+    }
+    apply();
+  }
+
+  function initJumpBarSpy() {
+    const links = Array.from(document.querySelectorAll(".jump-link"));
+    if (!links.length) return;
+    const targets = links
+      .map((a) => ({ link: a, el: document.querySelector(a.getAttribute("href") || "") }))
+      .filter((x) => x.el);
+
+    if (!("IntersectionObserver" in window) || !targets.length) return;
+
+    const setActive = (id) => {
+      links.forEach((a) => {
+        a.classList.toggle("is-active", a.getAttribute("href") === `#${id}`);
+      });
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length) {
+          setActive(visible[0].target.id);
+        }
+      },
+      { rootMargin: "-25% 0px -65% 0px", threshold: 0 },
+    );
+
+    targets.forEach((t) => observer.observe(t.el));
+  }
+
+  initThemeSwitcher();
+  initMobileMenu();
   initWipe();
+  initBortleSelector();
+  initModePreview();
   initStepExplorer();
   initHomeUploadHandoff();
   initPwaInstall();
   initTroubleshootFilters();
   initFilterAdvisor();
   initDatasetFilters();
+  initGlossaryFilter();
+  initJumpBarSpy();
 })();
