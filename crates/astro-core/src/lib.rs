@@ -44,7 +44,9 @@ pub use dag::{
     DagPipelineCache, PipelineParams, StageMetric, StreamingPipelineExport, process_pipeline,
 };
 pub use debayer::{debayer_bilinear, debayer_bilinear_rows, debayer_superpixel_2x2_rows};
-pub use deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
+pub use deconvolution::{
+    DeconvolutionConfig, DeconvolutionResult, deconvolve_rl, deconvolve_rl_with_psf,
+};
 pub use denoise::{
     DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets, denoise_wavelets_with_mask,
 };
@@ -54,8 +56,9 @@ pub use final_adjust::{
     build_combined_curve_lut_rgba,
 };
 pub use ghs::{
-    GhsConfig, apply_ghs, apply_ghs_with_mask, bisect_ghs_stretch_to_target, ghs_scalar,
-    sample_ghs_curve, suggest_auto_ghs, suggest_auto_ghs_with_target,
+    GhsConfig, apply_ghs, apply_ghs_with_mask, bisect_ghs_stretch_to_target,
+    bisect_ghs_stretch_with_noise_cap, ghs_scalar, sample_ghs_curve, suggest_auto_ghs,
+    suggest_auto_ghs_with_target,
 };
 pub use guide::{STEP_GUIDES, StepSoftwareMap, control_hint, step_guide};
 pub use history::{EditHistory, HistoryEntry};
@@ -79,6 +82,7 @@ pub use star_correction::{
 };
 pub use star_recompose::{
     RecomposeBlendMode, RecomposePreview, StarRecomposeConfig, StarRecomposeResult, recompose_stars,
+    recompose_stars_matched, unscreen_images,
 };
 pub use star_removal::{
     StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,

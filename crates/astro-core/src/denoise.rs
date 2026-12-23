@@ -55,12 +55,12 @@ impl Default for DenoiseConfig {
         Self {
             enabled: true,
             engine: DenoiseEngine::ATrousWavelets,
-            strength: 0.55,
-            luma_strength: 0.65,
-            chroma_strength: 0.85,
+            strength: 0.68,
+            luma_strength: 0.85,
+            chroma_strength: 0.90,
             detail_preserve: 0.55,
             chroma_scales: 5,
-            shadow_boost: 0.35,
+            shadow_boost: 0.55,
             pollution_boost: 0.45,
         }
     }
@@ -73,9 +73,13 @@ pub struct DenoiseResult {
     pub noise_after: f32,
 }
 
-const SCALE_SIGMAS_4: &[f32] = &[3.2, 2.2, 1.35, 0.75];
-const SCALE_SIGMAS_5: &[f32] = &[3.2, 2.2, 1.45, 0.95, 0.60];
-const SCALE_SIGMAS_6: &[f32] = &[3.2, 2.2, 1.45, 1.00, 0.72, 0.50];
+pub(crate) const B3_NOISE_FACTORS: [f32; 6] = [
+    0.890_796, 0.200_664, 0.085_507, 0.041_217, 0.020_425, 0.010_185,
+];
+
+const SCALE_SIGMAS_4: &[f32] = &[3.8, 2.6, 1.8, 1.1];
+const SCALE_SIGMAS_5: &[f32] = &[3.8, 2.6, 1.8, 1.2, 0.75];
+const SCALE_SIGMAS_6: &[f32] = &[3.8, 2.6, 1.8, 1.2, 0.85, 0.60];
 
 pub(crate) fn scale_sigmas_for_count(scales: u8, w: usize, h: usize) -> &'static [f32] {
     let min_dim = w.min(h);
@@ -120,6 +124,7 @@ pub fn denoise_wavelets_with_mask(
     let (y_in, u_in, v_in) = rgb_to_yuv_linear(img);
     let y_w0 = detail_scale0(&y_in, w, h);
     let noise_before = strided_mad(&y_w0, 16_384);
+    let noise_sigma = (noise_before / B3_NOISE_FACTORS[0]).max(1e-6);
 
     // Smooth guide luminance prevents isolated bright noise spikes in dust lanes from dodging smoothing.
     let mut tmp = vec![0.0_f32; n];
@@ -127,6 +132,7 @@ pub fn denoise_wavelets_with_mask(
     convolve_b3_separable(&y_in, &mut tmp, &mut y_guide, w, h, 4);
 
     let sky_y_med = strided_median(&y_guide, 16_384);
+    let sky_floor = sky_y_med.max(noise_sigma * 2.0).max(1e-5);
     let strength = cfg.strength.clamp(0.0, 1.0);
     let luma_gain = cfg.luma_strength.clamp(0.0, 1.5);
     let chroma_gain = cfg.chroma_strength.clamp(0.0, 1.5);
@@ -146,13 +152,14 @@ pub fn denoise_wavelets_with_mask(
         for x in 0..w {
             let i = row + x;
             let ex = (y_guide[i] - sky_y_med).max(0.0);
-            let hi = smoothstep(noise_before * 2.5, (noise_before * 9.0).max(0.03), ex);
-            let dark_t = 1.0 - smoothstep(0.0, (noise_before * 3.0).max(0.015), ex);
+            let hi = smoothstep(noise_sigma * 2.5, (noise_sigma * 9.0).max(1e-4), ex);
+            let dark_t = 1.0 - smoothstep(0.0, (noise_sigma * 3.0).max(1e-4), ex);
             let p_score = active_mask
                 .map(|m| m.sample_score(x as f32 * inv_w, ny))
                 .unwrap_or(0.0);
             let shadow_mult = 1.0 + shadow_boost * 0.85 * dark_t + poll_boost * 0.45 * p_score;
-            let lw = (shadow_mult * (1.0 - detail_preserve * 0.80 * hi)).max(0.15);
+            let poisson = (1.0 + (ex / sky_floor).min(3.0) * 0.25).sqrt();
+            let lw = (shadow_mult * poisson * (1.0 - detail_preserve * 0.80 * hi)).max(0.15);
             let cw = (1.0 + shadow_boost * 0.70 * dark_t + poll_boost * 0.90 * p_score).min(2.35);
             luma_weights.push(lw);
             chroma_weights.push(cw);
@@ -160,9 +167,33 @@ pub fn denoise_wavelets_with_mask(
     }
 
     let chroma_sigmas = scale_sigmas_for_count(cfg.chroma_scales, w, h);
-    let y_out = denoise_plane_atrous(&y_in, w, h, strength * luma_gain, &luma_weights, SCALE_SIGMAS_4);
-    let u_out = denoise_plane_atrous(&u_in, w, h, strength * chroma_gain, &chroma_weights, chroma_sigmas);
-    let v_out = denoise_plane_atrous(&v_in, w, h, strength * chroma_gain, &chroma_weights, chroma_sigmas);
+    let y_out = denoise_plane_atrous(
+        &y_in,
+        w,
+        h,
+        strength * luma_gain,
+        &luma_weights,
+        SCALE_SIGMAS_4,
+        true,
+    );
+    let u_out = denoise_plane_atrous(
+        &u_in,
+        w,
+        h,
+        strength * chroma_gain,
+        &chroma_weights,
+        chroma_sigmas,
+        false,
+    );
+    let v_out = denoise_plane_atrous(
+        &v_in,
+        w,
+        h,
+        strength * chroma_gain,
+        &chroma_weights,
+        chroma_sigmas,
+        false,
+    );
 
     let noise_after = strided_mad(&detail_scale0(&y_out, w, h), 16_384);
     let image = yuv_linear_to_rgb(img, &y_out, &u_out, &v_out);
@@ -181,6 +212,7 @@ pub(crate) fn denoise_plane_atrous(
     gain: f32,
     weight_map: &[f32],
     scale_sigmas: &[f32],
+    white_noise_scaling: bool,
 ) -> Vec<f32> {
     let n = plane.len();
     if gain <= 1e-5 {
@@ -192,6 +224,7 @@ pub(crate) fn denoise_plane_atrous(
     let mut smoothed = vec![0.0_f32; n];
     let mut detail = vec![0.0_f32; n];
     let mut kept_details = vec![0.0_f32; n];
+    let mut sigma_0 = 0.0_f32;
 
     for (scale, &k_sigma) in scale_sigmas.iter().enumerate() {
         let stride = 1_usize << scale;
@@ -200,7 +233,15 @@ pub(crate) fn denoise_plane_atrous(
         for i in 0..n {
             detail[i] = current[i] - smoothed[i];
         }
-        let sigma = strided_mad(&detail, 16_384);
+        if scale == 0 {
+            sigma_0 = strided_mad(&detail, 16_384) / B3_NOISE_FACTORS[0];
+        }
+        let expected = sigma_0 * B3_NOISE_FACTORS[scale.min(5)];
+        let sigma = if white_noise_scaling {
+            expected
+        } else {
+            expected.max(strided_mad(&detail, 16_384))
+        };
         let thr = sigma * k_sigma * gain;
 
         for i in 0..n {

@@ -86,7 +86,7 @@ pub fn draw_ghs_histogram(
     if (response.dragged() || response.clicked())
         && let Some(pos) = response.interact_pointer_pos()
     {
-        let next_sp = ((pos.x - inner.left()) / inner.width().max(1.0)).clamp(0.001, 0.999);
+        let next_sp = ((pos.x - inner.left()) / inner.width().max(1.0)).clamp(1e-5, 0.999);
         if (next_sp - ghs.symmetry_point).abs() > 1e-4 {
             ghs.symmetry_point = next_sp;
             ghs.shadow_protection = ghs.shadow_protection.min(next_sp);

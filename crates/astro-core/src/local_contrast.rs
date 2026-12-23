@@ -101,6 +101,36 @@ pub fn apply_local_contrast_masked(
         None
     };
 
+    let mut tmp = vec![0.0_f32; n];
+    let mut blur2 = vec![0.0_f32; n];
+    let mut l_blur = vec![0.0_f32; n];
+    convolve_b3_separable(&l_in, &mut tmp, &mut blur2, w, h, 2);
+    convolve_b3_separable(&blur2, &mut tmp, &mut l_blur, w, h, 4);
+
+    let mut d0 = Vec::with_capacity(n);
+    convolve_b3_separable(&l_in, &mut tmp, &mut blur2, w, h, 1);
+    for i in 0..n {
+        d0.push(l_in[i] - blur2[i]);
+    }
+    let sigma_l = strided_mad(&d0, 16_384) / 0.890_796;
+
+    let stride = (n / 16_384).max(1);
+    let mut non_dead: Vec<f32> = (0..n)
+        .step_by(stride)
+        .map(|i| l_blur[i])
+        .filter(|&v| v > 0.5)
+        .collect();
+    let sky_l = if !non_dead.is_empty() {
+        let idx = (non_dead.len() / 5).min(non_dead.len() - 1);
+        let (_, v, _) = non_dead.select_nth_unstable_by(idx, f32::total_cmp);
+        *v
+    } else {
+        0.0
+    };
+    let noise_t = smoothstep(0.15, 0.55, sigma_l);
+    let guard_lo = (4.0 + noise_t * (sky_l + 2.0 * sigma_l - 4.0)).max(4.0);
+    let guard_hi = (16.0 + noise_t * (sky_l + (6.5 * sigma_l).max(6.0) - 16.0)).max(guard_lo + 4.0);
+
     let amount = cfg.amount.clamp(0.0, 1.0);
     let mut r_out = Vec::with_capacity(n);
     let mut g_out = Vec::with_capacity(n);
@@ -109,7 +139,7 @@ pub fn apply_local_contrast_masked(
 
     for (i, mut lab) in labs.into_iter().enumerate() {
         let lin = lab[0];
-        let shadow_guard = smoothstep(4.0, 16.0, lin);
+        let shadow_guard = smoothstep(guard_lo, guard_hi, l_blur[i]);
         let hi_guard = 1.0 - 0.55 * smoothstep(82.0, 99.0, lin);
         let star_guard = star_mask.as_ref().map(|m| 1.0 - 0.90 * m[i]).unwrap_or(1.0);
         let l_new =
@@ -151,17 +181,18 @@ fn build_dog_star_mask(l_star: &[f32], w: usize, h: usize) -> Vec<f32> {
     let mut blur = vec![0.0_f32; n];
     convolve_b3_separable(l_star, &mut tmp, &mut blur, w, h, 2);
 
-    let mut ex = Vec::with_capacity(n);
+    let mut diff = Vec::with_capacity(n);
     for i in 0..n {
-        ex.push((l_star[i] - blur[i]).max(0.0));
+        diff.push(l_star[i] - blur[i]);
     }
-    let mad = strided_mad(&ex, 16_384).max(0.20);
+    let mad = strided_mad(&diff, 16_384).max(0.20);
     let lo = mad * 3.5;
     let hi = mad * 7.5;
     let mut seed = vec![0.0_f32; n];
     for i in 0..n {
-        if ex[i] > lo {
-            seed[i] = smoothstep(lo, hi, ex[i]);
+        let ex = diff[i];
+        if ex > lo {
+            seed[i] = smoothstep(lo, hi, ex);
         }
     }
 
@@ -236,12 +267,16 @@ fn clahe_l_star(
             let tx1 = (tx0 + 1).min(tiles_x - 1);
             let wx = (fx - tx0 as f32).clamp(0.0, 1.0);
 
-            let bin = ((l_in[row + x] / 100.0).clamp(0.0, 1.0) * 255.0).round() as usize;
-            let bin = bin.min(255);
-            let v00 = luts[ty0 * tiles_x + tx0][bin];
-            let v10 = luts[ty0 * tiles_x + tx1][bin];
-            let v01 = luts[ty1 * tiles_x + tx0][bin];
-            let v11 = luts[ty1 * tiles_x + tx1][bin];
+            let pos = (l_in[row + x] / 100.0).clamp(0.0, 1.0) * 255.0;
+            let b0 = (pos.floor() as usize).min(255);
+            let b1 = (b0 + 1).min(255);
+            let f = pos - b0 as f32;
+
+            let interp_lut = |lut: &[f32; 256]| lut[b0] + f * (lut[b1] - lut[b0]);
+            let v00 = interp_lut(&luts[ty0 * tiles_x + tx0]);
+            let v10 = interp_lut(&luts[ty0 * tiles_x + tx1]);
+            let v01 = interp_lut(&luts[ty1 * tiles_x + tx0]);
+            let v11 = interp_lut(&luts[ty1 * tiles_x + tx1]);
             let top = v00 + wx * (v10 - v00);
             let bot = v01 + wx * (v11 - v01);
             out[row + x] = top + wy * (bot - top);
@@ -273,8 +308,10 @@ fn clipped_cdf(hist: &mut [u32; 256], count: u32, limit: f32) -> [f32; 256] {
     let inv = 100.0 / count as f32;
     for i in 0..256 {
         cdf += hist[i];
-        lut[i] = (cdf as f32 * inv).clamp(0.0, 100.0);
+        lut[i] = ((cdf as f32 - 0.5 * hist[i] as f32) * inv).clamp(0.0, 100.0);
     }
+    lut[0] = 0.0;
+    lut[255] = 100.0;
     lut
 }
 

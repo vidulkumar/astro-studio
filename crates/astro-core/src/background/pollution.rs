@@ -104,7 +104,7 @@ pub fn build_pollution_mask(img: &AstroImage, center_protect: f32) -> PollutionM
     }
 
     let global_med = median_in_place(&mut valid_lumas.clone());
-    let mad_med = median_in_place(&mut valid_mads).max(0.0008);
+    let mad_med = median_in_place(&mut valid_mads).max(1e-5);
 
     // Cleanest 15% sky cells define baseline neutral-sky brightness and R/G, B/G chromaticity.
     let mut ranked: Vec<usize> = cells
@@ -134,9 +134,10 @@ pub fn build_pollution_mask(img: &AstroImage, center_protect: f32) -> PollutionM
     let g0 = median_in_place(&mut base_gs);
     let b0 = median_in_place(&mut base_bs);
     let l0 = rec709_luma([r0, g0, b0]);
-    let rg0 = r0 / g0.max(0.008);
-    let bg0 = b0 / g0.max(0.008);
-    let bright_norm = (l0 * 0.65 + mad_med * 4.0).max(0.015);
+    let g_floor = (l0 * 0.2).max(1e-4);
+    let rg0 = r0 / g0.max(g_floor);
+    let bg0 = b0 / g0.max(g_floor);
+    let bright_norm = (l0 * 0.65 + mad_med * 4.0).max(1e-4);
     let protect_r = center_protect.clamp(0.0, 0.55);
 
     let mut raw_scores = vec![0.0_f32; CELL_COLS * CELL_ROWS];
@@ -161,8 +162,8 @@ pub fn build_pollution_mask(img: &AstroImage, center_protect: f32) -> PollutionM
         raw_prot[i] = prot;
 
         let bright_ex = ((c.luma - l0) / bright_norm).max(0.0);
-        let rg = c.rgb[0] / c.rgb[1].max(0.008);
-        let bg = c.rgb[2] / c.rgb[1].max(0.008);
+        let rg = c.rgb[0] / c.rgb[1].max(g_floor);
+        let bg = c.rgb[2] / c.rgb[1].max(g_floor);
         let chroma_dev = ((rg - rg0).abs() + (bg - bg0).abs() - 0.08).max(0.0);
         let edge_prior = 0.72 + 0.58 * smoothstep(0.18, 0.52, dist);
         let smooth_factor = 1.0 - 0.85 * prot;

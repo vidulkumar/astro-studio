@@ -151,15 +151,15 @@ async function verifyDesktopPhase4Studio() {
       `expected Steps 12..15 cards visible on 14-step filmstrip, got meanL=${rightStrip.meanL.toFixed(1)}`,
     );
 
-    // Step 8: Star Removal (Starless Branch)
-    await selectDesktopStep(page, 8);
+    // Step 9: Star Removal (Starless Branch)
+    await selectDesktopStep(page, 9);
     await page.waitForTimeout(250);
     const shotStep7 = await page.screenshot();
     saveShot(OUT_DIR, "p4_04_step7_starless.png", shotStep7);
     const s7 = cropStats(shotStep7, 280, 115, 1100, 675);
     const diff7vs3 = cropMeanAbsDiff(shotStudio14, shotStep7, 280, 115, 1100, 675);
-    console.log("Step 8 Starless:", s7, "diff vs Step 3:", diff7vs3.toFixed(2));
-    assert(s7.meanL > 28 && diff7vs3 > 1.5, "expected visible Step 8 starless separation");
+    console.log("Step 9 Starless:", s7, "diff vs Step 3:", diff7vs3.toFixed(2));
+    assert(s7.meanL > 28 && diff7vs3 > 1.5, "expected visible Step 9 starless separation");
 
     // Step 10: 6-Scale À Trous Wavelet Denoise (Starless)
     await selectDesktopStep(page, 10);

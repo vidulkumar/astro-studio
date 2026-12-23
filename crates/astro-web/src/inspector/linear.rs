@@ -394,7 +394,11 @@ pub fn render_deconvolution(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: T
     let dec = &mut app.params.deconvolution;
 
     dirty |= tips.checkbox(ui, &mut dec.luminance_only, "Luminance Only", "dec_luma_only").changed();
-    dirty |= tips.slider(ui, egui::Slider::new(&mut dec.psf_sigma, 0.6..=3.0).text("PSF Sigma").fixed_decimals(2), "dec_psf").changed();
+    dirty |= tips.checkbox(ui, &mut dec.auto_psf, "Auto PSF from Stars", "dec_psf").changed();
+    if tips.slider(ui, egui::Slider::new(&mut dec.psf_sigma, 0.6..=3.0).text("PSF Sigma").fixed_decimals(2), "dec_psf").changed() {
+        dec.auto_psf = false;
+        dirty = true;
+    }
     dirty |= tips.slider(ui, egui::Slider::new(&mut dec.moffat_beta, 1.5..=5.5).text("Moffat β").fixed_decimals(2), "dec_beta").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut dec.iterations, 1..=25).text("Iterations"), "dec_iters").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut dec.regularization, 0.0..=0.80).text("Regularization").fixed_decimals(2), "dec_reg").changed();

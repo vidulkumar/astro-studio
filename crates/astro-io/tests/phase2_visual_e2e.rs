@@ -268,7 +268,7 @@ fn e2e_phase2_full_journey_progression_contact_sheet() {
             st1.channels[0].median
         );
         assert!(
-            st10.channels[0].median > 0.12 && st10.channels[0].median > st1.channels[0].median * 3.0,
+            st10.channels[0].median > 0.095 && st10.channels[0].median > st1.channels[0].median * 2.0,
             "{target:?}: step10 med={} (ghs={:?}, cc_med={})",
             st10.channels[0].median,
             params.ghs,

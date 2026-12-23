@@ -1,4 +1,4 @@
-//! Step 7: Tiled Morphological/Hann-Feathered Star Removal & Linear DAG Fork.
+//! Step 9: Multi-Scale DoG Star Removal, SOR Harmonic Inpainting & Grain Restoration.
 
 use std::f32::consts::TAU;
 
@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::color_space::rec709_luma;
 use crate::image::AstroImage;
+use crate::stats::strided_mad;
+
+const B3_SCALE0_FACTOR: f32 = 0.890_796;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StarRemovalEngine {
@@ -77,6 +80,22 @@ pub struct StarRemovalResult {
     pub stars_only: AstroImage,
     pub star_pixel_ratio: f32,
     pub tiles_processed: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct StarCandidate {
+    x: usize,
+    y: usize,
+    score: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DetectedStar {
+    x: usize,
+    y: usize,
+    hwhm: f32,
+    r_core: f32,
+    feather: f32,
 }
 
 /// Forks the linear image into `starless` and `stars_only = Orig - Starless` across
@@ -221,140 +240,564 @@ fn process_tile(
         }
     }
 
-    let rad = cfg.star_radius.clamp(3, 24) as usize;
-    let bg_r = morph_open_1d(&r, tw, th, rad);
-    let bg_g = morph_open_1d(&g, tw, th, rad);
-    let bg_b = morph_open_1d(&b, tw, th, rad);
-    let bg_lum = morph_open_1d(&lum, tw, th, rad);
+    // Build multi-scale B3-spline À Trous pyramid (up to 5 blurs when tile fits).
+    let c1 = atrous_blur_b3(&lum, tw, th, 1);
+    let c2 = atrous_blur_b3(&c1, tw, th, 2);
+    let c3 = atrous_blur_b3(&c2, tw, th, 4);
+    let c4 = atrous_blur_b3(&c3, tw, th, 8);
+    let has_c5 = tw.min(th) >= 48;
+    let c5 = has_c5.then(|| atrous_blur_b3(&c4, tw, th, 16));
 
-    let excess: Vec<f32> = (0..tn).map(|i| (lum[i] - bg_lum[i]).max(0.0)).collect();
-    let exc_mad = positive_mad(&excess).max(0.0015);
-    let thresh = (exc_mad * cfg.sensitivity.clamp(1.5, 8.0)).max(0.012);
+    // Estimate true sky noise σ from scale-0 high-pass detail (no fixed absolute floor).
+    let d0: Vec<f32> = (0..tn).map(|i| lum[i] - c1[i]).collect();
+    let sigma = (strided_mad(&d0, 16_384) / B3_SCALE0_FACTOR).max(1e-6);
 
-    // Compactness check prevents broad bright nebula cores from being eroded as stars.
-    let broad_rad = (rad * 2 + 2).min(48);
-    let broad_lum = morph_open_1d(&lum, tw, th, broad_rad);
-    let mut seed_mask = vec![0.0_f32; tn];
-    for i in 0..tn {
-        let local_ex = excess[i];
-        if local_ex > thresh {
-            let core_ratio = local_ex / (lum[i] - broad_lum[i] + 0.012).max(1e-4);
-            let m = ((local_ex - thresh) / (thresh * 1.1)).clamp(0.0, 1.0);
-            let compact = (core_ratio * 1.45).clamp(0.0, 1.0);
-            seed_mask[i] = (m * compact).clamp(0.0, 1.0);
+    let sens = cfg.sensitivity.clamp(1.5, 8.0);
+    let k1 = (sens * 1.45).clamp(2.8, 9.0) * 0.26 * sigma;
+    let k2 = (sens * 1.65).clamp(3.2, 10.0) * 0.13 * sigma;
+    let k3 = (sens * 1.9).clamp(3.8, 12.0) * 0.065 * sigma;
+
+    let dog1: Vec<f32> = (0..tn).map(|i| c1[i] - c3[i]).collect();
+    let dog2: Vec<f32> = (0..tn).map(|i| c2[i] - c4[i]).collect();
+
+    let mut candidates = Vec::new();
+    collect_local_maxima(&dog1, tw, th, k1, 1.0, &mut candidates);
+    collect_local_maxima(&dog2, tw, th, k2, 0.9, &mut candidates);
+    if let Some(ref c5_plane) = c5 {
+        let dog3: Vec<f32> = (0..tn).map(|i| c3[i] - c5_plane[i]).collect();
+        collect_local_maxima(&dog3, tw, th, k3, 0.85, &mut candidates);
+    }
+
+    if candidates.is_empty() {
+        return (r, g, b, vec![0.0_f32; tn]);
+    }
+
+    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+    let r_max = (cfg.star_radius as usize * 5 + 14).clamp(20, 44).min(tw.min(th).saturating_sub(2) / 2);
+    let hwhm_max = (cfg.star_radius as f32 * 1.6 + 3.0).clamp(6.0, 20.0);
+    let halo_scale = 0.85 + 0.55 * cfg.halo_suppression.clamp(0.0, 1.0);
+
+    let mut detected: Vec<DetectedStar> = Vec::new();
+    for cand in candidates {
+        // Quick skip before profile analysis if right on top of an already validated star core.
+        if detected.iter().any(|s| {
+            let dx = cand.x as f32 - s.x as f32;
+            let dy = cand.y as f32 - s.y as f32;
+            let sep = (s.hwhm * 1.5).max(3.0);
+            dx * dx + dy * dy <= sep * sep
+        }) {
+            continue;
         }
-    }
-
-    // Dilate aggressively enough to cover faint exponential star wings without ringing,
-    // keeping only pixels where star-excess above opening actually exists.
-    let halo_r = ((cfg.halo_suppression.clamp(0.0, 1.0) * 5.0).round() as usize).max(2);
-    let dilated = separable_extreme(&seed_mask, tw, th, halo_r, false);
-    let soft_mask = blur_mask_twice(&dilated, tw, th);
-
-    let out_r = inpaint_masked_channel(&r, &bg_r, &soft_mask, tw, th);
-    let out_g = inpaint_masked_channel(&g, &bg_g, &soft_mask, tw, th);
-    let out_b = inpaint_masked_channel(&b, &bg_b, &soft_mask, tw, th);
-    (out_r, out_g, out_b, soft_mask)
-}
-
-fn inpaint_masked_channel(
-    orig: &[f32],
-    bg_ref: &[f32],
-    mask: &[f32],
-    w: usize,
-    h: usize,
-) -> Vec<f32> {
-    let n = orig.len();
-    let mut buf = vec![0.0_f32; n];
-    for i in 0..n {
-        buf[i] = orig[i] + mask[i] * (bg_ref[i] - orig[i]);
-    }
-
-    let mut next = buf.clone();
-    for _ in 0..10 {
-        for y in 1..(h - 1) {
-            let row = y * w;
-            for x in 1..(w - 1) {
-                let i = row + x;
-                let m = mask[i];
-                if m < 0.02 {
-                    next[i] = orig[i];
-                    continue;
-                }
-                let avg4 = 0.25 * (buf[i - 1] + buf[i + 1] + buf[i - w] + buf[i + w]);
-                next[i] = (buf[i] + 0.85 * m * (avg4 - buf[i])).min(orig[i]);
+        if let Some(star) = validate_and_size_star(&lum, tw, th, cand.x, cand.y, r_max, hwhm_max, sens, sigma, halo_scale) {
+            if !detected.iter().any(|s| {
+                let dx = star.x as f32 - s.x as f32;
+                let dy = star.y as f32 - s.y as f32;
+                let sep = (s.hwhm * 1.5).max(3.0);
+                dx * dx + dy * dy <= sep * sep
+            }) {
+                detected.push(star);
             }
         }
-        buf.copy_from_slice(&next);
     }
-    for i in 0..n {
-        buf[i] = orig[i] + mask[i] * (buf[i] - orig[i]);
+
+    if detected.is_empty() {
+        return (r, g, b, vec![0.0_f32; tn]);
     }
-    buf
+
+    // Build single smooth radial mask applied exactly once.
+    let mut mask = vec![0.0_f32; tn];
+    for s in &detected {
+        let r_out = s.r_core + s.feather;
+        let ri = r_out.ceil() as isize;
+        let sx = s.x as isize;
+        let sy = s.y as isize;
+        for dy in -ri..=ri {
+            let y = sy + dy;
+            if y < 0 || y >= th as isize {
+                continue;
+            }
+            for dx in -ri..=ri {
+                let x = sx + dx;
+                if x < 0 || x >= tw as isize {
+                    continue;
+                }
+                let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                if dist >= r_out {
+                    continue;
+                }
+                let m = if dist <= s.r_core {
+                    1.0
+                } else {
+                    1.0 - smoothstep(s.r_core, r_out, dist)
+                };
+                let idx = y as usize * tw + x as usize;
+                if m > mask[idx] {
+                    mask[idx] = m;
+                }
+            }
+        }
+    }
+
+    // Sort largest-to-smallest so annulus plane initialization fills wide halos first.
+    detected.sort_by(|a, b| b.r_core.total_cmp(&a.r_core));
+
+    let masked_indices: Vec<usize> = (0..tn)
+        .filter(|&i| {
+            let x = i % tw;
+            let y = i / tw;
+            mask[i] > 0.05 && x > 0 && x + 1 < tw && y > 0 && y + 1 < th
+        })
+        .collect();
+
+    let out_r = inpaint_channel(&r, &mask, &detected, &masked_indices, tw, th, x0, y0, 0);
+    let out_g = inpaint_channel(&g, &mask, &detected, &masked_indices, tw, th, x0, y0, 1);
+    let out_b = inpaint_channel(&b, &mask, &detected, &masked_indices, tw, th, x0, y0, 2);
+
+    (out_r, out_g, out_b, mask)
 }
 
-fn morph_open_1d(src: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
-    let eroded = separable_extreme(src, w, h, radius, true);
-    separable_extreme(&eroded, w, h, radius, false)
+fn collect_local_maxima(
+    dog: &[f32],
+    w: usize,
+    h: usize,
+    threshold: f32,
+    scale_weight: f32,
+    out: &mut Vec<StarCandidate>,
+) {
+    for y in 0..h {
+        let y0 = y.saturating_sub(1);
+        let y1 = (y + 1).min(h - 1);
+        for x in 0..w {
+            let v = dog[y * w + x];
+            if v <= threshold {
+                continue;
+            }
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(w - 1);
+            let mut is_max = true;
+            'nbr: for ny in y0..=y1 {
+                for nx in x0..=x1 {
+                    if nx == x && ny == y {
+                        continue;
+                    }
+                    let nv = dog[ny * w + nx];
+                    if nv > v || (nv == v && (ny < y || (ny == y && nx < x))) {
+                        is_max = false;
+                        break 'nbr;
+                    }
+                }
+            }
+            if is_max {
+                out.push(StarCandidate {
+                    x,
+                    y,
+                    score: v * scale_weight,
+                });
+            }
+        }
+    }
 }
 
-fn separable_extreme(src: &[f32], w: usize, h: usize, radius: usize, is_min: bool) -> Vec<f32> {
-    let r = radius as isize;
+#[allow(clippy::too_many_arguments)]
+fn validate_and_size_star(
+    lum: &[f32],
+    w: usize,
+    h: usize,
+    cx: usize,
+    cy: usize,
+    r_max: usize,
+    hwhm_max: f32,
+    sens: f32,
+    sigma: f32,
+    halo_scale: f32,
+) -> Option<DetectedStar> {
+    if r_max < 6 {
+        return None;
+    }
+    let mut ring_vals: Vec<Vec<f32>> = (0..=r_max).map(|_| Vec::new()).collect();
+    let ri = r_max as isize;
+    let sx = cx as isize;
+    let sy = cy as isize;
+
+    for dy in -ri..=ri {
+        let y = sy + dy;
+        if y < 0 || y >= h as isize {
+            continue;
+        }
+        for dx in -ri..=ri {
+            let x = sx + dx;
+            if x < 0 || x >= w as isize {
+                continue;
+            }
+            let dist = ((dx * dx + dy * dy) as f32).sqrt();
+            let bin = dist.round() as usize;
+            if bin <= r_max {
+                ring_vals[bin].push(lum[y as usize * w + x as usize]);
+            }
+        }
+    }
+
+    let mut prof = vec![0.0_f32; r_max + 1];
+    let mut has_bin = vec![false; r_max + 1];
+    for r in 0..=r_max {
+        if !ring_vals[r].is_empty() {
+            prof[r] = median_in_place(&mut ring_vals[r]);
+            has_bin[r] = true;
+        }
+    }
+    if !has_bin[0] {
+        return None;
+    }
+
+    // Fill any empty radial bin with nearest valid bin value.
+    for r in 1..=r_max {
+        if !has_bin[r] {
+            prof[r] = prof[r - 1];
+        }
+    }
+
+    // Estimate local sky background from the outer radial bins using median (rejects neighbors).
+    let bg_start = r_max.saturating_sub(5).max(4);
+    let mut bg_samples = Vec::with_capacity(r_max - bg_start + 1);
+    for v in &prof[bg_start..=r_max] {
+        bg_samples.push(*v);
+    }
+    let bg = median_in_place(&mut bg_samples);
+    let peak_val = lum[cy * w + cx].max(prof[0]);
+    let peak_net = peak_val - bg;
+    if peak_net <= sens * sigma {
+        return None;
+    }
+
+    // Measure half-width at half-maximum from the radial median profile.
+    let half = 0.5 * peak_net;
+    let mut hwhm = r_max as f32;
+    let mut prev_r = 0.0_f32;
+    let mut prev_net = peak_net;
+    for (r, &pv) in prof.iter().enumerate().skip(1) {
+        let net = pv - bg;
+        if net <= half {
+            let denom = (prev_net - net).max(1e-6);
+            let frac = ((prev_net - half) / denom).clamp(0.0, 1.0);
+            hwhm = prev_r + frac * (r as f32 - prev_r);
+            break;
+        }
+        prev_r = r as f32;
+        prev_net = net;
+    }
+
+    if hwhm > hwhm_max {
+        return None;
+    }
+
+    // Verify radial profile decays steeply enough to reject compact nebula knots.
+    let r_check = ((hwhm * 2.8).ceil() as usize).clamp(4, r_max);
+    if prof[r_check] - bg > 0.35 * peak_net {
+        return None;
+    }
+
+    let sigma_star = (hwhm / 1.177_41).clamp(0.7, 10.0);
+    let snr = (peak_net / (0.20 * sigma)).max(2.0);
+    let r_gauss = sigma_star * (2.0 * snr.ln()).sqrt();
+    let r_prof_cap = (r_gauss * 1.7 + 2.0).min(r_max as f32);
+
+    let mut r_prof = hwhm;
+    let wing_stop = 0.35 * sigma;
+    let r_start = (hwhm.ceil() as usize).max(1);
+    for r in r_start..=r_max {
+        let rf = r as f32;
+        if rf > r_prof_cap {
+            r_prof = r_prof_cap;
+            break;
+        }
+        if prof[r] - bg <= wing_stop {
+            r_prof = rf;
+            break;
+        }
+        r_prof = rf;
+    }
+
+    let r_core = (r_gauss.max(r_prof) * halo_scale).clamp(2.5, (r_max as f32 + 2.0).min(46.0));
+    let feather = (r_core * 0.25).clamp(1.5, 4.0);
+
+    Some(DetectedStar {
+        x: cx,
+        y: cy,
+        hwhm,
+        r_core,
+        feather,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inpaint_channel(
+    orig: &[f32],
+    mask: &[f32],
+    stars: &[DetectedStar],
+    masked_indices: &[usize],
+    tw: usize,
+    th: usize,
+    x0: usize,
+    y0: usize,
+    ch_idx: u32,
+) -> Vec<f32> {
+    let sigma_ch = estimate_unmasked_sigma(orig, mask, tw, th);
+    let mut bg_fill = orig.to_vec();
+
+    // Initialize each masked star disk with a robust local plane fit (or annulus median).
+    for s in stars {
+        let r_out = s.r_core + s.feather;
+        let ann_in = r_out + 1.0;
+        let ann_out = r_out + 5.0;
+        let ri_ann = ann_out.ceil() as isize;
+        let sx = s.x as isize;
+        let sy = s.y as isize;
+
+        let mut samples = Vec::new();
+        let mut vals = Vec::new();
+        for dy in -ri_ann..=ri_ann {
+            let y = sy + dy;
+            if y < 0 || y >= th as isize {
+                continue;
+            }
+            for dx in -ri_ann..=ri_ann {
+                let x = sx + dx;
+                if x < 0 || x >= tw as isize {
+                    continue;
+                }
+                let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                if dist < ann_in || dist > ann_out {
+                    continue;
+                }
+                let idx = y as usize * tw + x as usize;
+                if mask[idx] < 0.05 {
+                    let v = orig[idx];
+                    samples.push((dx as f32, dy as f32, v));
+                    vals.push(v);
+                }
+            }
+        }
+        if vals.is_empty() {
+            continue;
+        }
+        let ann_min = vals.iter().copied().fold(f32::INFINITY, f32::min);
+        let ann_max = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let ann_med = median_in_place(&mut vals);
+        let plane = (samples.len() >= 6)
+            .then(|| fit_plane_3x3(&samples))
+            .flatten()
+            .unwrap_or((0.0, 0.0, ann_med));
+
+        let clamp_lo = (ann_min - 2.0 * sigma_ch.max(1e-4)).max(0.0);
+        let clamp_hi = (ann_max + 2.0 * sigma_ch.max(1e-4)).min(1.0);
+        let ri_fill = r_out.ceil() as isize;
+        for dy in -ri_fill..=ri_fill {
+            let y = sy + dy;
+            if y < 0 || y >= th as isize {
+                continue;
+            }
+            for dx in -ri_fill..=ri_fill {
+                let x = sx + dx;
+                if x < 0 || x >= tw as isize {
+                    continue;
+                }
+                let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                if dist >= r_out {
+                    continue;
+                }
+                let idx = y as usize * tw + x as usize;
+                if mask[idx] > 0.05 {
+                    let est = plane.0 * dx as f32 + plane.1 * dy as f32 + plane.2;
+                    bg_fill[idx] = est.clamp(clamp_lo, clamp_hi);
+                }
+            }
+        }
+    }
+
+    // Converge harmonic fill across masked star interiors using SOR (ω = 1.65).
+    const OMEGA: f32 = 1.65;
+    for _ in 0..45 {
+        for &i in masked_indices {
+            let avg4 = 0.25 * (bg_fill[i - 1] + bg_fill[i + 1] + bg_fill[i - tw] + bg_fill[i + tw]);
+            bg_fill[i] = (bg_fill[i] + OMEGA * (avg4 - bg_fill[i])).clamp(0.0, 1.0);
+        }
+    }
+
+    // Single-pass mask blend preserving real sky noise in faint wings while synthesizing
+    // variance-matched deterministic grain in removed star cores.
+    let diff: Vec<f32> = (0..orig.len()).map(|i| orig[i] - bg_fill[i]).collect();
+    let smooth_excess = atrous_blur_b3(&diff, tw, th, 1);
+
+    let mut out = orig.to_vec();
+    for ly in 0..th {
+        let gy = (y0 + ly) as u32;
+        let row = ly * tw;
+        for lx in 0..tw {
+            let i = row + lx;
+            let t = mask[i];
+            if t <= 1e-4 {
+                continue;
+            }
+            let gx = (x0 + lx) as u32;
+            let core_t = if sigma_ch > 1e-5 {
+                smoothstep(1.5 * sigma_ch, 3.2 * sigma_ch, smooth_excess[i]) * t
+            } else {
+                t
+            };
+            let wing_sub = (smooth_excess[i] - 0.15 * sigma_ch).max(0.0);
+            let wing_val = orig[i] - t * wing_sub;
+            let n_wing = wing_val - bg_fill[i];
+            let n_core = deterministic_gauss(gx, gy, ch_idx).clamp(-2.6, 2.6) * sigma_ch;
+            let inv_norm = 1.0 / ((1.0 - core_t) * (1.0 - core_t) + core_t * core_t).sqrt();
+            let blended = bg_fill[i] + ((1.0 - core_t) * n_wing + core_t * n_core) * inv_norm;
+            out[i] = blended.clamp(0.0, orig[i]);
+        }
+    }
+    out
+}
+
+fn estimate_unmasked_sigma(ch: &[f32], mask: &[f32], tw: usize, th: usize) -> f32 {
+    let blurred = atrous_blur_b3(ch, tw, th, 1);
+    let mut d = Vec::with_capacity(ch.len());
+    for i in 0..ch.len() {
+        if mask[i] < 0.05 {
+            d.push(ch[i] - blurred[i]);
+        }
+    }
+    if d.len() < 64 {
+        d.clear();
+        for i in 0..ch.len() {
+            d.push(ch[i] - blurred[i]);
+        }
+    }
+    strided_mad(&d, 16_384) / B3_SCALE0_FACTOR
+}
+
+fn fit_plane_3x3(samples: &[(f32, f32, f32)]) -> Option<(f32, f32, f32)> {
+    let mut sxx = 0.0_f64;
+    let mut sxy = 0.0_f64;
+    let mut sx = 0.0_f64;
+    let mut syy = 0.0_f64;
+    let mut sy = 0.0_f64;
+    let mut szx = 0.0_f64;
+    let mut szy = 0.0_f64;
+    let mut sz = 0.0_f64;
+    let n = samples.len() as f64;
+
+    for &(dx, dy, v) in samples {
+        let x = dx as f64;
+        let y = dy as f64;
+        let z = v as f64;
+        sxx += x * x;
+        sxy += x * y;
+        sx += x;
+        syy += y * y;
+        sy += y;
+        szx += z * x;
+        szy += z * y;
+        sz += z;
+    }
+
+    let m = [
+        [sxx, sxy, sx],
+        [sxy, syy, sy],
+        [sx, sy, n],
+    ];
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if det.abs() < 1e-6 {
+        return None;
+    }
+    let rhs = [szx, szy, sz];
+    let det_col = |col: usize| -> f64 {
+        let mut c = m;
+        c[0][col] = rhs[0];
+        c[1][col] = rhs[1];
+        c[2][col] = rhs[2];
+        c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1])
+            - c[0][1] * (c[1][0] * c[2][2] - c[1][2] * c[2][0])
+            + c[0][2] * (c[1][0] * c[2][1] - c[1][1] * c[2][0])
+    };
+    let a = (det_col(0) / det) as f32;
+    let b = (det_col(1) / det) as f32;
+    let c = (det_col(2) / det) as f32;
+    (a.is_finite() && b.is_finite() && c.is_finite()).then_some((a, b, c))
+}
+
+fn atrous_blur_b3(src: &[f32], w: usize, h: usize, step: usize) -> Vec<f32> {
     let mut tmp = vec![0.0_f32; src.len()];
+    let s = step as isize;
+    let wi = w as isize - 1;
+    let hi = h as isize - 1;
+
     for y in 0..h {
         let row = y * w;
         for x in 0..w {
-            let mut ext = if is_min { f32::INFINITY } else { f32::NEG_INFINITY };
-            for dx in -r..=r {
-                let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
-                let v = src[row + sx];
-                ext = if is_min { ext.min(v) } else { ext.max(v) };
-            }
-            tmp[row + x] = ext;
+            let xi = x as isize;
+            let xm2 = (xi - 2 * s).clamp(0, wi) as usize;
+            let xm1 = (xi - s).clamp(0, wi) as usize;
+            let xp1 = (xi + s).clamp(0, wi) as usize;
+            let xp2 = (xi + 2 * s).clamp(0, wi) as usize;
+            tmp[row + x] = (src[row + xm2] + 4.0 * src[row + xm1] + 6.0 * src[row + x] + 4.0 * src[row + xp1] + src[row + xp2]) * (1.0 / 16.0);
         }
     }
 
     let mut dst = vec![0.0_f32; src.len()];
     for y in 0..h {
+        let yi = y as isize;
+        let ym2 = (yi - 2 * s).clamp(0, hi) as usize * w;
+        let ym1 = (yi - s).clamp(0, hi) as usize * w;
+        let y0 = y * w;
+        let yp1 = (yi + s).clamp(0, hi) as usize * w;
+        let yp2 = (yi + 2 * s).clamp(0, hi) as usize * w;
         for x in 0..w {
-            let mut ext = if is_min { f32::INFINITY } else { f32::NEG_INFINITY };
-            for dy in -r..=r {
-                let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
-                let v = tmp[sy * w + x];
-                ext = if is_min { ext.min(v) } else { ext.max(v) };
-            }
-            dst[y * w + x] = ext;
+            dst[y0 + x] = (tmp[ym2 + x] + 4.0 * tmp[ym1 + x] + 6.0 * tmp[y0 + x] + 4.0 * tmp[yp1 + x] + tmp[yp2 + x]) * (1.0 / 16.0);
         }
     }
     dst
 }
 
-fn blur_mask_twice(dilated: &[f32], w: usize, h: usize) -> Vec<f32> {
-    let mut cur = dilated.to_vec();
-    let mut tmp = vec![0.0_f32; cur.len()];
-    for _ in 0..2 {
-        for y in 0..h {
-            let row = y * w;
-            for x in 0..w {
-                let xl = x.saturating_sub(1);
-                let xr = (x + 1).min(w - 1);
-                tmp[row + x] = 0.25 * cur[row + xl] + 0.5 * cur[row + x] + 0.25 * cur[row + xr];
-            }
-        }
-        for y in 0..h {
-            let yu = y.saturating_sub(1);
-            let yd = (y + 1).min(h - 1);
-            for x in 0..w {
-                let i = y * w + x;
-                cur[i] = (0.25 * tmp[yu * w + x] + 0.5 * tmp[i] + 0.25 * tmp[yd * w + x]).clamp(0.0, 1.0);
-            }
-        }
-    }
-    cur
+/// Deterministic Box-Muller standard normal keyed on global pixel coordinates and channel
+/// so overlapping Hann tiles synthesize identical grain across seams.
+fn deterministic_gauss(gx: u32, gy: u32, ch: u32) -> f32 {
+    let seed = (gx.wrapping_mul(0x9E37_79B1))
+        ^ (gy.wrapping_mul(0x85EB_CA6B))
+        ^ (ch.wrapping_mul(0xC2B2_AE35));
+    let mut s = splitmix64(seed as u64);
+    let u1 = ((s >> 40) as f32 + 1.0) / ((1u32 << 24) as f32 + 1.0);
+    s = splitmix64(s);
+    let u2 = ((s >> 40) as f32) / ((1u32 << 24) as f32);
+    (-2.0 * u1.ln()).sqrt() * (TAU * u2).cos()
 }
 
-fn positive_mad(vals: &[f32]) -> f32 {
-    crate::stats::strided_mad(vals, 16_384)
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0).max(1e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn median_in_place(vals: &mut [f32]) -> f32 {
+    let n = vals.len();
+    if n == 0 {
+        return 0.0;
+    }
+    let mid = n / 2;
+    let (_, m, _) = vals.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
+    let m_val = *m;
+    if n.is_multiple_of(2) {
+        let lo = vals[..mid].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        0.5 * (lo + m_val)
+    } else {
+        m_val
+    }
 }
 
 fn axis_starts(total: u32, tile: u32, overlap: u32) -> Vec<u32> {

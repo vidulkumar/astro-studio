@@ -3,11 +3,11 @@
 use crate::background::{BackgroundConfig, BackgroundResult, PollutionMask, extract_background};
 use crate::chroma_cleanup::{ChromaCleanupConfig, ChromaCleanupResult, apply_chroma_cleanup};
 use crate::color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
-use crate::deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl};
+use crate::deconvolution::{DeconvolutionConfig, DeconvolutionResult, deconvolve_rl_with_psf};
 use crate::denoise::{DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets_with_mask};
 use crate::final_adjust::{FinalAdjustConfig, apply_final_adjustment};
 use crate::ghs::{GhsConfig, apply_ghs_with_mask};
-use crate::image::AstroImage;
+use crate::image::{AstroImage, ColorSpace};
 use crate::linear_crop::{LinearCropConfig, LinearCropResult, apply_linear_crop};
 use crate::local_contrast::{LocalContrastConfig, LocalContrastResult, apply_local_contrast_masked};
 pub use crate::params::PipelineParams;
@@ -16,6 +16,7 @@ use crate::scnr::{ScnrConfig, ScnrResult, apply_scnr};
 use crate::star_correction::{StarCorrectionConfig, StarCorrectionResult, correct_stars};
 use crate::star_recompose::{
     RecomposePreview, StarRecomposeConfig, StarRecomposeResult, recompose_stars,
+    recompose_stars_matched, unscreen_images,
 };
 use crate::star_removal::{
     StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,
@@ -40,7 +41,7 @@ fn mix_sig(a: u64, b: u64) -> u64 {
 }
 
 /// Content-addressed DAG cache node. Comparing `input_sig` + `cfg` against monotonic `output_gen`
-/// guarantees that enabling or editing ANY upstream node (such as Step 08 Star Removal) ALWAYS
+/// guarantees that enabling or editing ANY upstream node (such as Step 09 Star Removal) ALWAYS
 /// propagates cleanly down every downstream branch on subsequent evaluations.
 struct CachedNode<C, R> {
     input_sig: u64,
@@ -95,7 +96,7 @@ impl<C: PartialEq + Clone, R> CachedNode<C, R> {
 }
 
 /// Non-destructive branching DAG cache:
-/// `1..7 -> 8 (Star Removal Fork: starless + stars_only) -> 9..13 (Starless) -> 14 (Merge) -> 15..17`
+/// `1..8 -> 9 (Star Removal Fork: starless + stars_only) -> 10..13 (Starless) -> 14 (Merge) -> 15..17`
 pub struct DagPipelineCache {
     source_gen: u64,
     next_gen: u64,
@@ -109,13 +110,13 @@ pub struct DagPipelineCache {
     bg: CachedNode<BackgroundConfig, BackgroundResult>,
     stars: CachedNode<StarCorrectionConfig, StarCorrectionResult>,
     cc: CachedNode<ColorCalConfig, ColorCalResult>,
+    deconv: CachedNode<(DeconvolutionConfig, Option<u32>), DeconvolutionResult>,
     removal: CachedNode<(StarRemovalConfig, u64), StarRemovalResult>,
-    deconv: CachedNode<DeconvolutionConfig, DeconvolutionResult>,
     denoise: CachedNode<(DenoiseConfig, u64), DenoiseResult>,
     ghs: CachedNode<GhsConfig, AstroImage>,
     chroma_cln: CachedNode<ChromaCleanupConfig, ChromaCleanupResult>,
     lc: CachedNode<(LocalContrastConfig, bool), LocalContrastResult>,
-    recompose: CachedNode<(StarRecomposeConfig, bool), StarRecomposeResult>,
+    recompose: CachedNode<(StarRecomposeConfig, bool, GhsConfig), StarRecomposeResult>,
     recompose_local_starless: Option<AstroImage>,
     scnr: CachedNode<ScnrConfig, ScnrResult>,
     vib: CachedNode<VibranceConfig, AstroImage>,
@@ -262,39 +263,58 @@ impl DagPipelineCache {
         any_recomputed |= changed;
 
         let cc_img = self.cc.res.as_ref().map(|r| &r.image).unwrap_or(star_img);
+        let measured_fwhm = if params.star_correction.enabled {
+            self.stars
+                .res
+                .as_ref()
+                .and_then(|r| (r.fwhm_after > 0.5).then_some(r.fwhm_after))
+        } else {
+            None
+        };
+        let dec_key = (params.deconvolution.clone(), measured_fwhm.map(f32::to_bits));
+        let (dec_gen, changed) = self.deconv.update_if_needed(
+            step_num >= 8,
+            cc_gen,
+            &dec_key,
+            next_gen,
+            || deconvolve_rl_with_psf(cc_img, &params.deconvolution, measured_fwhm),
+        );
+        any_recomputed |= changed;
+
+        let deconv_img = self.deconv.res.as_ref().map(|r| &r.image).unwrap_or(cc_img);
         let mut rem_cfg = params.star_removal.clone();
         rem_cfg.preview = StarRemovalPreview::Starless;
         let rem_key = (rem_cfg, self.external_gen);
         let ext_starless = &self.external_starless;
         let (rem_gen, changed) = self.removal.update_if_needed(
-            step_num >= 8,
-            cc_gen,
+            step_num >= 9,
+            dec_gen,
             &rem_key,
             next_gen,
             || {
                 if params.star_removal.enabled
                     && params.star_removal.engine == StarRemovalEngine::CustomOnnx
                     && let Some(ext) = ext_starless
-                    && ext.width == cc_img.width
-                    && ext.height == cc_img.height
+                    && ext.width == deconv_img.width
+                    && ext.height == deconv_img.height
                 {
-                    let n = cc_img.pixel_count();
+                    let n = deconv_img.pixel_count();
                     let mut sr = Vec::with_capacity(n);
                     let mut sg = Vec::with_capacity(n);
                     let mut sb = Vec::with_capacity(n);
                     for i in 0..n {
-                        sr.push((cc_img.r[i] - ext.r[i]).clamp(0.0, 1.0));
-                        sg.push((cc_img.g[i] - ext.g[i]).clamp(0.0, 1.0));
-                        sb.push((cc_img.b[i] - ext.b[i]).clamp(0.0, 1.0));
+                        sr.push((deconv_img.r[i] - ext.r[i]).clamp(0.0, 1.0));
+                        sg.push((deconv_img.g[i] - ext.g[i]).clamp(0.0, 1.0));
+                        sb.push((deconv_img.b[i] - ext.b[i]).clamp(0.0, 1.0));
                     }
                     let stars_only = AstroImage::from_planes(
-                        cc_img.width,
-                        cc_img.height,
+                        deconv_img.width,
+                        deconv_img.height,
                         sr,
                         sg,
                         sb,
-                        cc_img.color_space,
-                        cc_img.metadata.clone(),
+                        deconv_img.color_space,
+                        deconv_img.metadata.clone(),
                     )
                     .expect("external stars_only valid");
                     return StarRemovalResult {
@@ -304,36 +324,26 @@ impl DagPipelineCache {
                         tiles_processed: 1,
                     };
                 }
-                remove_stars(cc_img, &params.star_removal)
+                remove_stars(deconv_img, &params.star_removal)
             },
         );
         any_recomputed |= changed;
 
-        // Starless branch (Steps 9-13)
-        let starless_linear = self.removal.res.as_ref().map(|r| &r.starless).unwrap_or(cc_img);
-        let (dec_gen, changed) = self.deconv.update_if_needed(
-            step_num >= 9,
-            rem_gen,
-            &params.deconvolution,
-            next_gen,
-            || deconvolve_rl(starless_linear, &params.deconvolution),
-        );
-        any_recomputed |= changed;
-
-        let deconv_img = self.deconv.res.as_ref().map(|r| &r.image).unwrap_or(starless_linear);
+        // Starless branch (Steps 10-13)
+        let starless_linear = self.removal.res.as_ref().map(|r| &r.starless).unwrap_or(deconv_img);
         let dn_key = (params.denoise.clone(), self.external_gen);
         let ext_denoised = &self.external_denoised;
         let (dn_gen, changed) = self.denoise.update_if_needed(
             step_num >= 10,
-            mix_sig(dec_gen, mask_sig),
+            mix_sig(rem_gen, mask_sig),
             &dn_key,
             next_gen,
             || {
                 if params.denoise.enabled
                     && params.denoise.engine == DenoiseEngine::CustomOnnx
                     && let Some(ext) = ext_denoised
-                    && ext.width == deconv_img.width
-                    && ext.height == deconv_img.height
+                    && ext.width == starless_linear.width
+                    && ext.height == starless_linear.height
                 {
                     return DenoiseResult {
                         image: ext.clone(),
@@ -341,12 +351,12 @@ impl DagPipelineCache {
                         noise_after: 0.0,
                     };
                 }
-                denoise_wavelets_with_mask(deconv_img, &params.denoise, active_mask)
+                denoise_wavelets_with_mask(starless_linear, &params.denoise, active_mask)
             },
         );
         any_recomputed |= changed;
 
-        let dn_img = self.denoise.res.as_ref().map(|r| &r.image).unwrap_or(deconv_img);
+        let dn_img = self.denoise.res.as_ref().map(|r| &r.image).unwrap_or(starless_linear);
         let (ghs_gen, changed) = self.ghs.update_if_needed(
             step_num >= 11,
             mix_sig(dn_gen, mask_sig),
@@ -382,11 +392,11 @@ impl DagPipelineCache {
         let stars_only_ref = self.removal.res.as_ref().map(|r| &r.stars_only).unwrap_or(cc_img);
         let mut rec_cfg = params.star_recompose.clone();
         rec_cfg.preview = RecomposePreview::Merged;
-        let recompose_key = (rec_cfg, params.star_removal.enabled);
+        let recompose_key = (rec_cfg, params.star_removal.enabled, params.ghs.clone());
         let recompose_local_starless = &mut self.recompose_local_starless;
         let (rec_gen, changed) = self.recompose.update_if_needed(
             step_num >= 14,
-            mix_sig(lc_gen, rem_gen),
+            mix_sig(mix_sig(lc_gen, rem_gen), mix_sig(dn_gen, ghs_gen)),
             &recompose_key,
             next_gen,
             || {
@@ -397,9 +407,26 @@ impl DagPipelineCache {
                     };
                     let local_split = remove_stars(lc_img, &local_cfg);
                     *recompose_local_starless = Some(local_split.starless.clone());
-                    recompose_stars(
-                        &local_split.starless,
-                        &local_split.stars_only,
+                    if lc_img.color_space == ColorSpace::NonLinear {
+                        let stars_nl = unscreen_images(lc_img, &local_split.starless);
+                        recompose_stars(&local_split.starless, &stars_nl, &params.star_recompose)
+                    } else {
+                        recompose_stars(
+                            &local_split.starless,
+                            &local_split.stars_only,
+                            &params.star_recompose,
+                        )
+                    }
+                } else if params.star_recompose.enabled
+                    && params.star_removal.enabled
+                    && params.ghs.enabled
+                {
+                    *recompose_local_starless = None;
+                    recompose_stars_matched(
+                        lc_img,
+                        dn_img,
+                        stars_only_ref,
+                        &params.ghs,
                         &params.star_recompose,
                     )
                 } else {
@@ -490,14 +517,14 @@ impl DagPipelineCache {
             return &r.image;
         }
         if num >= 9
-            && let Some(ref r) = self.deconv.res
-        {
-            return &r.image;
-        }
-        if num >= 8
             && let Some(ref r) = self.removal.res
         {
             return &r.starless;
+        }
+        if num >= 8
+            && let Some(ref r) = self.deconv.res
+        {
+            return &r.image;
         }
         if num >= 7
             && let Some(ref r) = self.cc.res
@@ -539,11 +566,11 @@ impl DagPipelineCache {
                     .map(|r| &r.stars_only)
                     .unwrap_or_else(|| self.stage_output_for_step(step)),
                 StarRemovalPreview::Original => self
-                    .cc
+                    .deconv
                     .res
                     .as_ref()
                     .map(|r| &r.image)
-                    .unwrap_or_else(|| self.stage_output_for_step(PipelineStep::ColourCalibration)),
+                    .unwrap_or_else(|| self.stage_output_for_step(PipelineStep::Deconvolution)),
             },
             PipelineStep::StarRecomposition => match params.star_recompose.preview {
                 RecomposePreview::Merged => self.stage_output_for_step(step),
@@ -894,8 +921,8 @@ impl DagPipelineCache {
             StageMetric { step: PipelineStep::BackgroundExtraction, badge: bg_badge },
             StageMetric { step: PipelineStep::StarCorrection, badge: star_badge },
             StageMetric { step: PipelineStep::ColourCalibration, badge: cc_badge },
-            StageMetric { step: PipelineStep::StarRemoval, badge: rem_badge },
             StageMetric { step: PipelineStep::Deconvolution, badge: dec_badge },
+            StageMetric { step: PipelineStep::StarRemoval, badge: rem_badge },
             StageMetric { step: PipelineStep::Denoise, badge: dn_badge },
             StageMetric {
                 step: PipelineStep::StretchGhs,
@@ -962,7 +989,9 @@ pub fn process_pipeline(
 pub struct StreamingPipelineExport {
     current: Option<AstroImage>,
     stars_only: Option<AstroImage>,
+    starless_linear: Option<AstroImage>,
     pollution_mask: Option<PollutionMask>,
+    measured_fwhm: Option<f32>,
     ext_starless: Option<AstroImage>,
     ext_denoised: Option<AstroImage>,
     params: PipelineParams,
@@ -985,7 +1014,9 @@ impl StreamingPipelineExport {
         Self {
             current: Some(source),
             stars_only: None,
+            starless_linear: None,
             pollution_mask: None,
+            measured_fwhm: None,
             ext_starless: None,
             ext_denoised: None,
             params,
@@ -1039,8 +1070,15 @@ impl StreamingPipelineExport {
                 self.pollution_mask = Some(res.pollution_mask);
                 res.image
             }
-            PipelineStep::StarCorrection => correct_stars(&cur, &self.params.star_correction).image,
+            PipelineStep::StarCorrection => {
+                let res = correct_stars(&cur, &self.params.star_correction);
+                self.measured_fwhm = (res.fwhm_after > 0.5).then_some(res.fwhm_after);
+                res.image
+            }
             PipelineStep::ColourCalibration => calibrate_colors(&cur, &self.params.color_cal).image,
+            PipelineStep::Deconvolution => {
+                deconvolve_rl_with_psf(&cur, &self.params.deconvolution, self.measured_fwhm).image
+            }
             PipelineStep::StarRemoval => {
                 if self.params.star_removal.engine == StarRemovalEngine::CustomOnnx
                     && let Some(ext) = self.ext_starless.take()
@@ -1076,7 +1114,6 @@ impl StreamingPipelineExport {
                     res.starless
                 }
             }
-            PipelineStep::Deconvolution => deconvolve_rl(&cur, &self.params.deconvolution).image,
             PipelineStep::Denoise => {
                 if self.params.denoise.engine == DenoiseEngine::CustomOnnx
                     && let Some(ext) = self.ext_denoised.take()
@@ -1088,7 +1125,12 @@ impl StreamingPipelineExport {
                     denoise_wavelets_with_mask(&cur, &self.params.denoise, active_mask).image
                 }
             }
-            PipelineStep::StretchGhs => apply_ghs_with_mask(&cur, &self.params.ghs, active_mask),
+            PipelineStep::StretchGhs => {
+                if needs_stars_for_recompose {
+                    self.starless_linear = Some(cur.clone());
+                }
+                apply_ghs_with_mask(&cur, &self.params.ghs, active_mask)
+            }
             PipelineStep::ChromaCleanup => {
                 apply_chroma_cleanup(&cur, &self.params.chroma_cleanup, active_mask).image
             }
@@ -1100,15 +1142,38 @@ impl StreamingPipelineExport {
             .image,
             PipelineStep::StarRecomposition => {
                 if let Some(stars) = self.stars_only.take() {
-                    recompose_stars(&cur, &stars, &self.params.star_recompose).image
+                    if let Some(starless_lin) = self.starless_linear.take()
+                        && self.params.ghs.enabled
+                    {
+                        recompose_stars_matched(
+                            &cur,
+                            &starless_lin,
+                            &stars,
+                            &self.params.ghs,
+                            &self.params.star_recompose,
+                        )
+                        .image
+                    } else {
+                        recompose_stars(&cur, &stars, &self.params.star_recompose).image
+                    }
                 } else if !self.params.star_removal.enabled {
                     let local_cfg = StarRemovalConfig {
                         enabled: true,
                         ..self.params.star_removal.clone()
                     };
                     let split = remove_stars(&cur, &local_cfg);
-                    recompose_stars(&split.starless, &split.stars_only, &self.params.star_recompose)
+                    if cur.color_space == ColorSpace::NonLinear {
+                        let stars_nl = unscreen_images(&cur, &split.starless);
+                        recompose_stars(&split.starless, &stars_nl, &self.params.star_recompose)
+                            .image
+                    } else {
+                        recompose_stars(
+                            &split.starless,
+                            &split.stars_only,
+                            &self.params.star_recompose,
+                        )
                         .image
+                    }
                 } else {
                     recompose_stars(&cur, &cur, &self.params.star_recompose).image
                 }

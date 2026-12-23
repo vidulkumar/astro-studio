@@ -117,7 +117,7 @@ fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig, mask: &
     let global_med = median_in_place(&mut lumas);
 
     let mut mads: Vec<f32> = samples.iter().map(|s| s.local_mad).collect();
-    let noise_med = median_in_place(&mut mads).max(0.0008);
+    let noise_med = median_in_place(&mut mads).max(1e-5);
     let protect_r2 = if cfg.center_protect > 0.01 {
         Some((cfg.center_protect.clamp(0.0, 0.55)).powi(2))
     } else {
@@ -134,7 +134,7 @@ fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig, mask: &
             let dy = s.y - 0.5;
             dx * dx + dy * dy < r2
         });
-        let struct_prot = mask.sample_protected(s.x, s.y) > 0.72 && mask.sample_score(s.x, s.y) < 0.20;
+        let struct_prot = mask.sample_protected(s.x, s.y) > 0.50 && mask.sample_score(s.x, s.y) < 0.22;
         let textured = s.local_mad > noise_med * (1.35 + cfg.tolerance_sigma);
 
         if dead_border || in_center || textured || struct_prot {
@@ -166,7 +166,9 @@ fn filter_auto_samples(samples: &mut [BgSample], cfg: &BackgroundConfig, mask: &
         let mut res_copy = residuals.clone();
         let res_med = median_in_place(&mut res_copy);
         let mut res_dev: Vec<f32> = residuals.iter().map(|r| (r - res_med).abs()).collect();
-        let res_mad = (median_in_place(&mut res_dev) * 1.4826).max(0.0015);
+        let res_mad = (median_in_place(&mut res_dev) * 1.4826)
+            .max(noise_med * 0.5)
+            .max(1e-5);
         let cutoff = res_med + cfg.tolerance_sigma * res_mad;
 
         for (idx, res) in indices {

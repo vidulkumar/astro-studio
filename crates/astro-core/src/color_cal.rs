@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::color_space::rec709_luma;
 use crate::image::AstroImage;
-use crate::stats::{compute_stats, median_in_place};
+use crate::star_correction::detect_stars_for_photometry;
+use crate::stats::{MAD_SCALE, compute_stats, median_in_place};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -68,7 +69,7 @@ fn roi_medians(img: &AstroImage, roi: [f32; 4]) -> [f32; 3] {
     ]
 }
 
-/// Runs Step 6 Colour Calibration: sky median neutralization + unsaturated star white balancing.
+/// Runs Step 7 Colour Calibration: sky median neutralization + aperture photometry white balancing on compact stars.
 pub fn calibrate_colors(img: &AstroImage, cfg: &ColorCalConfig) -> ColorCalResult {
     let stats = compute_stats(img);
     let bg_before = match cfg.bg_roi {
@@ -101,37 +102,162 @@ pub fn calibrate_colors(img: &AstroImage, cfg: &ColorCalConfig) -> ColorCalResul
         [0.0, 0.0, 0.0]
     };
 
-    let avg_mad =
-        ((stats.channels[0].mad + stats.channels[1].mad + stats.channels[2].mad) / 3.0).max(0.001);
-    let star_thresh = target_bg + cfg.white_ref_sigma * avg_mad;
+    let n = img.pixel_count();
+    let w = img.width as usize;
+    let h = img.height as usize;
 
-    let mut star_sums = [0.0_f64; 3];
+    let mut ratio_r = Vec::new();
+    let mut ratio_g = Vec::new();
+    let mut ratio_b = Vec::new();
     let mut star_pixel_count = 0_usize;
 
-    if cfg.white_balance_stars {
-        let stride = (img.pixel_count() / 200_000).max(1);
-        for i in (0..img.pixel_count()).step_by(stride) {
-            let rv = (img.r[i] + bg_offsets[0]).max(0.0);
-            let gv = (img.g[i] + bg_offsets[1]).max(0.0);
-            let bv = (img.b[i] + bg_offsets[2]).max(0.0);
-            let luma = rec709_luma([rv, gv, bv]);
-            let peak = rv.max(gv).max(bv);
-            if luma > star_thresh && peak < cfg.saturation_ceiling {
-                star_sums[0] += (rv - target_bg).max(0.0) as f64;
-                star_sums[1] += (gv - target_bg).max(0.0) as f64;
-                star_sums[2] += (bv - target_bg).max(0.0) as f64;
-                star_pixel_count += 1;
+    if cfg.white_balance_stars && w >= 15 && h >= 15 {
+        let mut nr = Vec::with_capacity(n);
+        let mut ng = Vec::with_capacity(n);
+        let mut nb = Vec::with_capacity(n);
+        for i in 0..n {
+            nr.push((img.r[i] + bg_offsets[0]).max(0.0));
+            ng.push((img.g[i] + bg_offsets[1]).max(0.0));
+            nb.push((img.b[i] + bg_offsets[2]).max(0.0));
+        }
+        let neutral = AstroImage::from_planes(
+            img.width,
+            img.height,
+            nr,
+            ng,
+            nb,
+            img.color_space,
+            img.metadata.clone(),
+        )
+        .expect("neutral planes valid");
+
+        let (stars, sky_sigma) = detect_stars_for_photometry(
+            &neutral,
+            cfg.white_ref_sigma,
+            cfg.saturation_ceiling,
+            512,
+        );
+
+        let mut ann_r = Vec::with_capacity(128);
+        let mut ann_g = Vec::with_capacity(128);
+        let mut ann_b = Vec::with_capacity(128);
+        let mut ann_l = Vec::with_capacity(128);
+
+        for star in &stars {
+            if star.elongation > 1.85 || star.fwhm > 10.0 {
+                continue;
             }
+            let cx = star.x.round() as isize;
+            let cy = star.y.round() as isize;
+            let r_ap = (star.fwhm * 0.9).clamp(1.5, 4.0);
+            let r_in = (r_ap + 1.5).clamp(3.0, 6.0);
+            let r_out = (r_in + 2.0).clamp(5.0, 8.0);
+            let r_ap2 = r_ap * r_ap;
+            let r_in2 = r_in * r_in;
+            let r_out2 = r_out * r_out;
+            let box_r = r_out.ceil() as isize;
+
+            ann_r.clear();
+            ann_g.clear();
+            ann_b.clear();
+            ann_l.clear();
+
+            let mut saturated = false;
+            for dy in -box_r..=box_r {
+                let py = cy + dy;
+                if py < 0 || py >= h as isize {
+                    continue;
+                }
+                let row = py as usize * w;
+                for dx in -box_r..=box_r {
+                    let px = cx + dx;
+                    if px < 0 || px >= w as isize {
+                        continue;
+                    }
+                    let d2 = (dx * dx + dy * dy) as f32;
+                    let idx = row + px as usize;
+                    let rv = neutral.r[idx];
+                    let gv = neutral.g[idx];
+                    let bv = neutral.b[idx];
+                    if d2 <= r_ap2 {
+                        if rv.max(gv).max(bv) >= cfg.saturation_ceiling {
+                            saturated = true;
+                        }
+                    } else if d2 >= r_in2 && d2 <= r_out2 {
+                        ann_r.push(rv);
+                        ann_g.push(gv);
+                        ann_b.push(bv);
+                        ann_l.push(rec709_luma([rv, gv, bv]));
+                    }
+                }
+            }
+            if saturated || ann_r.len() < 8 {
+                continue;
+            }
+
+            let med_r = median_in_place(&mut ann_r);
+            let med_g = median_in_place(&mut ann_g);
+            let med_b = median_in_place(&mut ann_b);
+            let med_l = median_in_place(&mut ann_l);
+            for v in &mut ann_l {
+                *v = (*v - med_l).abs();
+            }
+            let ann_mad = median_in_place(&mut ann_l) * MAD_SCALE;
+            if sky_sigma > 1e-4 && ann_mad > sky_sigma.max(1e-4) * 5.0 {
+                continue;
+            }
+
+            let mut fr = 0.0_f64;
+            let mut fg = 0.0_f64;
+            let mut fb = 0.0_f64;
+            let mut ap_px = 0_usize;
+            let ap_box = r_ap.ceil() as isize;
+            for dy in -ap_box..=ap_box {
+                let py = cy + dy;
+                if py < 0 || py >= h as isize {
+                    continue;
+                }
+                let row = py as usize * w;
+                for dx in -ap_box..=ap_box {
+                    let px = cx + dx;
+                    if px < 0 || px >= w as isize {
+                        continue;
+                    }
+                    if ((dx * dx + dy * dy) as f32) <= r_ap2 {
+                        let idx = row + px as usize;
+                        fr += (neutral.r[idx] - med_r) as f64;
+                        fg += (neutral.g[idx] - med_g) as f64;
+                        fb += (neutral.b[idx] - med_b) as f64;
+                        ap_px += 1;
+                    }
+                }
+            }
+            if fr <= 0.0 || fg <= 0.0 || fb <= 0.0 || ap_px == 0 {
+                continue;
+            }
+            let max_f = fr.max(fg).max(fb);
+            let min_f = fr.min(fg).min(fb);
+            if max_f / min_f.max(1e-9) >= 6.0 {
+                continue;
+            }
+            let mean_f = (fr + fg + fb) / 3.0;
+            ratio_r.push((fr / mean_f) as f32);
+            ratio_g.push((fg / mean_f) as f32);
+            ratio_b.push((fb / mean_f) as f32);
+            star_pixel_count += ap_px;
         }
     }
 
-    let auto_gains = if cfg.white_balance_stars && star_pixel_count >= 16 {
-        let avg = (star_sums[0] + star_sums[1] + star_sums[2]) / 3.0;
+    let auto_gains = if cfg.white_balance_stars && ratio_r.len() >= 3 && star_pixel_count >= 12 {
+        let mr = median_in_place(&mut ratio_r);
+        let mg = median_in_place(&mut ratio_g);
+        let mb = median_in_place(&mut ratio_b);
+        let avg = (mr + mg + mb) / 3.0;
         if avg > 1e-6 {
             [
-                (avg / star_sums[0].max(1e-6)).clamp(0.5, 2.0) as f32,
-                (avg / star_sums[1].max(1e-6)).clamp(0.5, 2.0) as f32,
-                (avg / star_sums[2].max(1e-6)).clamp(0.5, 2.0) as f32,
+                (avg / mr.max(1e-6)).clamp(0.5, 2.0),
+                (avg / mg.max(1e-6)).clamp(0.5, 2.0),
+                (avg / mb.max(1e-6)).clamp(0.5, 2.0),
             ]
         } else {
             [1.0, 1.0, 1.0]
@@ -146,7 +272,6 @@ pub fn calibrate_colors(img: &AstroImage, cfg: &ColorCalConfig) -> ColorCalResul
         auto_gains[2] * cfg.manual_gains[2],
     ];
 
-    let n = img.pixel_count();
     let mut r = vec![0.0_f32; n];
     let mut g = vec![0.0_f32; n];
     let mut b = vec![0.0_f32; n];

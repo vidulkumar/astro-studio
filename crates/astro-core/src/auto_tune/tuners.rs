@@ -13,7 +13,9 @@ use crate::ghs::{GhsConfig, suggest_auto_ghs_with_target};
 use crate::image::{AstroImage, ColorSpace};
 use crate::linear_crop::{LinearCropConfig, detect_black_borders};
 use crate::local_contrast::LocalContrastConfig;
-use crate::presets::{AutoCurveStyle, PresetProfile, apply_profile_to_ghs, is_likely_pre_stretched};
+use crate::presets::{
+    AutoCurveStyle, PresetProfile, apply_profile_to_ghs_with_noise, is_likely_pre_stretched,
+};
 use crate::scnr::{ScnrChannel, ScnrConfig, ScnrMethod};
 use crate::star_correction::{StarCorrectionConfig, measure_star_psf};
 use crate::star_recompose::StarRecomposeConfig;
@@ -217,25 +219,14 @@ pub fn auto_color_cal_with_profile(
     img: &AstroImage,
     _profile: PresetProfile,
 ) -> (ColorCalConfig, String) {
-    let st = compute_stats(img);
-    let avg_med =
-        (st.channels[0].median + st.channels[1].median + st.channels[2].median) / 3.0;
-    let avg_mad =
-        ((st.channels[0].mad + st.channels[1].mad + st.channels[2].mad) / 3.0).max(0.001);
     let count_stars = |sigma: f32| -> usize {
-        let thr = avg_med + sigma * avg_mad;
-        let stride = (img.pixel_count() / 60_000).max(1);
-        (0..img.pixel_count())
-            .step_by(stride)
-            .filter(|&i| {
-                let rgb = [img.r[i], img.g[i], img.b[i]];
-                rec709_luma(rgb) > thr && rgb[0].max(rgb[1]).max(rgb[2]) < 0.90
-            })
-            .count()
+        crate::star_correction::detect_stars_for_photometry(img, sigma, 0.90, 256)
+            .0
+            .len()
     };
-    let sigma = if count_stars(4.5) >= 32 {
+    let sigma = if count_stars(4.5) >= 12 {
         4.5
-    } else if count_stars(3.2) >= 24 {
+    } else if count_stars(3.2) >= 6 {
         3.2
     } else {
         2.4
@@ -263,7 +254,7 @@ pub fn auto_star_removal_with_profile(
     profile: PresetProfile,
     cfg: &mut StarRemovalConfig,
 ) -> String {
-    let (l_sig, c_sig) = measure_patch_noise(img);
+    let (l_sig, c_sig) = measure_effective_patch_noise(img);
     let noise_t = ramp(l_sig.max(c_sig), 0.005, 0.022);
     cfg.enabled = true;
     cfg.sensitivity =
@@ -296,10 +287,11 @@ pub fn auto_deconvolution_with_profile(
     };
 
     cfg.enabled = true;
+    cfg.auto_psf = true;
     cfg.luminance_only = true;
     cfg.psf_sigma = psf_sigma;
     cfg.iterations = lerp(3.0, 10.0, clean_t).round().clamp(2.0, 14.0) as u32;
-    cfg.dering_threshold = lerp(3.2, 1.5, clean_t);
+    cfg.dering_threshold = lerp(4.0, 2.8, clean_t);
     cfg.regularization = lerp(0.32, 0.14, clean_t);
     cfg.amount = (lerp(0.35, 0.72, clean_t) * scale).clamp(0.20, 0.85);
     format!(
@@ -321,14 +313,19 @@ pub fn auto_denoise_with_profile(
     cfg: &mut DenoiseConfig,
 ) -> String {
     let (l_sig, c_sig) = measure_effective_patch_noise(img);
+    let st = compute_stats(img);
+    let avg_med =
+        (st.channels[0].median + st.channels[1].median + st.channels[2].median) / 3.0;
+    let rel_l = l_sig / avg_med.max(1e-4);
     let poll = mask.map(|m| m.max_score).unwrap_or(0.0);
     let l_t = ramp(l_sig, 0.003, 0.020);
+    let l_eff = l_t.max(ramp(rel_l, 0.05, 0.25) * 0.85);
     let c_t = ramp(c_sig, 0.003, 0.018);
     let p_t = ramp(poll, 0.12, 0.70);
 
     cfg.enabled = true;
-    cfg.strength = lerp(0.36, 0.72, l_t.max(c_t).max(p_t * 0.55)).clamp(0.25, 0.78);
-    cfg.luma_strength = (lerp(0.30, 0.74, l_t) * profile.denoise_luma_scale).clamp(0.15, 0.92);
+    cfg.strength = lerp(0.36, 0.72, l_eff.max(c_t).max(p_t * 0.55)).clamp(0.25, 0.78);
+    cfg.luma_strength = (lerp(0.30, 0.74, l_eff) * profile.denoise_luma_scale).clamp(0.15, 0.92);
     cfg.chroma_strength =
         (lerp(0.70, 1.25, c_t.max(p_t * 0.85)) * profile.denoise_chroma_scale).clamp(0.45, 1.48);
     cfg.chroma_scales = if c_sig > 0.011 || poll > 0.30 {
@@ -339,7 +336,7 @@ pub fn auto_denoise_with_profile(
     .max(profile.denoise_min_scales)
     .clamp(4, 6);
     cfg.shadow_boost =
-        (lerp(0.28, 0.72, l_t.max(c_t).max(p_t * 0.70)) + profile.denoise_shadow_bias)
+        (lerp(0.28, 0.72, l_eff.max(c_t).max(p_t * 0.70)) + profile.denoise_shadow_bias)
             .clamp(0.15, 0.95);
     cfg.pollution_boost =
         (lerp(0.25, 0.80, p_t) + profile.denoise_pollution_bias).clamp(0.10, 0.98);
@@ -409,12 +406,14 @@ pub fn auto_ghs_with_profile(
         0.0
     };
     cfg.pollution_rolloff = measured_rolloff.max(profile.ghs_min_pollution_rolloff);
-    apply_profile_to_ghs(profile, &mut cfg, Some(avg_med));
+    let l_sig_px = measure_patch_noise(img).0 / 0.890_796;
+    let sigma_for_cap = l_sig_px.min(avg_med * 0.35);
+    apply_profile_to_ghs_with_noise(profile, &mut cfg, Some(avg_med), Some(sigma_for_cap));
 
     (
         cfg,
         format!(
-            "Auto GHS: D={:.2}, SP={:.3} → bg {:.0}%, Edge Roll-off {:.0}%.",
+            "Auto GHS: D={:.2}, SP={:.4} → bg {:.0}%, Edge Roll-off {:.0}%.",
             cfg.stretch_factor,
             cfg.symmetry_point,
             profile.ghs_target_bg * 100.0,
@@ -453,6 +452,11 @@ pub fn auto_chroma_cleanup_with_profile(
     cfg.pollution_boost =
         (lerp(0.30, 0.82, p_t) + profile.chroma_pollution_bias).clamp(0.15, 0.98);
     cfg.protect_bright = 0.55;
+    cfg.luma_denoise = lerp(
+        0.22,
+        0.55,
+        ramp(measure_patch_noise(img).0, 0.006, 0.035).max(p_t * 0.6),
+    );
 
     format!(
         "Auto Chroma NR: {}-scale CIELAB a*/b*, strength {:.2} (blotch {:.2}).",
@@ -633,7 +637,11 @@ pub fn auto_vibrance_with_profile(
 ) -> (VibranceConfig, String) {
     let stride = (img.pixel_count() / 24_000).max(1);
     let lum_thresh = if img.color_space == ColorSpace::Linear {
-        0.025
+        let st = compute_stats(img);
+        let avg_med =
+            (st.channels[0].median + st.channels[1].median + st.channels[2].median) / 3.0;
+        let avg_mad = (st.channels[0].mad + st.channels[1].mad + st.channels[2].mad) / 3.0;
+        (avg_med + 2.0 * avg_mad).clamp(1e-4, 0.25)
     } else {
         0.14
     };

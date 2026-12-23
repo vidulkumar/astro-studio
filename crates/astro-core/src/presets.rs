@@ -8,7 +8,10 @@ use crate::background::pollution::{PollutionMask, build_pollution_mask};
 use crate::background::{BackgroundMode, SurfaceModel};
 use crate::color_space::rec709_luma;
 use crate::final_adjust::SplineCurve;
-use crate::ghs::{GhsConfig, bisect_ghs_stretch_to_target, suggest_auto_ghs_with_target};
+use crate::ghs::{
+    GhsConfig, bisect_ghs_stretch_to_target, bisect_ghs_stretch_with_noise_cap,
+    suggest_auto_ghs_with_target,
+};
 use crate::image::{AstroImage, ColorSpace};
 use crate::linear_crop::{apply_linear_crop, detect_black_borders};
 use crate::params::PipelineParams;
@@ -159,7 +162,7 @@ impl PresetProfile {
         denoise_pollution_bias: 0.0,
         denoise_detail_preserve: 0.55,
 
-        ghs_target_bg: 0.225,
+        ghs_target_bg: 0.13,
         ghs_local_intensity_bias: 0.0,
         ghs_max_hp: 0.92,
         ghs_bp_scale: 1.0,
@@ -218,7 +221,7 @@ pub const fn preset_profile(id: PresetId) -> PresetProfile {
             denoise_min_scales: 6,
             denoise_shadow_bias: 0.20,
             denoise_pollution_bias: 0.28,
-            ghs_target_bg: 0.18,
+            ghs_target_bg: 0.105,
             ghs_max_hp: 0.90,
             ghs_bp_scale: 0.55,
             ghs_min_pollution_rolloff: 0.45,
@@ -242,7 +245,7 @@ pub const fn preset_profile(id: PresetId) -> PresetProfile {
             denoise_shadow_bias: 0.30,
             denoise_pollution_bias: 0.18,
             denoise_detail_preserve: 0.48,
-            ghs_target_bg: 0.17,
+            ghs_target_bg: 0.10,
             ghs_local_intensity_bias: -0.25,
             ghs_bp_scale: 0.45,
             ghs_min_pollution_rolloff: 0.28,
@@ -261,7 +264,7 @@ pub const fn preset_profile(id: PresetId) -> PresetProfile {
             bg_center_protect: 0.26,
             star_rem_sensitivity_bias: 0.35,
             deconv_scale: 0.85,
-            ghs_target_bg: 0.20,
+            ghs_target_bg: 0.12,
             ghs_local_intensity_bias: 0.65,
             ghs_max_hp: 0.72,
             lc_amount_scale: 1.28,
@@ -278,7 +281,7 @@ pub const fn preset_profile(id: PresetId) -> PresetProfile {
             denoise_chroma_scale: 1.22,
             denoise_min_scales: 6,
             denoise_pollution_bias: 0.20,
-            ghs_target_bg: 0.19,
+            ghs_target_bg: 0.115,
             ghs_min_pollution_rolloff: 0.38,
             chroma_strength_scale: 1.15,
             chroma_min_scales: 6,
@@ -315,8 +318,8 @@ const BALANCED_STEPS: &[PipelineStep] = &[
     PipelineStep::BackgroundExtraction,
     PipelineStep::StarCorrection,
     PipelineStep::ColourCalibration,
-    PipelineStep::StarRemoval,
     PipelineStep::Deconvolution,
+    PipelineStep::StarRemoval,
     PipelineStep::Denoise,
     PipelineStep::StretchGhs,
     PipelineStep::ChromaCleanup,
@@ -699,13 +702,23 @@ fn measure_sky_asymmetry(img: &AstroImage, mask: &PollutionMask) -> (f32, f32, f
 
 /// Applies `PresetProfile` stretch policy onto `ghs`, optionally bisecting against `linear_anchor`.
 pub fn apply_preset_ghs_profile(id: PresetId, ghs: &mut GhsConfig) {
-    apply_profile_to_ghs(preset_profile(id), ghs, None);
+    apply_profile_to_ghs_with_noise(preset_profile(id), ghs, None, None);
 }
 
+#[allow(dead_code)]
 pub(crate) fn apply_profile_to_ghs(
     profile: PresetProfile,
     ghs: &mut GhsConfig,
     linear_anchor: Option<f32>,
+) {
+    apply_profile_to_ghs_with_noise(profile, ghs, linear_anchor, None);
+}
+
+pub(crate) fn apply_profile_to_ghs_with_noise(
+    profile: PresetProfile,
+    ghs: &mut GhsConfig,
+    linear_anchor: Option<f32>,
+    noise_sigma: Option<f32>,
 ) {
     ghs.highlight_protection = ghs
         .highlight_protection
@@ -713,12 +726,26 @@ pub(crate) fn apply_profile_to_ghs(
         .max(ghs.symmetry_point + 0.02)
         .clamp(0.05, 1.0);
     ghs.local_intensity = (ghs.local_intensity + profile.ghs_local_intensity_bias).clamp(-4.0, 8.0);
-    ghs.black_point = (ghs.black_point * profile.ghs_bp_scale).clamp(0.0, 0.05);
+    ghs.black_point = (ghs.black_point * profile.ghs_bp_scale).clamp(0.0, 0.15);
     ghs.color_blend = profile.ghs_color_blend;
     ghs.pollution_rolloff = ghs.pollution_rolloff.max(profile.ghs_min_pollution_rolloff);
 
     if let Some(anchor) = linear_anchor {
-        bisect_ghs_stretch_to_target(ghs, anchor, profile.ghs_target_bg);
+        let x_med_bp =
+            ((anchor - ghs.black_point) / (1.0 - ghs.black_point).max(1e-6)).clamp(1e-5, 0.95);
+        ghs.symmetry_point = ghs.symmetry_point.min(x_med_bp * 0.75).max(1e-5);
+        ghs.highlight_protection = ghs.highlight_protection.max(ghs.symmetry_point + 0.02).min(1.0);
+        if let Some(sigma) = noise_sigma {
+            bisect_ghs_stretch_with_noise_cap(
+                ghs,
+                anchor,
+                sigma,
+                profile.ghs_target_bg,
+                0.060,
+            );
+        } else {
+            bisect_ghs_stretch_to_target(ghs, anchor, profile.ghs_target_bg);
+        }
     }
 }
 

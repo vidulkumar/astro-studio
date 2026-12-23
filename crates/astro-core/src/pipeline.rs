@@ -72,8 +72,8 @@ impl PipelineStep {
         Self::BackgroundExtraction,
         Self::StarCorrection,
         Self::ColourCalibration,
-        Self::StarRemoval,
         Self::Deconvolution,
+        Self::StarRemoval,
         Self::Denoise,
         Self::StretchGhs,
         Self::ChromaCleanup,
@@ -91,8 +91,8 @@ impl PipelineStep {
         Self::BackgroundExtraction,
         Self::StarCorrection,
         Self::ColourCalibration,
-        Self::StarRemoval,
         Self::Deconvolution,
+        Self::StarRemoval,
         Self::Denoise,
         Self::StretchGhs,
         Self::ChromaCleanup,
@@ -156,8 +156,8 @@ impl PipelineStep {
             Self::BackgroundExtraction => 5,
             Self::StarCorrection => 6,
             Self::ColourCalibration => 7,
-            Self::StarRemoval => 8,
-            Self::Deconvolution => 9,
+            Self::Deconvolution => 8,
+            Self::StarRemoval => 9,
             Self::Denoise => 10,
             Self::StretchGhs => 11,
             Self::ChromaCleanup => 12,
@@ -178,8 +178,8 @@ impl PipelineStep {
             Self::BackgroundExtraction => "Background Extraction",
             Self::StarCorrection => "Star Correction",
             Self::ColourCalibration => "Color Calibration",
-            Self::StarRemoval => "Star Removal (Fork)",
             Self::Deconvolution => "Deconvolution",
+            Self::StarRemoval => "Star Removal (Fork)",
             Self::Denoise => "Linear Denoise",
             Self::StretchGhs => "Stretch (GHS)",
             Self::ChromaCleanup => "Chroma Blotch Cleanup",
@@ -221,8 +221,8 @@ impl PipelineStep {
             | Self::BackgroundExtraction
             | Self::StarCorrection
             | Self::ColourCalibration
-            | Self::StarRemoval
             | Self::Deconvolution
+            | Self::StarRemoval
             | Self::Denoise => ColorSpace::Linear,
             Self::StretchGhs
             | Self::ChromaCleanup
@@ -243,9 +243,9 @@ impl PipelineStep {
             | Self::BackgroundExtraction
             | Self::StarCorrection
             | Self::ColourCalibration
+            | Self::Deconvolution
             | Self::StarRemoval => Branch::Linear,
-            Self::Deconvolution
-            | Self::Denoise
+            Self::Denoise
             | Self::StretchGhs
             | Self::ChromaCleanup
             | Self::LocalContrast => Branch::Starless,
@@ -302,11 +302,11 @@ impl PipelineStep {
             Self::ColourCalibration => {
                 "Background sky neutralization and white-reference star channel balancing."
             }
-            Self::StarRemoval => {
-                "512x512 Hann-tiled U-Net/morphological fork splitting Starless and Stars-Only branches."
-            }
             Self::Deconvolution => {
-                "Regularized Richardson-Lucy deconvolution with wavelet deringing on Starless."
+                "TV-regularized Richardson-Lucy deconvolution with 2D radial Moffat PSF and measured star FWHM."
+            }
+            Self::StarRemoval => {
+                "512x512 Hann-tiled multi-scale DoG star removal fork splitting Starless and Stars-Only branches."
             }
             Self::Denoise => {
                 "Pre-stretch linear A Trous wavelet denoising with pollution-weighted chroma control."

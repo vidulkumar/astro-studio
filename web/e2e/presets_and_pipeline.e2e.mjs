@@ -422,8 +422,8 @@ async function verifyStarlessDownstreamPersistence() {
     await page.waitForTimeout(550);
     const shotStarred = await page.screenshot();
 
-    await clickRect(page, "sidebar_step_8");
-    await clickRect(page, "sidebar_chk_8");
+    await clickRect(page, "sidebar_step_9");
+    await clickRect(page, "sidebar_chk_9");
     await page.waitForTimeout(550);
 
     await clickRect(page, "sidebar_step_11");
@@ -445,17 +445,17 @@ async function verifyStarlessDownstreamPersistence() {
       diff16.maxPixelDiff >= 100 &&
         diff16.changedPixels >= 2000 &&
         roughStarless < roughStarred * 0.90,
-      `Expected Step 8 Starless to stay removed at Step 16 (diff=${JSON.stringify(diff16)}, rough ${roughStarred}->${roughStarless})`,
+      `Expected Step 9 Starless to stay removed at Step 16 (diff=${JSON.stringify(diff16)}, rough ${roughStarred}->${roughStarless})`,
     );
     assert(shotStarless11.length > 0, "expected Step 11 render");
 
-    await clickRect(page, "sidebar_chk_8");
+    await clickRect(page, "sidebar_chk_9");
     await clickRect(page, "sidebar_step_16");
     await page.waitForTimeout(500);
     const shotReverted = await page.screenshot();
     const revertDiff = cropMeanAbsDiff(shotStarred, shotReverted, vx + 30, vy + 30, vx + vw - 30, vy + vh - 30);
     console.log("Starless OFF revert diff at Step 16:", revertDiff.toFixed(3));
-    assert(revertDiff < 1.2, `Expected turning Step 8 OFF to restore stars at Step 16, diff=${revertDiff}`);
+    assert(revertDiff < 1.2, `Expected turning Step 9 OFF to restore stars at Step 16, diff=${revertDiff}`);
     assertNoRuntimeErrors(session, "starless persistence");
   } finally {
     await browser.close();

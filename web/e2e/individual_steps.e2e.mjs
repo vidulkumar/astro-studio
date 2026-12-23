@@ -91,12 +91,12 @@ function assertVisibleStepDelta(step, diff, isMobile, shotOn, shotOff, crop) {
       diff.maxPixelDiff >= 15 && stOn.meanL > stOff.meanL + 15,
       `Step 3 STF ON must brighten image: off=${stOff.meanL.toFixed(1)} on=${stOn.meanL.toFixed(1)}`,
     );
-  } else if (step === 8) {
+  } else if (step === 9) {
     const roughOn = cropHighFreqRoughness(shotOn, ...crop);
     const roughOff = cropHighFreqRoughness(shotOff, ...crop);
     assert(
       diff.maxPixelDiff >= 10 && roughOn < roughOff,
-      `Step 8 Star Removal must reduce high-frequency star roughness: off=${roughOff.toFixed(3)} on=${roughOn.toFixed(3)}`,
+      `Step 9 Star Removal must reduce high-frequency star roughness: off=${roughOff.toFixed(3)} on=${roughOn.toFixed(3)}`,
     );
   } else if (step === 10) {
     const fineDiff = cropDiffMetrics(shotOn, shotOff, ...crop, 1);

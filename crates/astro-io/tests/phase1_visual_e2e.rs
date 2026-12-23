@@ -221,8 +221,8 @@ fn e2e_all_15_steps_dag_contract() {
         assert_eq!(step.color_space(), expected_space, "step {}", step.number());
 
         let expected_branch = match step.number() {
-            1..=8 => Branch::Linear,
-            9..=13 => Branch::Starless,
+            1..=9 => Branch::Linear,
+            10..=13 => Branch::Starless,
             _ => Branch::Merged,
         };
         assert_eq!(step.branch(), expected_branch, "step {}", step.number());

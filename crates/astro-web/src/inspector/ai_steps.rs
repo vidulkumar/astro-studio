@@ -184,6 +184,7 @@ pub fn render_chroma_cleanup(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
     let cfg = &mut app.params.chroma_cleanup;
 
     dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.strength, 0.0..=1.0).text("Chroma NR Strength").fixed_decimals(2), "chr_strength").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.luma_denoise, 0.0..=1.0).text("Sky Luma NR").fixed_decimals(2), "chr_luma").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.scales, 4..=6).text("Wavelet Scales"), "chr_scales").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.shadow_focus, 0.0..=1.0).text("Shadow Focus").fixed_decimals(2), "chr_shadow").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut cfg.pollution_boost, 0.0..=1.0).text("Polluted Edge Boost").fixed_decimals(2), "chr_pollution").changed();
@@ -270,7 +271,7 @@ pub(super) fn render_star_recompose(app: &mut AstroStudioApp, ui: &mut egui::Ui,
     if !star_removal_enabled {
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Step 8 off — using automatic local star mask.")
+            RichText::new("Step 9 off — using automatic local star mask.")
                 .small()
                 .color(theme.accent),
         );

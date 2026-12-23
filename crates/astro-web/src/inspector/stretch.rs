@@ -25,7 +25,7 @@ pub fn render_ghs(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext)
     dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.stretch_factor, 0.0..=10.0).text("Stretch (D)").fixed_decimals(2), "ghs_d").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut ghs.local_intensity, -5.0..=12.0).text("Local Intensity (b)").fixed_decimals(2), "ghs_b").changed();
 
-    if tips.slider(ui, egui::Slider::new(&mut ghs.symmetry_point, 0.001..=0.80).text("Symmetry Point (SP)").fixed_decimals(3), "ghs_sp").changed() {
+    if tips.slider(ui, egui::Slider::new(&mut ghs.symmetry_point, 0.0001..=0.80).text("Symmetry Point (SP)").fixed_decimals(4), "ghs_sp").changed() {
         ghs.shadow_protection = ghs.shadow_protection.min(ghs.symmetry_point);
         ghs.highlight_protection = ghs.highlight_protection.max(ghs.symmetry_point);
         dirty = true;
@@ -58,7 +58,7 @@ pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
     dirty |= tips.slider(ui, egui::Slider::new(&mut lc.kernel_radius, 32..=256).text("Kernel Radius px"), "lc_radius").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut lc.contrast_limit, 1.1..=5.0).text("Contrast Limit").fixed_decimals(2), "lc_limit").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut lc.amount, 0.0..=1.0).text("Blend Amount").fixed_decimals(2), "lc_amount").changed();
-    dirty |= tips.checkbox(ui, &mut lc.protect_stars, "Protect Stars (if Step 8 OFF)", "lc_protect_stars").changed();
+    dirty |= tips.checkbox(ui, &mut lc.protect_stars, "Protect Stars (if Step 9 OFF)", "lc_protect_stars").changed();
 
     if ui.button("Reset CLAHE").clicked() {
         let enabled = lc.enabled;

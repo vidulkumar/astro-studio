@@ -34,8 +34,8 @@ const STAGE_GROUPS: [StageGroupSpec; 4] = [
     StageGroupSpec {
         title: "03. Enhance & Stretch",
         steps: &[
-            PipelineStep::StarRemoval,
             PipelineStep::Deconvolution,
+            PipelineStep::StarRemoval,
             PipelineStep::Denoise,
             PipelineStep::StretchGhs,
             PipelineStep::ChromaCleanup,

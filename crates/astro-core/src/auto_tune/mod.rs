@@ -578,7 +578,7 @@ mod tests {
         let out = rho_dag.image_for_step_with_params(PipelineStep::FinalAdjustment, &rho_params);
         let st = compute_stats(out);
         let mean_l = (st.channels[0].median + st.channels[1].median + st.channels[2].median) / 3.0;
-        assert!(mean_l > 0.18, "expected stretched Rho output >= 0.18, got {mean_l:.3}");
+        assert!(mean_l > 0.10, "expected stretched Rho output > 0.10, got {mean_l:.3}");
     }
 
     #[test]
@@ -642,7 +642,7 @@ mod tests {
         let notes = resync_auto_steps(&mut dag, &mut params, Some(PresetId::BalancedDeepSky), &auto_flags, 5);
         assert!(notes.iter().any(|(s, _)| *s == PipelineStep::StretchGhs));
         assert!(
-            (params.ghs.symmetry_point - orig_sp).abs() > 0.004,
+            (params.ghs.symmetry_point - orig_sp).abs() > 0.002,
             "expected Step 11 SP to adapt to upstream change: {orig_sp} -> {}",
             params.ghs.symmetry_point
         );

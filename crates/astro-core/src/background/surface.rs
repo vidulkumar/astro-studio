@@ -102,7 +102,7 @@ pub(super) fn fit_poly_huber_irls(pts: &[(f32, f32, f32)], deg3: bool, smoothing
                 .collect();
             let mut sorted = abs_res.clone();
             sorted.sort_by(f64::total_cmp);
-            let scale = (sorted[sorted.len() / 2] * 1.4826).max(0.002) * 1.345;
+            let scale = (sorted[sorted.len() / 2] * 1.4826).max(1e-5) * 1.345;
             for (w, r) in weights.iter_mut().zip(abs_res.drain(..)) {
                 *w = if r <= scale { 1.0 } else { (scale / r).max(0.08) };
             }

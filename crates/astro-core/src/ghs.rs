@@ -95,6 +95,20 @@ fn eval_unnormalized_ghs(x: f64, d: f64, b: f64, sp: f64, lp: f64, hp: f64) -> f
     }
 }
 
+#[inline]
+fn ghs_scalar_post_bp(
+    x_bp: f64,
+    d: f64,
+    b: f64,
+    sp: f64,
+    lp: f64,
+    hp: f64,
+    y0: f64,
+    inv_span: f64,
+) -> f32 {
+    ((eval_unnormalized_ghs(x_bp, d, b, sp, lp, hp) - y0) * inv_span).clamp(0.0, 1.0) as f32
+}
+
 /// Evaluates the normalized C¹ Generalized Hyperbolic Stretch transfer curve at `x in [0, 1]`.
 pub fn ghs_scalar(x: f32, cfg: &GhsConfig) -> f32 {
     let bp = cfg.black_point.clamp(0.0, 0.5);
@@ -106,33 +120,88 @@ pub fn ghs_scalar(x: f32, cfg: &GhsConfig) -> f32 {
     let d = (raw_d * 1.15).exp() - 1.0;
 
     let b = cfg.local_intensity.clamp(-5.0, 15.0) as f64;
-    let sp = cfg.symmetry_point.clamp(0.001, 0.999) as f64;
+    let sp = cfg.symmetry_point.clamp(1e-5, 0.999) as f64;
     let lp = (cfg.shadow_protection as f64).clamp(0.0, sp);
     let hp = (cfg.highlight_protection as f64).clamp(sp, 1.0);
 
     let y0 = eval_unnormalized_ghs(0.0, d, b, sp, lp, hp);
     let y1 = eval_unnormalized_ghs(1.0, d, b, sp, lp, hp);
-    let span = (y1 - y0).max(1e-9);
-    ((eval_unnormalized_ghs(x_bp, d, b, sp, lp, hp) - y0) / span).clamp(0.0, 1.0) as f32
+    let inv_span = 1.0 / (y1 - y0).max(1e-9);
+    ghs_scalar_post_bp(x_bp, d, b, sp, lp, hp, y0, inv_span)
+}
+
+/// Bisects `cfg.stretch_factor` so `ghs_scalar(linear_anchor, cfg)` lands near `target_bg`
+/// while capping the stretched `±1σ` sky noise span at `max_sigma_span`.
+pub fn bisect_ghs_stretch_with_noise_cap(
+    cfg: &mut GhsConfig,
+    linear_anchor: f32,
+    sigma: f32,
+    target_bg: f32,
+    max_sigma_span: f32,
+) {
+    let target = target_bg.clamp(0.06, 0.30);
+    let anchor = linear_anchor.clamp(0.0, 0.85);
+    let mut lo = 0.0_f32;
+    let mut hi = 8.8_f32;
+
+    cfg.stretch_factor = hi;
+    let y_hi = ghs_scalar(anchor, cfg);
+    cfg.stretch_factor = lo;
+    let y_lo = ghs_scalar(anchor, cfg);
+
+    if y_hi >= target && y_lo <= target {
+        for _ in 0..22 {
+            let mid = 0.5 * (lo + hi);
+            cfg.stretch_factor = mid;
+            let y = ghs_scalar(anchor, cfg);
+            if y < target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        cfg.stretch_factor = 0.5 * (lo + hi);
+    } else {
+        // Non-monotonic or unreachable target (e.g. caller placed SP above anchor): pick closest D.
+        let mut best_d = 0.0_f32;
+        let mut best_err = f32::INFINITY;
+        for step in 0..=44 {
+            let d = step as f32 * 0.2;
+            cfg.stretch_factor = d;
+            let err = (ghs_scalar(anchor, cfg) - target).abs();
+            if err < best_err {
+                best_err = err;
+                best_d = d;
+            }
+        }
+        cfg.stretch_factor = best_d;
+    }
+
+    if sigma > 1e-7 && max_sigma_span > 0.0 {
+        let lo_x = (anchor - sigma).max(0.0);
+        let hi_x = (anchor + sigma).min(1.0);
+        let span = ghs_scalar(hi_x, cfg) - ghs_scalar(lo_x, cfg);
+        if span > max_sigma_span {
+            let mut n_lo = 0.0_f32;
+            let mut n_hi = cfg.stretch_factor;
+            for _ in 0..20 {
+                let mid = 0.5 * (n_lo + n_hi);
+                cfg.stretch_factor = mid;
+                let s = ghs_scalar(hi_x, cfg) - ghs_scalar(lo_x, cfg);
+                if s > max_sigma_span {
+                    n_hi = mid;
+                } else {
+                    n_lo = mid;
+                }
+            }
+            cfg.stretch_factor = n_lo;
+        }
+    }
 }
 
 /// Bisects `cfg.stretch_factor` so `ghs_scalar(linear_anchor, cfg)` lands near `target_bg`.
 pub fn bisect_ghs_stretch_to_target(cfg: &mut GhsConfig, linear_anchor: f32, target_bg: f32) {
-    let target = target_bg.clamp(0.10, 0.30);
-    let anchor = linear_anchor.clamp(0.0, 0.85);
-    let mut lo = 0.4_f32;
-    let mut hi = 8.8_f32;
-    for _ in 0..18 {
-        let mid = 0.5 * (lo + hi);
-        cfg.stretch_factor = mid;
-        let y = ghs_scalar(anchor, cfg);
-        if y < target {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    cfg.stretch_factor = 0.5 * (lo + hi);
+    bisect_ghs_stretch_with_noise_cap(cfg, linear_anchor, 0.0, target_bg, 0.0);
 }
 
 /// Computes an automatic GHS configuration anchored on the linear image's background peak
@@ -143,16 +212,21 @@ pub fn suggest_auto_ghs_with_target(stats: &ImageStats, target_bg: f32) -> GhsCo
     let avg_mad =
         (stats.channels[0].mad + stats.channels[1].mad + stats.channels[2].mad) / 3.0;
     let avg_med = if raw_med <= 1e-5 {
-        avg_mad.max(0.002)
+        avg_mad.max(1e-4)
     } else {
         raw_med
     };
-    let bp = (avg_med - 2.8 * avg_mad).clamp(0.0, avg_med * 0.70);
-    let sp = ((avg_med - bp) / (1.0 - bp).max(1e-6)).clamp(0.002, 0.45);
+    let bp = if avg_mad > 1e-7 {
+        (avg_med - 3.6 * avg_mad).clamp(0.0, avg_med * 0.70)
+    } else {
+        (avg_med * 0.5).clamp(0.0, avg_med * 0.70)
+    };
+    let x_med_bp = ((avg_med - bp) / (1.0 - bp).max(1e-6)).clamp(1e-5, 0.95);
+    let sp = (x_med_bp * 0.65).clamp(1e-5, 0.45);
     let mut cfg = GhsConfig {
         enabled: true,
         stretch_factor: 4.5,
-        local_intensity: 2.2,
+        local_intensity: 2.0,
         symmetry_point: sp,
         shadow_protection: 0.0,
         highlight_protection: 0.92,
@@ -161,13 +235,14 @@ pub fn suggest_auto_ghs_with_target(stats: &ImageStats, target_bg: f32) -> GhsCo
         pollution_rolloff: 0.0,
     };
 
-    bisect_ghs_stretch_to_target(&mut cfg, avg_med, target_bg);
+    let sigma_cap = avg_mad.min(avg_med * 0.30);
+    bisect_ghs_stretch_with_noise_cap(&mut cfg, avg_med, sigma_cap, target_bg, 0.065);
     cfg
 }
 
 /// Computes an automatic GHS configuration anchored on the linear image's background peak.
 pub fn suggest_auto_ghs(stats: &ImageStats) -> GhsConfig {
-    suggest_auto_ghs_with_target(stats, 0.22)
+    suggest_auto_ghs_with_target(stats, 0.125)
 }
 
 /// Generates sampled `(x, y)` curve points for the live interactive histogram overlay.
@@ -186,8 +261,8 @@ pub fn apply_ghs(img: &AstroImage, cfg: &GhsConfig) -> AstroImage {
     apply_ghs_with_mask(img, cfg, None)
 }
 
-/// Applies Step 11 Generalized Hyperbolic Stretch via 4096-entry LUT, with optional
-/// polluted-edge stretch & chroma roll-off guided by Step 5's `PollutionMask`.
+/// Applies Step 11 Generalized Hyperbolic Stretch via a 16,384-entry sqrt-spaced post-BP LUT,
+/// with optional polluted-edge stretch & chroma roll-off guided by Step 5's `PollutionMask`.
 pub fn apply_ghs_with_mask(
     img: &AstroImage,
     cfg: &GhsConfig,
@@ -197,14 +272,46 @@ pub fn apply_ghs_with_mask(
         return img.clone();
     }
 
-    const LUT_SIZE: usize = 4096;
+    let bp = cfg.black_point.clamp(0.0, 0.5);
+    let inv_bp_span = 1.0 / (1.0 - bp).max(1e-6);
+    let raw_d = cfg.stretch_factor.max(0.0) as f64;
+    let is_identity = raw_d < 1e-5;
+    let d = if is_identity {
+        0.0
+    } else {
+        (raw_d * 1.15).exp() - 1.0
+    };
+    let b_param = cfg.local_intensity.clamp(-5.0, 15.0) as f64;
+    let sp = cfg.symmetry_point.clamp(1e-5, 0.999) as f64;
+    let lp = (cfg.shadow_protection as f64).clamp(0.0, sp);
+    let hp = (cfg.highlight_protection as f64).clamp(sp, 1.0);
+    let y0 = if is_identity {
+        0.0
+    } else {
+        eval_unnormalized_ghs(0.0, d, b_param, sp, lp, hp)
+    };
+    let y1 = if is_identity {
+        1.0
+    } else {
+        eval_unnormalized_ghs(1.0, d, b_param, sp, lp, hp)
+    };
+    let inv_span = 1.0 / (y1 - y0).max(1e-9);
+
+    const LUT_SIZE: usize = 16_384;
     let mut lut = vec![0.0_f32; LUT_SIZE];
     for (i, slot) in lut.iter_mut().enumerate() {
-        *slot = ghs_scalar(i as f32 / (LUT_SIZE - 1) as f32, cfg);
+        let t = i as f32 / (LUT_SIZE - 1) as f32;
+        let x_bp = (t * t) as f64;
+        *slot = if is_identity {
+            x_bp as f32
+        } else {
+            ghs_scalar_post_bp(x_bp, d, b_param, sp, lp, hp, y0, inv_span)
+        };
     }
 
     let lookup = |x: f32| -> f32 {
-        let pos = x.clamp(0.0, 1.0) * (LUT_SIZE - 1) as f32;
+        let x_bp = ((x - bp) * inv_bp_span).clamp(0.0, 1.0);
+        let pos = x_bp.sqrt() * (LUT_SIZE - 1) as f32;
         let idx = (pos as usize).min(LUT_SIZE - 2);
         let frac = pos - idx as f32;
         lut[idx] + (lut[idx + 1] - lut[idx]) * frac
@@ -241,12 +348,21 @@ pub fn apply_ghs_with_mask(
             let (mut ro, mut go, mut bo) = if blend <= 1e-4 {
                 (r_ind, g_ind, b_ind)
             } else {
-                let lum = rec709_luma([rv, gv, bv]).max(1e-6);
-                let lum_out = lookup(lum);
-                let gain = lum_out / lum;
-                let r_lum = (rv * gain).clamp(0.0, 1.0);
-                let g_lum = (gv * gain).clamp(0.0, 1.0);
-                let b_lum = (bv * gain).clamp(0.0, 1.0);
+                let r_sub = (rv - bp).max(0.0);
+                let g_sub = (gv - bp).max(0.0);
+                let b_sub = (bv - bp).max(0.0);
+                let lum_sub = rec709_luma([r_sub, g_sub, b_sub]);
+                let (r_lum, g_lum, b_lum) = if lum_sub > 1e-7 {
+                    let lum_out = lookup(bp + lum_sub);
+                    let gain = lum_out / lum_sub;
+                    (
+                        (r_sub * gain).clamp(0.0, 1.0),
+                        (g_sub * gain).clamp(0.0, 1.0),
+                        (b_sub * gain).clamp(0.0, 1.0),
+                    )
+                } else {
+                    (0.0, 0.0, 0.0)
+                };
                 (
                     (r_ind * (1.0 - blend) + r_lum * blend).clamp(0.0, 1.0),
                     (g_ind * (1.0 - blend) + g_lum * blend).clamp(0.0, 1.0),

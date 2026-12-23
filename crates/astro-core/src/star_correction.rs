@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::color_space::rec709_luma;
+use crate::color_space::{rec709_luma, smoothstep};
+use crate::denoise::detail_scale0;
 use crate::image::AstroImage;
-use crate::stats::compute_stats;
+use crate::stats::{strided_mad, strided_median};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,34 +54,58 @@ pub struct StarCorrectionResult {
     pub stars: Vec<DetectedStar>,
 }
 
-fn extract_luma_and_stars(
+fn extract_luma_and_stars_ex(
     img: &AstroImage,
     threshold_sigma: f32,
+    saturation_ceiling: f32,
+    min_dist: f32,
     max_stars: usize,
-) -> (Vec<f32>, Vec<DetectedStar>, f32, f32) {
+) -> (Vec<f32>, Vec<DetectedStar>, f32, f32, f32) {
     let w = img.width as usize;
     let h = img.height as usize;
     let lum: Vec<f32> = (0..img.pixel_count())
         .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
         .collect();
 
-    let stats = compute_stats(img);
-    let sky_med = rec709_luma([
-        stats.channels[0].median,
-        stats.channels[1].median,
-        stats.channels[2].median,
-    ]);
-    let sky_mad = rec709_luma([
-        stats.channels[0].mad,
-        stats.channels[1].mad,
-        stats.channels[2].mad,
-    ])
-    .max(1e-5);
+    let sky_med = strided_median(&lum, 65_536);
+    let sky_sigma = if w >= 8 && h >= 8 {
+        (strided_mad(&detail_scale0(&lum, w, h), 16_384) / 0.890_796).max(1e-6)
+    } else {
+        strided_mad(&lum, 16_384).max(1e-6)
+    };
 
-    let thresh = sky_med + threshold_sigma.max(2.0) * sky_mad;
-    let stars = detect_stars(&lum, w, h, thresh, max_stars);
-    let (mean_fwhm, mean_elong) = mean_psf_metrics(&stars);
-    (lum, stars, mean_fwhm, mean_elong)
+    let k = threshold_sigma.max(2.0);
+    let thresh = sky_med + k * sky_sigma;
+    let min_net_peak = (k * sky_sigma).max(1e-5);
+    let stars = detect_stars(
+        &lum,
+        w,
+        h,
+        thresh,
+        saturation_ceiling,
+        min_net_peak,
+        min_dist,
+        max_stars,
+    );
+    let psf_slice = &stars[..stars.len().min(80)];
+    let (mean_fwhm, mean_elong) = mean_psf_metrics(psf_slice);
+    (lum, stars, mean_fwhm, mean_elong, sky_sigma)
+}
+
+pub(crate) fn detect_stars_for_photometry(
+    img: &AstroImage,
+    threshold_sigma: f32,
+    saturation_ceiling: f32,
+    max_stars: usize,
+) -> (Vec<DetectedStar>, f32) {
+    let w = img.width as usize;
+    let h = img.height as usize;
+    if w < 15 || h < 15 {
+        return (Vec::new(), 1e-6);
+    }
+    let (_, stars, _, _, sky_sigma) =
+        extract_luma_and_stars_ex(img, threshold_sigma, saturation_ceiling, 5.0, max_stars);
+    (stars, sky_sigma)
 }
 
 /// Fast PSF probe returning `(stars_detected, mean_fwhm, mean_elongation)` without modifying pixels.
@@ -90,7 +115,8 @@ pub fn measure_star_psf(img: &AstroImage, threshold_sigma: f32) -> (usize, f32, 
     if w < 15 || h < 15 {
         return (0, 0.0, 1.0);
     }
-    let (_, stars, fwhm, elong) = extract_luma_and_stars(img, threshold_sigma, 80);
+    let (_, stars, fwhm, elong, _) =
+        extract_luma_and_stars_ex(img, threshold_sigma, 0.90, 8.0, 80);
     (stars.len(), fwhm, elong)
 }
 
@@ -110,8 +136,8 @@ pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrec
         };
     }
 
-    let (lum, stars_before, fwhm_before, elongation_before) =
-        extract_luma_and_stars(img, cfg.threshold_sigma, 80);
+    let (lum, stars_before, fwhm_before, elongation_before, sky_sigma) =
+        extract_luma_and_stars_ex(img, cfg.threshold_sigma, 0.90, 8.0, 4096);
 
     if stars_before.is_empty() {
         return StarCorrectionResult {
@@ -127,10 +153,12 @@ pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrec
 
     let mut out_lum = lum.clone();
     for star in &stars_before {
-        process_star_patch(&lum, &mut out_lum, w, h, star, cfg);
+        process_star_patch(&lum, &mut out_lum, w, h, star, sky_sigma, cfg);
     }
 
-    let stars_after = remeasure_stars(&out_lum, w, h, &stars_before);
+    let min_net_peak = (cfg.threshold_sigma.max(2.0) * sky_sigma).max(1e-5);
+    let psf_sample = &stars_before[..stars_before.len().min(80)];
+    let stars_after = remeasure_stars(&out_lum, w, h, psf_sample, min_net_peak);
     let (fwhm_after, elongation_after) = mean_psf_metrics(&stars_after);
 
     let mut out = img.clone();
@@ -156,11 +184,15 @@ pub fn correct_stars(img: &AstroImage, cfg: &StarCorrectionConfig) -> StarCorrec
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn detect_stars(
     lum: &[f32],
     w: usize,
     h: usize,
     thresh: f32,
+    saturation_ceiling: f32,
+    min_net_peak: f32,
+    min_dist: f32,
     max_stars: usize,
 ) -> Vec<DetectedStar> {
     if w < 15 || h < 15 {
@@ -171,7 +203,7 @@ fn detect_stars(
         let row = y * w;
         for x in 6..(w - 6) {
             let v = lum[row + x];
-            if v < thresh || v > 0.90 {
+            if v < thresh || v > saturation_ceiling {
                 continue;
             }
             if is_local_max_3x3(lum, w, x, y, v) {
@@ -182,20 +214,49 @@ fn detect_stars(
 
     candidates.sort_by(|a, b| b.2.total_cmp(&a.2));
 
-    let mut stars: Vec<DetectedStar> = Vec::with_capacity(max_stars);
+    let cell_sz = min_dist.ceil().max(1.0) as usize;
+    let grid_w = w.div_ceil(cell_sz);
+    let grid_h = h.div_ceil(cell_sz);
+    let mut grid: Vec<Vec<usize>> = vec![Vec::new(); grid_w * grid_h];
+    let min_dist_sq = min_dist * min_dist;
+
+    let mut stars: Vec<DetectedStar> = Vec::with_capacity(max_stars.min(candidates.len()));
     for (cx, cy, peak) in candidates {
         if stars.len() >= max_stars {
             break;
         }
-        let too_close = stars.iter().any(|s| {
-            let dx = s.x - cx as f32;
-            let dy = s.y - cy as f32;
-            dx * dx + dy * dy < 64.0
-        });
+        let gx = (cx / cell_sz).min(grid_w - 1) as isize;
+        let gy = (cy / cell_sz).min(grid_h - 1) as isize;
+        let mut too_close = false;
+        'nbr: for dy in -1_isize..=1 {
+            let ny = gy + dy;
+            if ny < 0 || ny >= grid_h as isize {
+                continue;
+            }
+            for dx in -1_isize..=1 {
+                let nx = gx + dx;
+                if nx < 0 || nx >= grid_w as isize {
+                    continue;
+                }
+                for &idx in &grid[ny as usize * grid_w + nx as usize] {
+                    let s = &stars[idx];
+                    let fx = s.x - cx as f32;
+                    let fy = s.y - cy as f32;
+                    if fx * fx + fy * fy < min_dist_sq {
+                        too_close = true;
+                        break 'nbr;
+                    }
+                }
+            }
+        }
         if too_close {
             continue;
         }
-        if let Some(m) = measure_star_moments(lum, w, cx, cy, peak) {
+        if let Some(m) = measure_star_moments(lum, w, cx, cy, peak, min_net_peak) {
+            let idx = stars.len();
+            let sgx = ((m.x.max(0.0) as usize) / cell_sz).min(grid_w - 1);
+            let sgy = ((m.y.max(0.0) as usize) / cell_sz).min(grid_h - 1);
+            grid[sgy * grid_w + sgx].push(idx);
             stars.push(m);
         }
     }
@@ -240,10 +301,11 @@ fn measure_star_moments(
     cx: usize,
     cy: usize,
     peak: f32,
+    min_net_peak: f32,
 ) -> Option<DetectedStar> {
     let bg = patch_bg_ring(lum, w, cx, cy, 5);
     let net_peak = peak - bg;
-    if net_peak < 0.015 {
+    if net_peak < min_net_peak {
         return None;
     }
 
@@ -307,13 +369,19 @@ fn measure_star_moments(
     })
 }
 
-fn remeasure_stars(lum: &[f32], w: usize, h: usize, prior: &[DetectedStar]) -> Vec<DetectedStar> {
+fn remeasure_stars(
+    lum: &[f32],
+    w: usize,
+    h: usize,
+    prior: &[DetectedStar],
+    min_net_peak: f32,
+) -> Vec<DetectedStar> {
     prior
         .iter()
         .filter_map(|s| {
             let cx = (s.x.round() as isize).clamp(6, w as isize - 7) as usize;
             let cy = (s.y.round() as isize).clamp(6, h as isize - 7) as usize;
-            measure_star_moments(lum, w, cx, cy, lum[cy * w + cx])
+            measure_star_moments(lum, w, cx, cy, lum[cy * w + cx], min_net_peak)
         })
         .collect()
 }
@@ -334,6 +402,7 @@ fn process_star_patch(
     w: usize,
     h: usize,
     star: &DetectedStar,
+    sky_sigma: f32,
     cfg: &StarCorrectionConfig,
 ) {
     const PRAD: usize = 6;
@@ -351,9 +420,10 @@ fn process_star_patch(
         let sy = (cy + py as isize - PRAD as isize) as usize;
         for px in 0..PW {
             let sx = (cx + px as isize - PRAD as isize) as usize;
-            let ex = (orig[sy * w + sx] - bg).max(0.0);
-            patch[py * PW + px] = ex;
-            peak_ex = peak_ex.max(ex);
+            let signed_ex = orig[sy * w + sx] - bg;
+            let pos_ex = signed_ex.max(0.0);
+            patch[py * PW + px] = pos_ex;
+            peak_ex = peak_ex.max(pos_ex);
         }
     }
     if peak_ex <= 1e-5 {
@@ -378,6 +448,7 @@ fn process_star_patch(
 
     let strength = cfg.strength.clamp(0.0, 1.0);
     let erode = (1.0 - cfg.star_reduction.clamp(0.0, 0.5) * 0.45).max(0.65);
+    let active_hi = (sky_sigma * 1.5).max(1e-5);
     for py in 0..PW {
         let dy = py as f32 - PRAD as f32;
         let sy = (cy + py as isize - PRAD as isize) as usize;
@@ -396,8 +467,10 @@ fn process_star_patch(
             } else {
                 deconv
             };
-            let target = base + strength * feather * (tightened - base);
-            out[sy * w + (cx + px as isize - PRAD as isize) as usize] = (bg + target).clamp(0.0, 1.0);
+            let delta = tightened - base;
+            let active_w = smoothstep(0.0, active_hi, base);
+            let dst_idx = sy * w + (cx + px as isize - PRAD as isize) as usize;
+            out[dst_idx] = (orig[dst_idx] + strength * feather * active_w * delta).clamp(0.0, 1.0);
         }
     }
 }

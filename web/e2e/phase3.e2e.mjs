@@ -48,14 +48,14 @@ async function main() {
     console.log("Step 6 Star PSF:", s5);
     assert(s5.meanL > 38 && s5.stdL > 15, `expected bright Step 6 frame, meanL=${s5.meanL.toFixed(1)}`);
 
-    // 3. Step 9 Deconvolution
-    await selectDesktopStep(page, 9);
+    // 3. Step 8 Deconvolution
+    await selectDesktopStep(page, 8);
     await page.waitForTimeout(200);
     const shotStep8 = await page.screenshot();
     saveShot(OUT_DIR, "p3_03_step8_deconv.png", shotStep8);
     const s8 = cropStats(shotStep8, 280, 115, 1100, 675);
-    console.log("Step 9 RL Deconvolution:", s8);
-    assert(s8.meanL > 38 && s8.stdL > 16, `expected sharpened Step 9 frame, meanL=${s8.meanL.toFixed(1)}`);
+    console.log("Step 8 RL Deconvolution:", s8);
+    assert(s8.meanL > 38 && s8.stdL > 16, `expected sharpened Step 8 frame, meanL=${s8.meanL.toFixed(1)}`);
 
     // 4. Step 13 Local Contrast (CLAHE)
     await selectDesktopStep(page, 13);

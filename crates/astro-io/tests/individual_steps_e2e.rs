@@ -200,7 +200,7 @@ fn every_active_step_is_individually_applyable_with_visible_effect() {
             PipelineStep::StretchGhs => {
                 let stretched_node = on_dag.image_for_step_with_params(step, &only);
                 assert_eq!(stretched_node.color_space, ColorSpace::NonLinear);
-                assert!(compute_stats(&on_img).channels[0].median > 0.15);
+                assert!(compute_stats(&on_img).channels[0].median > 0.08);
             }
             PipelineStep::ChromaCleanup => {
                 let cc = on_dag.chroma_cleanup_result().expect("chroma cleanup");

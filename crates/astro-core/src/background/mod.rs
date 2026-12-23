@@ -7,7 +7,10 @@ mod surface;
 
 use serde::{Deserialize, Serialize};
 
+use crate::color_space::rec709_luma;
+use crate::denoise::detail_scale0;
 use crate::image::{AstroImage, ColorSpace};
+use crate::stats::strided_mad;
 pub use self::pollution::PollutionMask;
 use self::pollution::build_pollution_mask;
 use self::sampling::{build_and_filter_samples, measure_sky_gradient_span};
@@ -35,8 +38,8 @@ impl BackgroundMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SurfaceModel {
-    PolyDegree2,
     #[default]
+    PolyDegree2,
     PolyDegree3,
     RbfThinPlate,
 }
@@ -89,7 +92,7 @@ impl Default for BackgroundConfig {
         Self {
             enabled: true,
             mode: BackgroundMode::Subtraction,
-            model_kind: SurfaceModel::PolyDegree3,
+            model_kind: SurfaceModel::PolyDegree2,
             grid_cols: 8,
             grid_rows: 6,
             box_radius: 8,
@@ -176,29 +179,65 @@ pub fn extract_background(img: &AstroImage, cfg: &BackgroundConfig) -> Backgroun
     let mut out_g = vec![0.0_f32; n];
     let mut out_b = vec![0.0_f32; n];
 
-    let headroom = cfg.shadow_headroom.clamp(0.005, 0.08);
-    let apply_channel = |src: &[f32], model: &[f32], dst: &mut [f32]| {
-        let sum_m: f64 = model.iter().map(|&m| m as f64).sum();
-        let mean_m = (sum_m / model.len().max(1) as f64).max(1e-5) as f32;
-        let anchor = mean_m.clamp(headroom, (headroom + 0.015).max(0.025));
+    let w = src_img.width as usize;
+    let h = src_img.height as usize;
+    let lum: Vec<f32> = (0..n)
+        .map(|i| rec709_luma([src_img.r[i], src_img.g[i], src_img.b[i]]))
+        .collect();
+    let sky_sigma = if w >= 8 && h >= 8 {
+        strided_mad(&detail_scale0(&lum, w, h), 16_384) / 0.890_796
+    } else {
+        0.0
+    };
+    let mean_of = |plane: &[f32]| -> f32 {
+        (plane.iter().map(|&m| m as f64).sum::<f64>() / plane.len().max(1) as f64) as f32
+    };
+    let mean_r = mean_of(&model_image.r).max(1e-5);
+    let mean_g = mean_of(&model_image.g).max(1e-5);
+    let mean_b = mean_of(&model_image.b).max(1e-5);
+    let mean_luma = rec709_luma([mean_r, mean_g, mean_b]).max(1e-5);
 
-        match cfg.mode {
-            BackgroundMode::Subtraction | BackgroundMode::VignetteAndGlow => {
-                for i in 0..src.len() {
-                    dst[i] = (src[i] - (model[i] - anchor)).clamp(0.0, 1.0);
+    match cfg.mode {
+        BackgroundMode::Subtraction | BackgroundMode::VignetteAndGlow => {
+            let stride = (n / 32_768).max(1);
+            let mut residuals = Vec::with_capacity((n / stride + 1) * 3);
+            for i in (0..n).step_by(stride) {
+                if src_img.r[i] > 1e-5 {
+                    residuals.push(src_img.r[i] - model_image.r[i]);
+                }
+                if src_img.g[i] > 1e-5 {
+                    residuals.push(src_img.g[i] - model_image.g[i]);
+                }
+                if src_img.b[i] > 1e-5 {
+                    residuals.push(src_img.b[i] - model_image.b[i]);
                 }
             }
-            BackgroundMode::Division => {
-                for i in 0..src.len() {
-                    dst[i] = (src[i] * (mean_m / model[i].max(1e-4))).clamp(0.0, 1.0);
-                }
+            let min_res = if !residuals.is_empty() {
+                let idx = (residuals.len() / 1000).min(residuals.len() - 1);
+                let (_, val, _) = residuals.select_nth_unstable_by(idx, f32::total_cmp);
+                *val
+            } else {
+                0.0
+            };
+            let headroom = cfg.shadow_headroom.clamp(0.005, 0.08);
+            let pedestal_floor = headroom
+                .max(5.0 * sky_sigma)
+                .max((-min_res + 1.5 * sky_sigma).clamp(0.0, 0.08));
+            let anchor = mean_luma.clamp(pedestal_floor, (pedestal_floor + 0.015).max(0.035));
+            for i in 0..n {
+                out_r[i] = (src_img.r[i] - (model_image.r[i] - anchor)).clamp(0.0, 1.0);
+                out_g[i] = (src_img.g[i] - (model_image.g[i] - anchor)).clamp(0.0, 1.0);
+                out_b[i] = (src_img.b[i] - (model_image.b[i] - anchor)).clamp(0.0, 1.0);
             }
         }
-    };
-
-    apply_channel(&src_img.r, &model_image.r, &mut out_r);
-    apply_channel(&src_img.g, &model_image.g, &mut out_g);
-    apply_channel(&src_img.b, &model_image.b, &mut out_b);
+        BackgroundMode::Division => {
+            for i in 0..n {
+                out_r[i] = (src_img.r[i] * (mean_r / model_image.r[i].max(1e-5))).clamp(0.0, 1.0);
+                out_g[i] = (src_img.g[i] * (mean_g / model_image.g[i].max(1e-5))).clamp(0.0, 1.0);
+                out_b[i] = (src_img.b[i] * (mean_b / model_image.b[i].max(1e-5))).clamp(0.0, 1.0);
+            }
+        }
+    }
 
     let image = AstroImage::from_planes(
         src_img.width,

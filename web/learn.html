@@ -388,10 +388,10 @@
               <div class="issue-body">
                 <div class="issue-top"><span class="issue-tag">RINGING HALOS</span><code>Steps 08 &amp; 09</code></div>
                 <h3>Dark rings ("raccoons") around bright stars</h3>
-                <p class="issue-cause">Running sharpening straight across unseparated bright stars carves dark moats around cores.</p>
-                <p class="issue-fix"><strong>In Studio:</strong> Always turn Step 08 Starless ON before enabling Step 09 Deconvolution.</p>
-                <p class="issue-capture"><strong>Outdoors:</strong> Clean optics and avoid aggressive sharpening before isolating stars.</p>
-                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=9">Try Fix in Studio (Step 09) &rarr;</a></div>
+                <p class="issue-cause">Aggressive unregularized sharpening or oversized PSF values carve dark moats around stars and filled holes.</p>
+                <p class="issue-fix"><strong>In Studio:</strong> Keep Step 08 Auto PSF and TV Regularization enabled (before Step 09 Star Removal) and raise Dering SNR &sigma; if needed.</p>
+                <p class="issue-capture"><strong>Outdoors:</strong> Clean optics and avoid aggressive sharpening on noisy short exposures.</p>
+                <div class="issue-action"><a class="step-learn-link" href="/studio?target=rho&amp;preset=balanced&amp;step=8">Try Fix in Studio (Step 08) &rarr;</a></div>
               </div>
             </article>
           </div>
@@ -845,13 +845,13 @@
               <h3>PSF &amp; FWHM (Star Correction) &mdash; Step 06</h3>
               <p>Point Spread Function describes how tightly your optics focus a pinpoint star. FWHM is the star's width in pixels; Step 06 measures stars and gently rounds mild seeing blur or tracking drift.</p>
             </article>
-            <article class="glossary-card" data-term="starless fork star removal starnet recomposition screen">
-              <h3>Starless Fork &amp; Screen Blend &mdash; Steps 08 &amp; 14</h3>
-              <p>Separates stars onto a dedicated layer so you can stretch faint clouds deeply without bloating stars, then merges gently stretched colored stars back via Screen blend.</p>
-            </article>
             <article class="glossary-card" data-term="deconvolution richardson lucy sharpening ringing">
-              <h3>Richardson-Lucy Deconvolution &mdash; Step 09</h3>
-              <p>Mathematically reverses mild atmospheric blur inside starless gas clouds using wavelet deringing so background sky noise stays calm.</p>
+              <h3>Richardson-Lucy Deconvolution &mdash; Step 08</h3>
+              <p>Mathematically reverses mild atmospheric blur before star separation using a radial Moffat PSF (auto-fitted from Step 6) and TV regularization so background sky noise stays calm.</p>
+            </article>
+            <article class="glossary-card" data-term="starless fork star removal starnet recomposition screen">
+              <h3>Starless Fork &amp; Screen Blend &mdash; Steps 09 &amp; 14</h3>
+              <p>Separates stars onto a dedicated layer so you can stretch faint clouds deeply without bloating stars, then merges stars back via matched-curve Screen blend.</p>
             </article>
             <article class="glossary-card" data-term="ghs generalized hyperbolic stretch symmetry point highlight protection">
               <h3>GHS (Generalized Hyperbolic Stretch) &mdash; Step 11</h3>
