@@ -7,11 +7,68 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Astro Studio" />
-    <title>Astro Studio — Browser Astrophotography Darkroom</title>
+    <title>Astro Studio — Browser Deep-Sky Astrophotography Raw Image Processor</title>
     <meta
       name="description"
-      content="Process raw DNG, FITS, XISF, TIFF, PNG, and JPEG astrophotography locally in your browser with 32-bit float precision and zero uploads."
+      content="Process single exposures and pre-stacked linear FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG astrophotography locally in your browser with Rust/WASM, WebGPU, 32-bit float precision, and zero uploads."
     />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://astro.orosant.com/" />
+    <link rel="alternate" type="text/plain" title="LLMs summary" href="/llms.txt" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Astro Studio" />
+    <meta property="og:title" content="Astro Studio — Browser Deep-Sky Astrophotography Darkroom" />
+    <meta property="og:description" content="Client-side deep-sky astrophotography raw image processing in Rust/WASM and WebGPU/WebGL2. Zero uploads, 32-bit planar float, and real NASA/ESA Hubble Heritage FITS samples." />
+    <meta property="og:url" content="https://astro.orosant.com/" />
+    <meta property="og:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Whirlpool Galaxy (M51) HST ACS data processed locally in Astro Studio" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Astro Studio — Browser Deep-Sky Astrophotography Darkroom" />
+    <meta name="twitter:description" content="Stretch linear FITS, XISF, DNG, camera RAW, and TIFF deep-sky images locally in your browser with zero uploads." />
+    <meta name="twitter:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://astro.orosant.com/#website",
+            "url": "https://astro.orosant.com/",
+            "name": "Astro Studio",
+            "description": "Free, open-source browser darkroom for deep-sky astrophotography raw image processing with zero uploads."
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://astro.orosant.com/#app",
+            "name": "Astro Studio",
+            "url": "https://astro.orosant.com/studio",
+            "isPartOf": { "@id": "https://astro.orosant.com/#website" },
+            "description": "Client-side deep-sky astrophotography raw image processing darkroom built in Rust/WASM and WebGPU/WebGL2 with 32-bit planar floating-point precision and zero uploads. Processes single exposures and pre-stacked linear masters; Step 02 multi-frame stacking is planned.",
+            "applicationCategory": "MultimediaApplication",
+            "applicationSubCategory": "Astrophotography Image Processing",
+            "operatingSystem": "Any (WebGPU / WebGL2 browser)",
+            "browserRequirements": "Modern browser with WebAssembly and WebGPU or WebGL2",
+            "softwareVersion": "0.8.0",
+            "license": "https://opensource.org/licenses/MIT",
+            "codeRepository": "https://github.com/vidulkumar/astro-studio",
+            "isAccessibleForFree": true,
+            "screenshot": "https://astro.orosant.com/assets/og-preview.jpg",
+            "featureList": [
+              "Local client-side FITS, FITS.GZ, XISF, DNG, CR2, NEF, ARW, TIFF, PNG, JPEG, and WebP decoding",
+              "Zero uploads: all pixels stay in browser memory",
+              "Non-destructive 16-active-stage linear and starless DAG pipeline (Steps 01, 03-17)",
+              "Auto-STF screen stretch, Thin-Plate RBF background extraction, Moffat PSF correction, and color calibration",
+              "Regularized Richardson-Lucy deconvolution before star separation",
+              "Generalized Hyperbolic Stretch (GHS), CIELAB chroma wavelet cleanup, CLAHE local contrast, SCNR, and spline curves",
+              "16-bit TIFF, 16-bit PNG, 32-bit float XISF, and 95% JPEG export",
+              "Offline-capable PWA with Neutral, Copper, and Night Vision Red themes"
+            ]
+          }
+        ]
+      }
+    </script>
     <script>
       (function () {
         var colors = { neutral: "#080809", copper: "#090909", night: "#0c0405" };
@@ -136,7 +193,7 @@
                 </a>
               </div>
               <div class="hero-utility-row">
-                <a class="utility-link" href="/studio?mode=beginner&amp;target=rho">Try a sample</a>
+                <a class="utility-link" href="/studio?mode=beginner&amp;target=m51">Try a sample</a>
                 <button class="utility-link utility-link-muted" id="install_app_btn" type="button" data-install-app>Install offline app</button>
                 <a class="utility-link utility-link-muted" href="/learn#datasets">Need practice files?</a>
               </div>
@@ -158,23 +215,23 @@
 
           <div id="compare">
             <div class="atlas-meta">
-              <span id="atlas_ra">RA 16h 25m 36s</span>
-              <span id="atlas_plate">PLATE I &mdash; RHO OPHIUCHI COMPLEX</span>
-              <span id="atlas_dec">DEC &minus;24&deg; 27&prime; 36&Prime;</span>
+              <span id="atlas_ra">RA 13h 29m 53s</span>
+              <span id="atlas_plate">PLATE I &mdash; WHIRLPOOL GALAXY (M51)</span>
+              <span id="atlas_dec">DEC +47&deg; 11&prime; 43&Prime;</span>
             </div>
             <div class="eq-ruler-x" aria-hidden="true"></div>
 
             <div class="hero-viewer">
               <div class="viewer-bar">
                 <div class="target-tabs" role="tablist" aria-label="Sample deep-sky targets">
-                  <button class="target-tab is-active" type="button" role="tab" aria-selected="true" data-target="rho">Rho Ophiuchi</button>
-                  <button class="target-tab" type="button" role="tab" aria-selected="false" data-target="m42">Orion M42</button>
-                  <button class="target-tab" type="button" role="tab" aria-selected="false" data-target="m31">Andromeda M31</button>
+                  <button class="target-tab is-active" type="button" role="tab" aria-selected="true" data-target="m51">Whirlpool M51</button>
+                  <button class="target-tab" type="button" role="tab" aria-selected="false" data-target="veil">Veil NGC 6960</button>
+                  <button class="target-tab" type="button" role="tab" aria-selected="false" data-target="m16">Eagle M16</button>
                 </div>
                 <div class="before-toggle" role="group" aria-label="Compare layer stage">
                   <button class="mode-pill is-active" type="button" aria-pressed="true" data-before-mode="raw">00 Raw</button>
                   <button class="mode-pill" type="button" aria-pressed="false" data-before-mode="stf">03 Preview</button>
-                  <button class="mode-pill" type="button" aria-pressed="false" data-before-mode="starless">08 Starless</button>
+                  <button class="mode-pill" type="button" aria-pressed="false" data-before-mode="starless">09 Starless</button>
                   <button class="mode-pill" type="button" aria-pressed="false" data-before-mode="stars">14 Stars</button>
                 </div>
               </div>
@@ -188,15 +245,23 @@
                 <img
                   id="wipe_after_img"
                   class="wipe-img"
-                  src="/assets/samples/rho_final.jpg"
-                  alt="Finished deep-sky photo after full pipeline"
+                  src="/assets/samples/m51_final.jpg"
+                  alt="Whirlpool Galaxy (M51) HST ACS data processed through Astro Studio"
+                  width="960"
+                  height="640"
+                  fetchpriority="high"
+                  decoding="async"
                 />
                 <div class="wipe-before-wrap" id="wipe_before_wrap">
                   <img
                     id="wipe_before_img"
                     class="wipe-img"
-                    src="/assets/samples/rho_raw.jpg"
-                    alt="Unstretched raw exposure straight from camera"
+                    src="/assets/samples/m51_raw.jpg"
+                    alt="Unstretched linear Whirlpool Galaxy (M51) FITS data before processing"
+                    width="960"
+                    height="640"
+                    fetchpriority="high"
+                    decoding="async"
                   />
                 </div>
                 <div
@@ -216,7 +281,7 @@
                   </span>
                 </div>
 
-                <span class="wipe-pill wipe-pill-left" id="wipe_before_pill">00 &middot; Raw Camera</span>
+                <span class="wipe-pill wipe-pill-left" id="wipe_before_pill">00 &middot; Raw Linear</span>
                 <span class="wipe-pill wipe-pill-right">17 &middot; Finished</span>
 
                 <div class="mini-hist-hud" aria-hidden="true">
@@ -247,14 +312,25 @@
               </div>
 
               <div class="viewer-footer">
-                <span id="target_caption">Rho Ophiuchi &mdash; golden dust clouds and glowing starlight</span>
+                <div class="viewer-caption-block">
+                  <span id="target_caption">Whirlpool Galaxy (M51 / NGC 5194) &mdash; bright core HDR, spiral arms, and dust lanes</span>
+                  <a
+                    id="target_credit"
+                    class="target-credit"
+                    href="https://archive.stsci.edu/pub/hlsp/m51/version1/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Data: NASA/ESA Hubble Heritage Team (ACS/WFC, Beckwith/Mutchler 2005) &middot; Public Domain
+                  </a>
+                </div>
                 <div class="viewer-footer-right">
                   <div class="quick-pos-row" role="group" aria-label="Quick compare positions">
                     <button class="quick-pos-btn" type="button" data-wipe-pos="92">Layer</button>
                     <button class="quick-pos-btn is-active" type="button" data-wipe-pos="50">Split</button>
                     <button class="quick-pos-btn" type="button" data-wipe-pos="8">Final</button>
                   </div>
-                  <a class="btn btn-sm btn-secondary" id="open_target_link" href="/studio?target=rho">Open Sample &rarr;</a>
+                  <a class="btn btn-sm btn-secondary" id="open_target_link" href="/studio?target=m51">Open Sample &rarr;</a>
                 </div>
               </div>
             </div>
@@ -280,6 +356,9 @@
               <span>TIFF, PNG, 32-bit XISF &amp; JPEG</span>
             </div>
           </div>
+          <p class="scope-note">
+            Scope: Astro Studio processes single exposures and pre-stacked linear master frames locally in your browser (deep-sky astrophotography only &mdash; unrelated to astrology or Astro.build). Step 02 multi-frame stacking is planned; pair with Siril, DeepSkyStacker, or ASTAP to stack sub-exposures first, and convert Canon CR3 to DNG with <code>dnglab</code> before opening.
+          </p>
         </div>
       </section>
 
@@ -332,7 +411,7 @@
               <strong id="sky_rec_title">Balanced Deep-Sky Preset</strong>
               <span class="sky-rec-detail" id="sky_rec_detail">&mdash; RBF sky flatten + Starless fork + SCNR 0.65</span>
             </div>
-            <a class="step-learn-link" id="sky_rec_link" href="/studio?target=rho&amp;preset=balanced&amp;mode=beginner">
+            <a class="step-learn-link" id="sky_rec_link" href="/studio?target=veil&amp;preset=balanced&amp;mode=beginner">
               Launch Suburban Preset &rarr;
             </a>
           </div>
@@ -346,6 +425,9 @@
             <div>
               <div class="section-kicker">Linear &rarr; starless &rarr; final</div>
               <h2>Inspect all 18 darkroom stages</h2>
+              <p style="margin:6px 0 0;font-size:13px;color:var(--muted)">
+                Rendered from real NASA/ESA Hubble Space Telescope WFC3/UVIS linear FITS data of the Veil Nebula (NGC 6960). Step 02 (Stacking) is planned.
+              </p>
             </div>
             <div class="chapter-pills" id="chapter_pills" aria-label="Pipeline chapters">
               <span class="chapter-pill is-active" data-ch="0">00&ndash;04 Prepare</span>
@@ -382,7 +464,11 @@
                 <img
                   id="step_preview_img"
                   src="/assets/samples/steps/s00.jpg"
-                  alt="Pipeline step preview"
+                  alt="Stage 00 raw linear Veil Nebula (NGC 6960) FITS preview"
+                  width="480"
+                  height="320"
+                  loading="lazy"
+                  decoding="async"
                 />
               </div>
               <div class="step-nav-row">
@@ -394,8 +480,8 @@
 
             <div class="step-info">
               <h3 id="step_title">00. Straight From the Camera</h3>
-              <p class="step-desc" id="step_desc"></p>
-              <p class="step-why" id="step_why"></p>
+              <p class="step-desc" id="step_desc">Right out of a camera or telescope, a night-sky photo looks nearly black with only a few bright stars showing. Cameras record real dim light linearly instead of adding phone auto-brightness.</p>
+              <p class="step-why" id="step_why"><strong>Why it matters: </strong>A dark raw file is completely healthy&mdash;faint galaxies and dust sit safely down in the low numbers.</p>
 
               <div class="rosetta-block">
                 <div class="rosetta-heading">Equivalent tools in other darkrooms</div>
@@ -419,7 +505,7 @@
                 </div>
               </div>
 
-              <div class="step-watchout" id="step_watchout"></div>
+              <div class="step-watchout" id="step_watchout">Tip: Never throw away a dark night-sky photo before seeing it stretched in Step 03.</div>
               <div class="step-learn-row">
                 <a
                   id="step_learn_link"
@@ -430,7 +516,7 @@
                 >
                   Read deeper on Wikipedia
                 </a>
-                <a class="btn btn-sm btn-secondary" id="step_try_link" href="/studio?target=rho">Try This Step &rarr;</a>
+                <a class="btn btn-sm btn-secondary" id="step_try_link" href="/studio?target=veil">Try This Step &rarr;</a>
               </div>
             </div>
           </div>
@@ -451,7 +537,7 @@
                 <tbody>
                   <tr><td><code>00</code></td><td>Raw Sensor Frame</td><td>Blink / SubframeSelector</td><td>Sequence / Histogram View</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/Raw_image_format" target="_blank" rel="noopener noreferrer">RAW files</a></td></tr>
                   <tr><td><code>01</code></td><td>Single Exposure &amp; Debayer</td><td>Debayer / FormatExplorer</td><td>Conversion / Demosaic</td><td><a class="step-learn-link" href="https://en.wikipedia.org/wiki/Demosaicing" target="_blank" rel="noopener noreferrer">Bayer grids</a></td></tr>
-                  <tr><td><code>02</code></td><td>Calibration &amp; Stacking</td><td>WBPP / ImageIntegration</td><td>Registration + Stacking</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/preprocessing/stacking.html" target="_blank" rel="noopener noreferrer">Stacking</a></td></tr>
+                  <tr><td><code>02</code></td><td>Calibration &amp; Stacking (planned)</td><td>WBPP / ImageIntegration</td><td>Registration + Stacking</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/preprocessing/stacking.html" target="_blank" rel="noopener noreferrer">Stacking</a></td></tr>
                   <tr><td><code>03</code></td><td>Screen Auto-Stretch</td><td>ScreenTransferFunction</td><td>AutoStretch Display</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/stretching.html" target="_blank" rel="noopener noreferrer">Preview vs stretch</a></td></tr>
                   <tr><td><code>04</code></td><td>Linear Border Trim</td><td>DynamicCrop (Linear)</td><td>Linear Edge Crop</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/geometry.html" target="_blank" rel="noopener noreferrer">Stack border trim</a></td></tr>
                   <tr><td><code>05</code></td><td>Background &amp; LP Masking</td><td>DBE / ABE / MGC</td><td>Background Extraction (RBF)</td><td><a class="step-learn-link" href="https://siril.readthedocs.io/en/stable/processing/background.html" target="_blank" rel="noopener noreferrer">Sky gradients</a></td></tr>
@@ -502,12 +588,12 @@
               </ul>
               <div class="mode-panel-foot">
                 <div class="preset-links" aria-label="Quick target presets">
-                  <a class="preset-chip" href="/studio?target=rho&amp;preset=balanced&amp;mode=beginner">Nebula</a>
-                  <a class="preset-chip" href="/studio?target=m42&amp;preset=hdr_core&amp;mode=beginner">Bright Core HDR</a>
-                  <a class="preset-chip" href="/studio?target=m31&amp;preset=city_lp&amp;mode=beginner">City LP</a>
-                  <a class="preset-chip" href="/studio?target=rho&amp;preset=milky_way&amp;mode=beginner">Milky Way</a>
+                  <a class="preset-chip" href="/studio?target=veil&amp;preset=balanced&amp;mode=beginner">Nebula</a>
+                  <a class="preset-chip" href="/studio?target=m51&amp;preset=hdr_core&amp;mode=beginner">Bright Core HDR</a>
+                  <a class="preset-chip" href="/studio?target=m16&amp;preset=city_lp&amp;mode=beginner">City LP</a>
+                  <a class="preset-chip" href="/studio?target=veil&amp;preset=milky_way&amp;mode=beginner">Milky Way</a>
                 </div>
-                <a class="step-learn-link" id="mode_cta" href="/studio?mode=beginner&amp;target=rho">Launch Beginner Mode &rarr;</a>
+                <a class="step-learn-link" id="mode_cta" href="/studio?mode=beginner&amp;target=veil">Launch Beginner Mode &rarr;</a>
               </div>
             </div>
           </div>
@@ -554,7 +640,7 @@
               <p>Open any DNG, camera RAW, FITS, XISF, TIFF, PNG, or JPEG locally on your computer or phone.</p>
             </div>
             <div class="cta-links">
-              <a class="btn btn-primary btn-lg" href="/studio?mode=beginner&amp;target=rho">Beginner Mode &rarr;</a>
+              <a class="btn btn-primary btn-lg" href="/studio?mode=beginner&amp;target=m51">Beginner Mode &rarr;</a>
               <a class="btn btn-secondary btn-lg" href="/studio" data-launch-studio>Advanced Studio &rarr;</a>
             </div>
           </div>

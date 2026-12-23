@@ -163,7 +163,7 @@ impl AstroStudioApp {
     /// Incrementally warms up OPFS checkpoints and step thumbnails after initial paint
     /// so mobile devices render the canvas immediately instead of blocking during startup.
     pub fn step_background_warmup(&mut self, ctx: &egui::Context, is_compact: bool) {
-        if self.full_image.is_none() || self.proxy_dag.is_none() {
+        if self.full_image.is_none() || self.proxy_dag.is_none() || self.upload_job.is_some() {
             return;
         }
         if self.thumbnails_dirty {

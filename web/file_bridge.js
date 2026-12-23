@@ -364,11 +364,101 @@
     }
   }
 
+  async function fetchSampleFile(url, filename, onProgress) {
+    const emit = typeof onProgress === "function" ? onProgress : null;
+    const startedAt = performance.now();
+    let lastEmit = 0;
+    const safeName = filename || url.split("/").pop() || "sample.fits.gz";
+
+    if (emit) {
+      emit({
+        phase: "reading",
+        filename: safeName,
+        loaded: 0,
+        total: 0,
+        pct: 0,
+        startedAt,
+      });
+    }
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        return {
+          name: safeName,
+          error: `HTTP ${res.status} loading sample ${safeName}`,
+        };
+      }
+      const total = Number(res.headers.get("content-length") || "0") || 0;
+      if (res.body && typeof res.body.getReader === "function") {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.byteLength;
+          const now = performance.now();
+          if (emit && now - lastEmit >= 45) {
+            lastEmit = now;
+            const denom = Math.max(total, loaded, 1);
+            emit({
+              phase: "reading",
+              filename: safeName,
+              loaded,
+              total: Math.max(total, loaded),
+              pct: Math.min(99, Math.round((loaded / denom) * 100)),
+              startedAt,
+            });
+          }
+        }
+        const bytes = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        if (emit) {
+          emit({
+            phase: "reading",
+            filename: safeName,
+            loaded,
+            total: loaded,
+            pct: 100,
+            startedAt,
+          });
+        }
+        return { name: safeName, mime: res.headers.get("content-type") || "", bytes };
+      }
+
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (emit) {
+        emit({
+          phase: "reading",
+          filename: safeName,
+          loaded: bytes.byteLength,
+          total: bytes.byteLength,
+          pct: 100,
+          startedAt,
+        });
+      }
+      return { name: safeName, mime: res.headers.get("content-type") || "", bytes };
+    } catch (err) {
+      return {
+        name: safeName,
+        error: err && err.message ? err.message : String(err),
+      };
+    }
+  }
+
   window.__astroFiles = {
     isAvailable: () => true,
     pickImageFile,
     decodeBrowserImage,
     stageUpload,
     consumeStagedUpload,
+    fetchSampleFile,
   };
 })();

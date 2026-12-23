@@ -22,7 +22,7 @@ async function main() {
   console.log("/api/health:", healthJson);
   assert(healthJson.phase >= 3, `expected phase >= 3, got ${healthJson.phase}`);
 
-  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=veil&preset=balanced"));
   const { browser, page } = session;
 
   try {

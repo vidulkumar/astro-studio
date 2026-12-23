@@ -19,7 +19,7 @@ const BEGINNER_SCENES: [(PresetId, &str, &str); 6] = [
     (
         PresetId::BrightCoreHdr,
         "Galaxy / Bright Core",
-        "Protects blown-out Orion or Andromeda centers",
+        "Protects blown-out galaxy or nebula cores",
     ),
     (
         PresetId::WidefieldMilkyWay,

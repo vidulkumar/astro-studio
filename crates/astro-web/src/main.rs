@@ -13,6 +13,7 @@ mod inspector;
 mod mobile_ui;
 mod opfs;
 mod pipeline_runner;
+mod samples;
 mod sidebar;
 mod state;
 mod storage;

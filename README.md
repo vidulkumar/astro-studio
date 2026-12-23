@@ -9,16 +9,20 @@ See [`docs/MASTER_PLAN.md`](./docs/MASTER_PLAN.md) for the complete 5-phase arch
 
 ## Workspace Layout
 
-- `crates/astro-core` — Planar `f32` `AstroImage` buffers, 2048px proxy downsampler, bilinear Bayer debayering, strided median/MAD statistics, Midtones Transfer Function (STF), synthetic 16-bit nebula sample generator, and 15-step DAG metadata.
-- `crates/astro-io` — Pure-Rust FITS (`BITPIX` 8/16/32/-32/-64, MEF extensions, `BSCALE`/`BZERO`, `ROWORDER`, `BAYERPAT`), 8/16/32-bit TIFF, and 8/16-bit PNG decoders + 16-bit writers.
+- `crates/astro-core` — Planar `f32` `AstroImage` buffers, 2048px proxy downsampler, bilinear Bayer debayering, strided median/MAD statistics, Midtones Transfer Function (STF), internal test fixtures (`sample.rs`), and 16-active-stage DAG pipeline metadata (`01`, `03`–`17`; `02` Stacking planned).
+- `crates/astro-io` — Pure-Rust FITS/FITS.GZ (`BITPIX` 8/16/32/-32/-64, MEF extensions, `BSCALE`/`BZERO`, `ROWORDER`, `BAYERPAT`, provenance headers), XISF (zlib/lz4), Camera RAW (DNG, CR2, NEF, ARW, ORF, RW2, RAF, PEF; convert Canon CR3 to DNG first), 8/16/32-bit int & float TIFF, PNG, and JPEG decoders + 16-bit TIFF/PNG, 32-bit XISF, and JPEG writers.
 - `crates/astro-gpu` — `wgpu` `Rgba32Float` pan/zoom display renderer with manual 4-tap bilinear filtering and real-time Step 3 Auto-Stretch (STF) WGSL fragment shader.
 - `crates/astro-ai` — `512x512` midpoint-Hann tiled inference foundation (Phase 4 ONNX / Burn integration).
 - `crates/astro-web` — Shared `eframe 0.38` + `egui` UI compiling to both WASM and native desktop.
-- `web/` — Trunk web shell (`index.html`), COOP/COEP `_headers`, `wrangler.jsonc`, and Cloudflare Worker (`worker.ts`).
+- `web/` — Static homepage (`index.html`), Learn & Reference Hub (`learn.html`), Trunk workspace shell (`studio.html`), `robots.txt`, `sitemap.xml`, `llms.txt`, `llms-full.txt`, COOP/COEP `_headers`, `wrangler.jsonc`, and Cloudflare Worker (`worker.ts`).
 
-## Phase 1 Controls & Shortcuts
+## Controls & Built-In Real Observatory Samples
 
-- **Open / Drop:** Load `.fits`, `.fit`, `.fts`, `.tif`, `.tiff`, or `.png` via file picker or drag-and-drop; built-in synthetic 16-bit Rho Ophiuchi–style FITS sample loads at startup.
+- **Open / Drop:** Load `.fits`, `.fits.gz`, `.fit`, `.fts`, `.xisf`, `.dng`, `.cr2`, `.nef`, `.arw`, `.tif`, `.tiff`, `.png`, `.jpg`, or WebP locally via file picker or drag-and-drop (no uploads).
+- **Real Public Domain Sample FITS.GZ Datasets** (from NASA/STScI MAST Hubble Heritage HLSP, served under `web/assets/samples/`):
+  - `m51.fits.gz` — Whirlpool Galaxy (M51 / NGC 5194), HST ACS/WFC (Beckwith/Mutchler 2005)
+  - `veil.fits.gz` — Veil Nebula (NGC 6960), HST WFC3/UVIS (Levay/Mack 2015)
+  - `m16.fits.gz` — Eagle Nebula (M16 / Pillars of Creation), HST WFC3/UVIS SHO (Levay/Mack 2015)
 - **Pan & Zoom:** Drag to pan, mouse wheel to zoom toward cursor, double-click or press `F` to fit, press `1` for `1:1`.
 - **Auto-Stretch (STF):** `A` toggles non-destructive view stretch; `L` toggles Linked vs. Unlinked RGB; adjust Target Background and Shadows Sigma in the right Inspector alongside the live RGB histogram.
 

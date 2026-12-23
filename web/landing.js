@@ -1,36 +1,46 @@
 (() => {
   const TARGETS = {
-    rho: {
-      raw: "/assets/samples/rho_raw.jpg",
-      stf: "/assets/samples/rho_stf.jpg",
-      starless: "/assets/samples/rho_starless.jpg",
-      stars: "/assets/samples/rho_stars.jpg",
-      after: "/assets/samples/rho_final.jpg",
-      caption: "Rho Ophiuchi — golden dust clouds and glowing starlight",
-      ra: "RA 16h 25m 36s",
-      dec: "DEC −24° 27′ 36″",
-      plate: "PLATE I — RHO OPHIUCHI COMPLEX",
-      href: "/studio?target=rho",
+    m51: {
+      raw: "/assets/samples/m51_raw.jpg",
+      stf: "/assets/samples/m51_stf.jpg",
+      starless: "/assets/samples/m51_starless.jpg",
+      stars: "/assets/samples/m51_stars.jpg",
+      after: "/assets/samples/m51_final.jpg",
+      caption: "Whirlpool Galaxy (M51 / NGC 5194) — bright core HDR, spiral arms, and dust lanes",
+      credit: "Data: NASA/ESA Hubble Heritage Team (ACS/WFC, Beckwith/Mutchler 2005) · Public Domain",
+      creditUrl: "https://archive.stsci.edu/pub/hlsp/m51/version1/",
+      ra: "RA 13h 29m 53s",
+      dec: "DEC +47° 11′ 43″",
+      plate: "PLATE I — WHIRLPOOL GALAXY (M51)",
+      href: "/studio?target=m51",
     },
-    m42: {
-      raw: "/assets/samples/m42_raw.jpg",
-      stf: "/assets/samples/m42_stf.jpg",
-      after: "/assets/samples/m42_final.jpg",
-      caption: "Orion Nebula (M42) — bright core detail and surrounding hydrogen clouds",
-      ra: "RA 05h 35m 17s",
-      dec: "DEC −05° 23′ 28″",
-      plate: "PLATE II — ORION NEBULA (M42)",
-      href: "/studio?target=m42",
+    veil: {
+      raw: "/assets/samples/veil_raw.jpg",
+      stf: "/assets/samples/veil_stf.jpg",
+      starless: "/assets/samples/veil_starless.jpg",
+      stars: "/assets/samples/veil_stars.jpg",
+      after: "/assets/samples/veil_final.jpg",
+      caption: "Veil Nebula (NGC 6960) — shock-excited filaments and dense star field separation",
+      credit: "Data: NASA/ESA Hubble Heritage Team (WFC3/UVIS, Levay/Mack 2015) · Public Domain",
+      creditUrl: "https://archive.stsci.edu/pub/hlsp/heritage/veil/",
+      ra: "RA 20h 45m 38s",
+      dec: "DEC +30° 42′ 30″",
+      plate: "PLATE II — VEIL NEBULA (NGC 6960)",
+      href: "/studio?target=veil",
     },
-    m31: {
-      raw: "/assets/samples/m31_raw.jpg",
-      stf: "/assets/samples/m31_stf.jpg",
-      after: "/assets/samples/m31_final.jpg",
-      caption: "Andromeda Galaxy (M31) — flattened sky glow and spiral dust lanes",
-      ra: "RA 00h 42m 44s",
-      dec: "DEC +41° 16′ 09″",
-      plate: "PLATE III — ANDROMEDA GALAXY (M31)",
-      href: "/studio?target=m31",
+    m16: {
+      raw: "/assets/samples/m16_raw.jpg",
+      stf: "/assets/samples/m16_stf.jpg",
+      starless: "/assets/samples/m16_starless.jpg",
+      stars: "/assets/samples/m16_stars.jpg",
+      after: "/assets/samples/m16_final.jpg",
+      caption: "Eagle Nebula (M16 — Pillars of Creation) — narrowband SHO mapped from linear FITS",
+      credit: "Data: NASA/ESA Hubble Heritage Team (WFC3/UVIS, Levay/Mack 2015) · Public Domain",
+      creditUrl: "https://archive.stsci.edu/pub/hlsp/heritage/m16/",
+      ra: "RA 18h 18m 48s",
+      dec: "DEC −13° 49′ 00″",
+      plate: "PLATE III — EAGLE NEBULA (M16)",
+      href: "/studio?target=m16",
     },
   };
 
@@ -241,7 +251,7 @@
       siril: "CLAHE Local Contrast",
       ps: "Clarity / High-Radius USM",
       other: "Darktable Local Contrast",
-      watch: "Keep Blend Amount around 25–45% and leave Star Protection checked if Step 08 Star Removal is off.",
+      watch: "Keep Blend Amount around 25–45% and leave Star Protection checked if Step 09 Star Removal is off.",
       learnUrl: "https://siril.readthedocs.io/en/stable/processing/clahe.html",
       learnLabel: "Local histogram equalization / CLAHE (Siril Docs) ↗",
     },
@@ -316,8 +326,8 @@
 
   const LAYER_META = {
     raw: {
-      pill: "00 \u00b7 Raw Camera",
-      alt: "Unstretched raw exposure straight from camera",
+      pill: "00 \u00b7 Raw Linear",
+      alt: "Unstretched linear FITS data before processing",
       hist: "LINEAR",
       med: "MED 0.012",
       r: "M1 27 L4 27 L8 5 L14 27 L87 27",
@@ -334,8 +344,8 @@
       b: "M1 27 C10 27 16 11 28 17 C42 22 60 25 87 27",
     },
     starless: {
-      pill: "08 \u00b7 Starless Gas",
-      alt: "Starless nebula layer with stars separated out",
+      pill: "09 \u00b7 Starless Gas",
+      alt: "Starless layer with stars separated out",
       hist: "STARLESS",
       med: "MED 0.165",
       r: "M1 27 C14 27 22 7 34 11 C46 15 62 23 87 27",
@@ -469,6 +479,7 @@
     const beforeImg = document.getElementById("wipe_before_img");
     const afterImg = document.getElementById("wipe_after_img");
     const captionEl = document.getElementById("target_caption");
+    const creditEl = document.getElementById("target_credit");
     const openLink = document.getElementById("open_target_link");
     const beforePill = document.getElementById("wipe_before_pill");
     const raEl = document.getElementById("atlas_ra");
@@ -483,7 +494,7 @@
     const dropOverlay = document.getElementById("hero_drop_overlay");
     if (!stage || !beforeWrap || !divider) return;
 
-    let currentTarget = "rho";
+    let currentTarget = "m51";
     let beforeMode = "raw";
     let pct = 50;
 
@@ -515,6 +526,10 @@
       }
       if (afterImg) afterImg.src = meta.after;
       if (captionEl) captionEl.textContent = meta.caption;
+      if (creditEl) {
+        creditEl.textContent = meta.credit || "";
+        if (meta.creditUrl) creditEl.href = meta.creditUrl;
+      }
       if (openLink) openLink.href = meta.href;
       if (beforePill) beforePill.textContent = lMeta.pill;
       if (raEl) raEl.textContent = meta.ra;
@@ -656,19 +671,19 @@
       dark: {
         title: "Dark-Sky Broadband Preset",
         detail: "\u2014 Gentle RBF + natural star color + deeper shadow floor",
-        href: "/studio?target=rho&preset=balanced&mode=beginner",
+        href: "/studio?target=veil&preset=balanced&mode=beginner",
         cta: "Launch Dark-Sky Preset \u2192",
       },
       suburban: {
         title: "Balanced Deep-Sky Preset",
         detail: "\u2014 RBF sky flatten + Starless fork + SCNR 0.65",
-        href: "/studio?target=rho&preset=balanced&mode=beginner",
+        href: "/studio?target=veil&preset=balanced&mode=beginner",
         cta: "Launch Suburban Preset \u2192",
       },
       city: {
         title: "City / Light Pollution Preset",
         detail: "\u2014 Two-pass Vignette+Glow + Pollution Map + 6-scale chroma NR",
-        href: "/studio?target=m31&preset=city_lp&mode=beginner",
+        href: "/studio?target=m16&preset=city_lp&mode=beginner",
         cta: "Launch City LP Preset \u2192",
       },
     };
@@ -710,7 +725,7 @@
           "Visual guides showing what to aim for at each stage",
         ],
         cta: "Launch Beginner Mode \u2192",
-        href: "/studio?mode=beginner&target=rho",
+        href: "/studio?mode=beginner&target=veil",
       },
       advanced: {
         heading: "Full 17-Step Linear & Starless DAG",
@@ -721,7 +736,7 @@
           "6-scale CIELAB chroma cleanup, SCNR, spline curves, Undo & History",
         ],
         cta: "Launch Full Pipeline \u2192",
-        href: "/studio?mode=advanced&target=rho",
+        href: "/studio?mode=advanced&target=veil",
       },
     };
 
@@ -826,7 +841,7 @@
       }
       if (tryLink) {
         const stepParam = activeIdx >= 3 ? `&step=${activeIdx}&enable=1` : activeIdx === 1 ? "&step=1" : "";
-        tryLink.href = `/studio?target=rho${stepParam}`;
+        tryLink.href = `/studio?target=veil${stepParam}`;
         tryLink.textContent =
           activeIdx >= 3 ? `Try Step ${meta.num} in Studio \u2192` : "Open Step in Studio \u2192";
       }
@@ -992,7 +1007,7 @@
           runner: "HaLRGB (Luminance + R/G/B + H\u03b1 blend)",
           why: "Monochrome sensors capture emission lines using 100% of photosites with zero Bayer efficiency loss, cutting cleanly through city light and Moonlight.",
           avoid: "Broadband CLS/UHC filters \u2014 dedicated LRGB or narrowband isolates far better on mono sensors.",
-          steps: "Step 05 RBF Background -> Step 08 Starless Fork -> Step 15 SCNR -> Step 16 Vibrance.",
+          steps: "Step 05 RBF Background -> Step 09 Starless Fork -> Step 15 SCNR -> Step 16 Vibrance.",
         };
       }
       if (target === "reflection" || target === "galaxy") {
@@ -1025,7 +1040,7 @@
           sky === "dark"
             ? "Ultra-narrow 3nm below f/3 optics (use 5\u20137nm or f/2 pre-shifted to prevent bandpass shift)."
             : "Broadband CLS filters under white LED streetlights \u2014 dual-band gives 4\u20138x stronger nebula SNR.",
-        steps: "Step 05 RBF Background -> Step 08 Starless Fork -> Step 12 Chroma NR -> Step 14 Star Merge -> Step 15 SCNR.",
+        steps: "Step 05 RBF Background -> Step 09 Starless Fork -> Step 12 Chroma NR -> Step 14 Star Merge -> Step 15 SCNR.",
       };
     }
 
@@ -1074,7 +1089,7 @@
       if (stepsEl) stepsEl.textContent = rec.steps;
       if (studioEl) {
         const targetSlug =
-          state.target === "galaxy" ? "m31" : state.target === "emission" ? "m42" : "rho";
+          state.target === "galaxy" ? "m51" : state.target === "emission" ? (state.cam === "mono" ? "m16" : "veil") : "veil";
         const presetSlug =
           state.sky === "city"
             ? "city_lp"

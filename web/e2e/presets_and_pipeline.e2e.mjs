@@ -403,7 +403,7 @@ function buildBorderedMagentaFits(w = 192, h = 128) {
 
 async function verifyStarlessDownstreamPersistence() {
   const session = await launchAstroPage(
-    studioUrl(E2E_URL, "?target=rho&preset=clean"),
+    studioUrl(E2E_URL, "?target=veil&preset=clean"),
     { viewport: { width: 1440, height: 900 } },
   );
   const { browser, page } = session;

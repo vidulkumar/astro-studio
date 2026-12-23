@@ -173,6 +173,167 @@ pub fn trigger_open_file_dialog(load_id: u64, tx: Sender<PendingFileLoad>, ctx: 
     }
 }
 
+pub fn trigger_sample_fetch(
+    load_id: u64,
+    url: String,
+    filename: String,
+    tx: Sender<PendingFileLoad>,
+    ctx: egui::Context,
+) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use eframe::wasm_bindgen::JsCast as _;
+        use eframe::wasm_bindgen::closure::Closure;
+
+        let Some(window) = web_sys::window() else {
+            let _ = tx.send(PendingFileLoad::Error {
+                load_id,
+                filename,
+                message: "Browser window unavailable.".to_owned(),
+            });
+            ctx.request_repaint();
+            return;
+        };
+        let Ok(bridge) = js_sys::Reflect::get(&window, &"__astroFiles".into()) else {
+            let _ = tx.send(PendingFileLoad::Error {
+                load_id,
+                filename,
+                message: "Browser file bridge not initialized yet; please try again.".to_owned(),
+            });
+            ctx.request_repaint();
+            return;
+        };
+        let Ok(fetch_val) = js_sys::Reflect::get(&bridge, &"fetchSampleFile".into()) else {
+            let _ = tx.send(PendingFileLoad::Error {
+                load_id,
+                filename,
+                message: "Sample loader missing from browser file bridge.".to_owned(),
+            });
+            ctx.request_repaint();
+            return;
+        };
+        let Some(fetch_fn) = fetch_val.dyn_ref::<js_sys::Function>() else {
+            let _ = tx.send(PendingFileLoad::Error {
+                load_id,
+                filename,
+                message: "Invalid sample loader function.".to_owned(),
+            });
+            ctx.request_repaint();
+            return;
+        };
+
+        let tx_prog = tx.clone();
+        let ctx_prog = ctx.clone();
+        let fallback_name = filename.clone();
+        let on_progress = Closure::<dyn FnMut(eframe::wasm_bindgen::JsValue)>::new(
+            move |info: eframe::wasm_bindgen::JsValue| {
+                let name = js_sys::Reflect::get(&info, &"filename".into())
+                    .ok()
+                    .and_then(|v| v.as_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| fallback_name.clone());
+                let loaded = js_sys::Reflect::get(&info, &"loaded".into())
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0) as u64;
+                let total = js_sys::Reflect::get(&info, &"total".into())
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0) as u64;
+                let _ = tx_prog.send(PendingFileLoad::ReadProgress {
+                    load_id,
+                    filename: name,
+                    loaded,
+                    total,
+                });
+                ctx_prog.request_repaint();
+            },
+        );
+
+        let Ok(promise_val) = fetch_fn.call3(
+            &bridge,
+            &url.into(),
+            &filename.clone().into(),
+            on_progress.as_ref(),
+        ) else {
+            let _ = tx.send(PendingFileLoad::Error {
+                load_id,
+                filename,
+                message: "Could not start sample download.".to_owned(),
+            });
+            ctx.request_repaint();
+            return;
+        };
+        let Ok(promise) = promise_val.dyn_into::<js_sys::Promise>() else {
+            let _ = tx.send(PendingFileLoad::Error {
+                load_id,
+                filename,
+                message: "Sample download did not return a Promise.".to_owned(),
+            });
+            ctx.request_repaint();
+            return;
+        };
+
+        wasm_bindgen_futures::spawn_local(async move {
+            let _keep_alive = on_progress;
+            match wasm_bindgen_futures::JsFuture::from(promise).await {
+                Ok(val) if !val.is_null() && !val.is_undefined() => {
+                    if let Some(msg) = parse_js_file_payload(load_id, &val, &filename) {
+                        let _ = tx.send(msg);
+                    } else {
+                        let _ = tx.send(PendingFileLoad::Error {
+                            load_id,
+                            filename,
+                            message: "Sample response was empty.".to_owned(),
+                        });
+                    }
+                }
+                Ok(_) => {
+                    let _ = tx.send(PendingFileLoad::Error {
+                        load_id,
+                        filename,
+                        message: "Sample response was empty.".to_owned(),
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(PendingFileLoad::Error {
+                        load_id,
+                        filename,
+                        message: format!("Failed to fetch sample: {err:?}"),
+                    });
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let rel = url.trim_start_matches('/');
+        let path_a = std::path::PathBuf::from("web").join(rel);
+        let path_b = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web")
+            .join(rel);
+        std::thread::spawn(move || {
+            let chosen = if path_a.exists() { path_a } else { path_b };
+            let msg = match std::fs::read(&chosen) {
+                Ok(bytes) => PendingFileLoad::RawBytes {
+                    load_id,
+                    filename,
+                    bytes,
+                },
+                Err(err) => PendingFileLoad::Error {
+                    load_id,
+                    filename,
+                    message: format!("Failed to read {}: {err}", chosen.display()),
+                },
+            };
+            let _ = tx.send(msg);
+            ctx.request_repaint();
+        });
+    }
+}
+
 pub fn trigger_browser_image_fallback(
     load_id: u64,
     filename: String,

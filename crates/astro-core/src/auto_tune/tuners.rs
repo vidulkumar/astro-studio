@@ -281,7 +281,7 @@ pub fn auto_deconvolution_with_profile(
     let scale = profile.deconv_scale.clamp(0.5, 1.25);
     let (stars, fwhm, _) = measure_star_psf(img, 5.5);
     let psf_sigma = if stars >= 3 && fwhm > 0.5 {
-        (fwhm / 2.3548).clamp(0.8, 2.8)
+        (fwhm / 2.3548).clamp(0.65, 2.8)
     } else {
         1.4
     };
@@ -290,10 +290,18 @@ pub fn auto_deconvolution_with_profile(
     cfg.auto_psf = true;
     cfg.luminance_only = true;
     cfg.psf_sigma = psf_sigma;
-    cfg.iterations = lerp(3.0, 10.0, clean_t).round().clamp(2.0, 14.0) as u32;
+    let mut iterations = lerp(3.0, 10.0, clean_t).round().clamp(2.0, 14.0) as u32;
+    let mut amount = (lerp(0.35, 0.72, clean_t) * scale).clamp(0.20, 0.85);
+    if stars >= 3 && fwhm > 0.5 && fwhm < 2.2 {
+        amount *= ramp(fwhm, 1.2, 2.4).max(0.35);
+        if fwhm < 2.0 {
+            iterations = iterations.min(5);
+        }
+    }
+    cfg.iterations = iterations;
     cfg.dering_threshold = lerp(4.0, 2.8, clean_t);
     cfg.regularization = lerp(0.32, 0.14, clean_t);
-    cfg.amount = (lerp(0.35, 0.72, clean_t) * scale).clamp(0.20, 0.85);
+    cfg.amount = amount;
     format!(
         "Auto Deconv: PSF {psf_sigma:.2}px, {} iters, dering {:.1}σ, blend {:.0}%.",
         cfg.iterations,

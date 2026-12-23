@@ -1,10 +1,10 @@
 //! Upload-First empty dropzone, multi-stage progress bar with `%` + expected/left time (ETA),
 //! error recovery card, and background export/thumbnail progress bar.
 
-use astro_core::SampleTarget;
 use egui::{Align2, Color32, Pos2, ProgressBar, Rect, RichText, Stroke, Vec2};
 
 use crate::file_dialog::trigger_open_file_dialog;
+use crate::samples::StudioSample;
 use crate::state::{AstroStudioApp, EditorExperience, MobileTab, WorkspaceMode};
 use crate::upload_job::{UploadError, UploadProgressSnapshot};
 
@@ -59,7 +59,7 @@ fn render_upload_first_empty_card(
     let is_compact = rect.width() < 460.0;
     let card_w = (rect.width() - if is_compact { 20.0 } else { 32.0 }).clamp(250.0, 520.0);
     let margin = if is_compact { 14 } else { 20 };
-    let mut load_sample: Option<SampleTarget> = None;
+    let mut load_sample: Option<StudioSample> = None;
     let mut trigger_upload = false;
 
     egui::Area::new(ui.scope_id().with("empty_upload_card_area"))
@@ -128,9 +128,9 @@ fn render_upload_first_empty_card(
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
                             for (target, probe_key, label) in [
-                                (SampleTarget::RhoOphiuchi, "empty_sample_rho", "Rho Ophiuchi"),
-                                (SampleTarget::OrionM42, "empty_sample_m42", "Orion M42"),
-                                (SampleTarget::AndromedaM31, "empty_sample_m31", "Andromeda M31"),
+                                (StudioSample::WhirlpoolM51, "empty_sample_m51", "Whirlpool M51"),
+                                (StudioSample::VeilNgc6960, "empty_sample_veil", "Veil NGC 6960"),
+                                (StudioSample::EagleM16, "empty_sample_m16", "Eagle M16"),
                             ] {
                                 let r = ui.button(label);
                                 app.ui_probe.record_rect(probe_key, r.rect);
@@ -380,7 +380,7 @@ fn render_centered_error_card(
                         if resp.clicked() {
                             try_another = true;
                         }
-                        if ui.button("Try Rho Ophiuchi Sample").clicked() {
+                        if ui.button("Try Whirlpool M51 FITS").clicked() {
                             load_rho = true;
                         }
                         if ui.button("Dismiss").clicked() {
@@ -399,7 +399,7 @@ fn render_centered_error_card(
         app.upload_error = None;
         app.workspace_mode = WorkspaceMode::Studio;
         app.mobile_tab = MobileTab::View;
-        app.load_sample_target(SampleTarget::RhoOphiuchi, ctx);
+        app.load_sample_target(StudioSample::WhirlpoolM51, ctx);
     } else if dismiss {
         app.upload_error = None;
     }

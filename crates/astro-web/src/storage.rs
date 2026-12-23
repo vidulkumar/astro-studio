@@ -7,8 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::state::EditorExperience;
 use crate::theme::ThemePreset;
 
+#[cfg(target_arch = "wasm32")]
 const MODE_PREF_KEY: &str = "astro_studio_mode_v1";
+#[cfg(target_arch = "wasm32")]
 const THEME_PREF_KEY: &str = "astro_studio_theme_v1";
+#[cfg(target_arch = "wasm32")]
 const RECIPE_PREFIX: &str = "astro_studio_recipe_v1:";
 pub const RECIPE_SCHEMA_VERSION: u32 = 2;
 
@@ -49,6 +52,7 @@ impl SavedRecipe {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn recipe_key(image_name: &str) -> String {
     let clean: String = image_name
         .chars()

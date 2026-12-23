@@ -5,9 +5,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use astro_core::{
     AstroImage, BayerPattern, CurveChannel, DagPipelineCache, EditHistory, HistoryEntry,
     ImageDiagnostic, ImageStats, PipelineParams, PipelineStep, PresetId, PresetRecommendation,
-    SampleTarget, StfParams, apply_preset_adaptive, auto_tune_all_enabled,
-    auto_tune_step_with_preset, build_combined_curve_lut_rgba, build_preset_params, compute_stats,
-    generate_sample_target, preset_info, recommend_preset, resync_auto_steps,
+    StfParams, apply_preset_adaptive, auto_tune_all_enabled, auto_tune_step_with_preset,
+    build_combined_curve_lut_rgba, build_preset_params, compute_stats, preset_info,
+    recommend_preset, resync_auto_steps,
 };
 use astro_gpu::{CompareOverlayConfig, ViewportState};
 
@@ -16,9 +16,18 @@ use crate::async_events::{
     consume_staged_upload_if_present_wrap, initial_preset_from_url, initial_sample_from_url,
     set_body_ready_flag,
 };
+use crate::file_dialog::trigger_sample_fetch;
 use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available};
+use crate::samples::StudioSample;
 use crate::theme::{ThemePreset, ThemeTokens};
 use crate::upload_job::{ExportJob, UploadError, UploadJob, UploadProgressSnapshot};
+
+#[derive(Debug, Clone, Copy)]
+pub struct PendingUrlSampleSetup {
+    pub preset: Option<PresetId>,
+    pub step: Option<PipelineStep>,
+    pub enable_step: bool,
+}
 
 pub const PROXY_MAX_LONG_EDGE: u32 = 2048;
 pub const MOBILE_PROXY_MAX_LONG_EDGE: u32 = 960;
@@ -124,7 +133,9 @@ pub struct AstroStudioApp {
     pub workspace_mode: WorkspaceMode,
     pub mobile_tab: MobileTab,
     pub theme_preset: ThemePreset,
-    pub selected_sample: Option<SampleTarget>,
+    pub selected_sample: Option<StudioSample>,
+    pub pending_sample_target: Option<(u64, StudioSample)>,
+    pub pending_url_sample_setup: Option<PendingUrlSampleSetup>,
     pub active_preset: Option<PresetId>,
     pub recommended_preset: Option<PresetRecommendation>,
     pub preset_customized: bool,
@@ -236,6 +247,8 @@ impl AstroStudioApp {
             mobile_tab: MobileTab::View,
             theme_preset: crate::storage::load_theme_pref().unwrap_or_default(),
             selected_sample: None,
+            pending_sample_target: None,
+            pending_url_sample_setup: None,
             active_preset: Some(PresetId::CleanStart),
             recommended_preset: None,
             preset_customized: false,
@@ -332,23 +345,11 @@ impl AstroStudioApp {
             set_body_ready_flag(false);
         } else if let Some(target) = initial_sample_from_url() {
             app.load_sample_target(target, &cc.egui_ctx);
-            if let Some(preset) = initial_preset_from_url() {
-                app.apply_preset_with_step_jump(preset, false);
-                app.available_saved_recipe = None;
-            }
-            if let Some(step) = crate::async_events::initial_step_from_url() {
-                app.select_step(step);
-                if crate::async_events::initial_enable_from_url()
-                    && step.is_processing_stage()
-                    && !app.params.is_step_enabled(step)
-                {
-                    app.toggle_step_enabled(step);
-                    app.auto_tune_active_step();
-                }
-            }
-            app.history.clear();
-            app.recipe_autosave_dirty = false;
-            app.recipe_saved_label = None;
+            app.pending_url_sample_setup = Some(PendingUrlSampleSetup {
+                preset: initial_preset_from_url(),
+                step: crate::async_events::initial_step_from_url(),
+                enable_step: crate::async_events::initial_enable_from_url(),
+            });
         } else {
             app.ready_notified = true;
             set_body_ready_flag(true);
@@ -584,25 +585,23 @@ impl AstroStudioApp {
         self.active_load_id
     }
 
-    pub fn load_sample_target(&mut self, target: SampleTarget, ctx: &egui::Context) {
-        self.next_file_load_id();
-        self.selected_sample = Some(target);
-        self.upload_job = None;
-        self.last_upload_snapshot = None;
+    pub fn load_sample_target(&mut self, target: StudioSample, ctx: &egui::Context) {
+        let load_id = self.next_file_load_id();
+        self.pending_sample_target = Some((load_id, target));
+        self.pending_url_sample_setup = None;
+        self.upload_job = Some(UploadJob::new_reading(target.filename().to_owned(), 0));
+        self.last_upload_snapshot = self.upload_job.as_mut().map(UploadJob::snapshot);
         self.upload_error = None;
-        let (w, h) = if crate::async_events::is_compact_viewport() {
-            (720, 480)
-        } else {
-            (1280, 854)
-        };
-        let mut synthetic = generate_sample_target(target, w, h);
-        synthetic.metadata.name = target.filename().to_owned();
-        synthetic.metadata.bit_depth_label = "16-bit FITS (Sample)".to_owned();
         self.upload_banner = None;
-        self.set_loaded_image(synthetic, None, true, false, ctx);
-        self.status_message = format!(
-            "Loaded sample: {} (Clean Start — pick a Preset or enable steps to edit)",
-            target.label()
+        self.ready_notified = false;
+        set_body_ready_flag(false);
+        self.status_message = format!("Fetching {} FITS...", target.label());
+        trigger_sample_fetch(
+            load_id,
+            target.asset_path().to_owned(),
+            target.filename().to_owned(),
+            self.file_tx.clone(),
+            ctx.clone(),
         );
     }
 
@@ -610,6 +609,8 @@ impl AstroStudioApp {
         self.next_file_load_id();
         self.upload_job = None;
         self.last_upload_snapshot = None;
+        self.pending_sample_target = None;
+        self.pending_url_sample_setup = None;
         if self.full_image.is_none() {
             self.ready_notified = true;
             set_body_ready_flag(true);

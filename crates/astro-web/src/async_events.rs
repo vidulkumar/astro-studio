@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use astro_core::{
     AstroImage, ColorSpace, CurveChannel, DagPipelineCache, ImageMetadata, PipelineParams,
-    PipelineStep, PresetId, SampleTarget, compute_auto_stf, compute_stats, diagnose_image,
+    PipelineStep, PresetId, compute_auto_stf, compute_stats, diagnose_image,
     is_likely_pre_stretched, measure_effective_patch_noise, preset_from_slug,
     recommend_preset_with_noise,
 };
@@ -15,9 +15,10 @@ use crate::file_dialog::{
     PendingFileLoad, consume_staged_upload_if_present, trigger_browser_image_fallback,
 };
 use crate::opfs::save_checkpoint_async;
+use crate::samples::StudioSample;
 use crate::state::{
     AstroStudioApp, CompareReference, EditorExperience, MOBILE_PROXY_MAX_LONG_EDGE, MobileTab,
-    PROXY_MAX_LONG_EDGE, PipelineViewMode, UploadBanner, WorkspaceMode,
+    PROXY_MAX_LONG_EDGE, PendingUrlSampleSetup, PipelineViewMode, UploadBanner, WorkspaceMode,
 };
 use crate::upload_job::{ExportJob, PreparedUpload, UploadError, UploadJob, UploadTickOutcome};
 
@@ -60,6 +61,46 @@ impl AstroStudioApp {
         let secs = prepared.elapsed_sec;
         self.apply_prepared_image(prepared, true, true, ctx);
         self.status_message = format!("Loaded {name} ({dims}, {fmt}) in {secs:.1}s");
+    }
+
+    pub fn set_prepared_sample(
+        &mut self,
+        prepared: PreparedUpload,
+        target: StudioSample,
+        setup: Option<PendingUrlSampleSetup>,
+        ctx: &egui::Context,
+    ) {
+        let dims = format!("{}x{}", prepared.full_image.width, prepared.full_image.height);
+        let fmt = prepared.full_image.metadata.bit_depth_label.clone();
+        self.selected_sample = Some(target);
+        self.workspace_mode = WorkspaceMode::Studio;
+        self.mobile_tab = MobileTab::View;
+        self.upload_banner = None;
+        self.apply_prepared_image(prepared, true, false, ctx);
+        if let Some(cfg) = setup {
+            if let Some(preset) = cfg.preset {
+                self.apply_preset_with_step_jump(preset, false);
+                self.available_saved_recipe = None;
+            }
+            if let Some(step) = cfg.step {
+                self.select_step(step);
+                if cfg.enable_step
+                    && step.is_processing_stage()
+                    && !self.params.is_step_enabled(step)
+                {
+                    self.toggle_step_enabled(step);
+                    self.auto_tune_active_step();
+                }
+            }
+            self.history.clear();
+            self.recipe_autosave_dirty = false;
+            self.recipe_saved_label = None;
+        }
+        self.status_message = format!(
+            "Loaded {} — {} ({dims}, {fmt})",
+            target.label(),
+            target.credit_short()
+        );
     }
 
     fn apply_prepared_image(
@@ -300,12 +341,16 @@ impl AstroStudioApp {
                 PendingFileLoad::Error { filename, message, .. } => {
                     self.upload_job = None;
                     self.last_upload_snapshot = None;
+                    self.pending_sample_target = None;
+                    self.pending_url_sample_setup = None;
                     self.record_upload_error(filename, message);
                 }
                 PendingFileLoad::ClearLoading { .. } => {
                     if self.upload_job.is_some() {
                         self.upload_job = None;
                         self.last_upload_snapshot = None;
+                        self.pending_sample_target = None;
+                        self.pending_url_sample_setup = None;
                         if self.full_image.is_none() {
                             self.ready_notified = true;
                             set_body_ready_flag(true);
@@ -355,11 +400,23 @@ impl AstroStudioApp {
                 }
                 UploadTickOutcome::Failed(uerr) => {
                     self.last_upload_snapshot = None;
+                    self.pending_sample_target = None;
+                    self.pending_url_sample_setup = None;
                     self.record_upload_error(uerr.filename, uerr.message);
                     ctx.request_repaint();
                 }
                 UploadTickOutcome::Completed(prepared) => {
-                    self.set_prepared_image(*prepared, ctx);
+                    let matched_sample = self
+                        .pending_sample_target
+                        .take()
+                        .and_then(|(id, target)| (id == self.active_load_id).then_some(target));
+                    if let Some(target) = matched_sample {
+                        let setup = self.pending_url_sample_setup.take();
+                        self.set_prepared_sample(*prepared, target, setup, ctx);
+                    } else {
+                        self.pending_url_sample_setup = None;
+                        self.set_prepared_image(*prepared, ctx);
+                    }
                     ctx.request_repaint();
                 }
             }
@@ -433,21 +490,12 @@ pub(crate) fn set_body_ready_flag(ready: bool) {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn set_body_ready_flag(_ready: bool) {}
 
-pub(crate) fn initial_sample_from_url() -> Option<SampleTarget> {
+pub(crate) fn initial_sample_from_url() -> Option<StudioSample> {
     #[cfg(target_arch = "wasm32")]
     if let Some(window) = web_sys::window()
         && let Ok(search) = window.location().search()
     {
-        let q = search.to_ascii_lowercase();
-        if q.contains("target=m42") || q.contains("target=orion") {
-            return Some(SampleTarget::OrionM42);
-        }
-        if q.contains("target=m31") || q.contains("target=andromeda") {
-            return Some(SampleTarget::AndromedaM31);
-        }
-        if q.contains("target=rho") {
-            return Some(SampleTarget::RhoOphiuchi);
-        }
+        return StudioSample::from_url_query(&search);
     }
     None
 }

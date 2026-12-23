@@ -1,4 +1,4 @@
-const CACHE_NAME = "astro-studio-v4";
+const CACHE_NAME = "astro-studio-v5";
 const PRECACHE_URLS = [
   "/",
   "/learn",
@@ -63,7 +63,16 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/sw.js" ||
+    url.pathname === "/robots.txt" ||
+    url.pathname === "/sitemap.xml" ||
+    url.pathname === "/llms.txt" ||
+    url.pathname === "/llms-full.txt"
+  ) {
+    return;
+  }
 
   // Cache-first for immutable content-hashed WASM and glue assets.
   if (/^\/astro-web-.*\.(wasm|js)$/.test(url.pathname)) {

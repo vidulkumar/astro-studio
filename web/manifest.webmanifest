@@ -2,7 +2,7 @@
   "id": "/studio",
   "name": "Astro Studio — Astrophotography Darkroom",
   "short_name": "Astro Studio",
-  "description": "Local 15-step astrophotography calibration and processing workspace for DNG, FITS, XISF, TIFF, PNG, and JPEG.",
+  "description": "Local browser astrophotography raw image processing darkroom for FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG with 32-bit float precision and zero uploads.",
   "start_url": "/studio?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -39,9 +39,9 @@
       "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Try Rho Ophiuchi Sample",
-      "short_name": "Sample",
-      "url": "/studio?target=rho",
+      "name": "Try Whirlpool Galaxy (M51) Sample",
+      "short_name": "M51 Sample",
+      "url": "/studio?target=m51",
       "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
     },
     {

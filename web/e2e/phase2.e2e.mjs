@@ -49,7 +49,7 @@ async function main() {
     "missing COEP header on /api/health",
   );
 
-  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=veil&preset=balanced"));
   const { browser, page } = session;
 
   try {

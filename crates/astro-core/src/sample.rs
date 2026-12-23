@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::image::{AstroImage, BayerPattern, ColorSpace, ImageMetadata};
 
+/// Deterministic procedural sample targets used as internal unit/integration test fixtures.
+/// The web app (`/studio` and `/`) loads genuine public-domain observatory `.fits.gz` datasets instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SampleTarget {
     #[default]

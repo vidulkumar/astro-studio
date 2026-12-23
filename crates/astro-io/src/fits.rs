@@ -427,6 +427,27 @@ pub fn encode_fits_u16(image: &AstroImage) -> Vec<u8> {
     push_fits_card(&mut out, "BZERO   =              32768.0 / Unsigned 16-bit offset");
     push_fits_card(&mut out, "ROWORDER= 'TOP-DOWN'           / Top-to-bottom row order");
     push_fits_card(&mut out, "CREATOR = 'Astro Studio 0.1'   / Astro Studio FITS writer");
+    const ALLOWED_KEYS: &[&str] = &[
+        "OBJECT", "TELESCOP", "INSTRUME", "FILTER", "ORIGIN", "CREDIT", "LICENSE", "RA", "DEC",
+        "EXPTIME",
+    ];
+    for (raw_key, raw_val) in &image.metadata.fits_headers {
+        let key = raw_key.trim().to_ascii_uppercase();
+        if !ALLOWED_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        let val: String = raw_val
+            .chars()
+            .filter(|c| c.is_ascii() && !c.is_ascii_control())
+            .collect();
+        let val = val.trim().replace('\'', " ");
+        if val.is_empty() {
+            continue;
+        }
+        let max_val_len = 66;
+        let clipped: String = val.chars().take(max_val_len).collect();
+        push_fits_card(&mut out, &format!("{key:<8}= '{clipped}'"));
+    }
     push_fits_card(&mut out, "END");
 
     while out.len() % FITS_BLOCK_BYTES != 0 {

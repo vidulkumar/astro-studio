@@ -1,9 +1,10 @@
 //! Reusable desktop and mobile UI components: mode toggle, preset picker,
 //! sample picker, active pipeline chain bar, and grouped step toggle rows.
 
-use astro_core::{PRESETS, PipelineStep, PresetId, SampleTarget, preset_info};
+use astro_core::{PRESETS, PipelineStep, PresetId, preset_info};
 use egui::{RichText, Stroke, Vec2};
 
+use crate::samples::StudioSample;
 use crate::state::{
     AstroStudioApp, CompareReference, EditorExperience, PipelineViewMode, WorkspaceMode,
 };
@@ -105,7 +106,7 @@ pub fn render_sample_picker_combo(
     width: f32,
     compact: bool,
 ) {
-    let mut chosen_sample: Option<SampleTarget> = None;
+    let mut chosen_sample: Option<StudioSample> = None;
     let doc_label = if app.is_custom_upload {
         app.full_image
             .as_ref()
@@ -113,11 +114,7 @@ pub fn render_sample_picker_combo(
             .unwrap_or_else(|| "Custom".to_owned())
     } else if let Some(t) = app.selected_sample {
         if compact {
-            match t {
-                SampleTarget::RhoOphiuchi => "Rho Oph".to_owned(),
-                SampleTarget::OrionM42 => "M42 Orion".to_owned(),
-                SampleTarget::AndromedaM31 => "M31 Gal".to_owned(),
-            }
+            t.short_label().to_owned()
         } else {
             t.label().to_owned()
         }
@@ -131,7 +128,7 @@ pub fn render_sample_picker_combo(
         .selected_text(doc_label)
         .width(width)
         .show_ui(ui, |ui| {
-            for t in SampleTarget::ALL {
+            for t in StudioSample::ALL {
                 let selected = !app.is_custom_upload && app.selected_sample == Some(t);
                 if ui.selectable_label(selected, t.label()).clicked() {
                     chosen_sample = Some(t);

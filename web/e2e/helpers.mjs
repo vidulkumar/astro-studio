@@ -358,8 +358,13 @@ export async function launchAstroPage(url = DEFAULT_E2E_URL, options = {}) {
       undefined,
       { timeout: 60000 },
     );
-    // Let eframe + wgpu render the initial sample frames and thumbnails.
-    await page.waitForTimeout(1000);
+    await page.waitForFunction(
+      () => document.body.dataset.astroReady === "1",
+      undefined,
+      { timeout: 60000 },
+    );
+    // Let eframe + wgpu present the initial sample frame.
+    await page.waitForTimeout(300);
   } else {
     await page.waitForTimeout(500);
   }

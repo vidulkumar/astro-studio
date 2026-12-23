@@ -41,7 +41,7 @@ export default {
     }
 
     if (url.pathname === "/app" || url.pathname === "/app/") {
-      return Response.redirect(new URL(`/studio${url.search}`, url).toString(), 302);
+      return Response.redirect(new URL(`/studio${url.search}`, url).toString(), 301);
     }
 
     if (url.pathname.startsWith("/api/")) {

@@ -953,6 +953,33 @@ code {
   color: var(--muted);
 }
 
+.viewer-caption-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 220px;
+}
+
+.target-credit {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  width: fit-content;
+}
+
+.target-credit:hover {
+  color: var(--text);
+}
+
+.scope-note {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 .viewer-footer-right {
   display: flex;
   align-items: center;

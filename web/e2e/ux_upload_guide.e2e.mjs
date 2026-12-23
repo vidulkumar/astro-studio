@@ -404,7 +404,7 @@ async function verifyMobileStudioUploadAndHomeHandoff() {
   const { browser: b2, page: p2 } = hSession;
 
   try {
-    const sampleImg = path.resolve("assets/samples/m42_final.jpg");
+    const sampleImg = path.resolve("assets/samples/m51_final.jpg");
     await Promise.all([
       p2.waitForURL("**/studio?upload=1*", { timeout: 20000 }),
       p2.setInputFiles("#home_upload_input", sampleImg),

@@ -69,7 +69,7 @@ async function verifyHomepageLearnAndDeepLinks() {
 
     // Test Troubleshooting deep-link directly into Studio Step 15 from /learn.
     await page.click('.issue-card a[href*="step=15"]');
-    await page.waitForURL("**/studio?target=rho&preset=balanced&step=15*", { timeout: 20000 });
+    await page.waitForURL("**/studio?target=m16&preset=balanced&step=15*", { timeout: 20000 });
     await page.waitForFunction(
       () => document.body.dataset.astroReady === "1" && window.__astroUi?.activeStep === 15,
       undefined,
@@ -107,7 +107,7 @@ async function verifyHomepageLearnAndDeepLinks() {
 
 async function verifyDesktopStudioRedesign() {
   const session = await launchAstroPage(
-    studioUrl(E2E_URL, "?mode=beginner&target=rho"),
+    studioUrl(E2E_URL, "?mode=beginner&target=veil"),
     { viewport: { width: 1440, height: 900 } },
   );
   const { browser, page } = session;
@@ -249,7 +249,7 @@ async function verifyDesktopStudioRedesign() {
     const parsedRecipe = JSON.parse(savedRecipes[0].raw);
     assert(parsedRecipe.schema_version === 2, `Expected schema_version===2, got ${parsedRecipe.schema_version}`);
 
-    await page.goto(studioUrl(E2E_URL, "?target=rho"), { waitUntil: "domcontentloaded", timeout: 45000 });
+    await page.goto(studioUrl(E2E_URL, "?target=veil"), { waitUntil: "domcontentloaded", timeout: 45000 });
     await page.waitForFunction(
       () =>
         document.getElementById("loading_overlay")?.style?.display === "none" &&
@@ -278,7 +278,7 @@ async function verifyDesktopStudioRedesign() {
 
 async function verifyMobileStudioRedesign() {
   const mSession = await launchAstroPage(
-    studioUrl(E2E_URL, "?mode=beginner&target=m42"),
+    studioUrl(E2E_URL, "?mode=beginner&target=m51"),
     { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
   );
   const { browser, page } = mSession;

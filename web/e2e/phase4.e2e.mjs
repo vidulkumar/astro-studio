@@ -49,18 +49,22 @@ async function verifyLandingDesktop() {
     }
 
     // Test target switcher tabs on Before/After comparison widget.
-    await page.click('[data-target="m42"]');
+    await page.click('[data-target="veil"]');
     await page.waitForTimeout(250);
-    const m42Href = await page.getAttribute("#open_target_link", "href");
-    assert(m42Href === "/studio?target=m42", `expected m42 href, got ${m42Href}`);
+    const veilHref = await page.getAttribute("#open_target_link", "href");
+    assert(veilHref === "/studio?target=veil", `expected veil href, got ${veilHref}`);
+    const veilCredit = await page.textContent("#target_credit");
+    assert(veilCredit && veilCredit.includes("Hubble Heritage"), `expected Veil Hubble credit, got ${veilCredit}`);
 
-    await page.click('[data-target="m31"]');
+    await page.click('[data-target="m16"]');
     await page.waitForTimeout(250);
-    const m31Href = await page.getAttribute("#open_target_link", "href");
-    assert(m31Href === "/studio?target=m31", `expected m31 href, got ${m31Href}`);
+    const m16Href = await page.getAttribute("#open_target_link", "href");
+    assert(m16Href === "/studio?target=m16", `expected m16 href, got ${m16Href}`);
 
-    await page.click('[data-target="rho"]');
+    await page.click('[data-target="m51"]');
     await page.waitForTimeout(250);
+    const m51Href = await page.getAttribute("#open_target_link", "href");
+    assert(m51Href === "/studio?target=m51", `expected m51 href, got ${m51Href}`);
 
     // Drag the wipe divider to test live interactive comparison on Home page.
     const box = await page.locator("#wipe_stage").boundingBox();
@@ -128,7 +132,7 @@ async function verifyLandingMobileAndNavigation() {
 }
 
 async function verifyDesktopPhase4Studio() {
-  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho&preset=balanced"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=veil&preset=balanced"));
   const { browser, page } = session;
 
   try {
@@ -188,7 +192,7 @@ async function verifyDesktopPhase4Studio() {
 
 async function verifyMobilePhoneStudio() {
   const session = await launchAstroPage(
-    studioUrl(E2E_URL, "?target=m42&preset=balanced"),
+    studioUrl(E2E_URL, "?target=m51&preset=balanced"),
     {
       viewport: { width: 390, height: 844 },
       isMobile: true,
@@ -260,9 +264,9 @@ async function main() {
   });
   console.log("/app redirect:", appRedirectRes.status, appRedirectRes.headers.get("location"));
   assert(
-    appRedirectRes.status === 302 &&
+    appRedirectRes.status === 301 &&
       (appRedirectRes.headers.get("location") || "").includes("/studio"),
-    `expected /app 302 -> /studio, got ${appRedirectRes.status}`,
+    `expected /app 301 -> /studio, got ${appRedirectRes.status}`,
   );
 
   console.log("--- 1/4 Verifying Desktop Landing Page (/) ---");

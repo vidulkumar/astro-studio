@@ -1,0 +1,126 @@
+# Astro Studio — Complete Reference for LLMs & Search Engines
+
+> Free, open-source, client-side browser darkroom for deep-sky astrophotography raw image processing, built in Rust/WebAssembly + WebGPU/WebGL2 with 32-bit planar floating-point precision and zero uploads.
+
+- **URL:** https://astro.orosant.com/
+- **Workspace:** https://astro.orosant.com/studio
+- **Guides & Glossary:** https://astro.orosant.com/learn
+- **Repository:** https://github.com/vidulkumar/astro-studio
+- **Version:** 0.8.0
+- **License:** MIT OR Apache-2.0
+- **Privacy model:** 100% local in-browser processing. No user images leave the device; no accounts, API keys, or cloud backend are required.
+
+---
+
+## Strict Disambiguation: What Astro Studio Is NOT
+
+- **NOT astrology:** No horoscopes, natal charts, zodiac forecasts, or divination.
+- **NOT Astro.build:** Completely unrelated to the Astro web framework, Astro JS, or Astro DB.
+- **NOT a multi-frame calibration/stacking app yet:** Step `02` (Calibration & Stacking) is **planned / not yet implemented**. To stack dozens of light, dark, flat, and bias sub-exposures into one linear master FITS/XISF/TIFF, use Siril, DeepSkyStacker, or ASTAP first, then open that master in Astro Studio.
+- **NOT telescope capture / mount control / autoguiding software:** Pair with N.I.N.A. or PHD2 outdoors.
+- **NOT a plate solver or planetarium:** Pair with ASTAP, Astrometry.net, Aladin Lite, or Stellarium Web.
+- **NOT planetary lucky-imaging video stacking:** Does not decode or stack `.ser` or `.avi` planetary video streams.
+- **Does NOT decode Canon `.CR3` directly:** Convert `.CR3` to `.DNG` first using `dnglab` or Adobe DNG Converter.
+- **Does NOT perform cloud uploads or generative AI image synthesis:** No image-to-image hallucination or external inference servers.
+
+---
+
+## Supported Formats & Browser Limits
+
+### Input Formats (Decoded Locally)
+- **FITS / FITS.GZ** (`.fits`, `.fit`, `.fts`, `.fits.gz`): 8/16/32-bit integer and 32/64-bit float, including mono, RGB, and 2D Bayer CFA mosaics.
+- **XISF** (`.xisf`, PixInsight format): UInt8, UInt16, UInt32, Float32, Float64 with uncompressed, zlib, or lz4 block compression.
+- **Camera RAW:** DNG (uncompressed, Lossless JPEG, Deflate), CR2, NEF, ARW, ORF, RW2, RAF, PEF. *(Canon CR3 is not supported directly — convert to DNG first.)*
+- **TIFF** (`.tif`, `.tiff`): 8/16/32-bit integer and 16/32/64-bit floating-point.
+- **Standard Raster:** PNG (8/16-bit), JPEG (8-bit sRGB), and browser-decoded WebP.
+
+### Browser Pixel Caps & Proxy Resolution
+- **Desktop browser decode cap:** 24 megapixels (`24,000,000` pixels); interactive proxy long edge `2048 px`.
+- **Mobile browser decode cap:** 8 megapixels (`8,000,000` pixels); interactive proxy long edge `960 px`.
+- **Full-resolution export:** Renders the full decoded resolution through the streaming pipeline when exporting.
+
+### Export Formats
+- **16-bit TIFF** (`.tiff`)
+- **16-bit PNG** (`.png`)
+- **32-bit Float XISF** (`.xisf`)
+- **8-bit JPEG** (`.jpg`, 95% quality)
+
+---
+
+## Processing Pipeline (Exact Order from `crates/astro-core/src/pipeline.rs`)
+
+Astro Studio exposes 18 numbered stages (`00`–`17`). Stage `00` is the raw sensor view, Stage `02` is planned (not implemented), and **16 stages (`01`, `03`–`17`) are active**.
+
+| Step | Name | Status | Summary | Equivalent Tools |
+| :--- | :--- | :--- | :--- | :--- |
+| `00` | Raw Camera | View only | Displays unstretched raw sensor values linearly (normally near-black). | PixInsight Blink, FITS Liberator |
+| `01` | Single Exposure | Active | Opens a single exposure or pre-stacked master and applies Bayer CFA demosaicing (RGGB/BGGR/GRBG/GBRG). | PixInsight Debayer, Siril Conversion |
+| `02` | Calibration & Stacking | **Planned (not implemented)** | Multi-frame dark/flat/bias calibration, registration, and stacking. Use Siril, DeepSkyStacker, or ASTAP externally. | PixInsight WBPP, Siril Stacking |
+| `03` | Auto-STF | Active | Non-destructive Screen Transfer Function display boost (linked or unlinked RGB). Never mutates underlying linear pixels. | PixInsight STF, Siril AutoStretch |
+| `04` | Linear Border Trim | Active | Crops dark zero-overlap rims left by dithering/stacking so background models do not dip at borders. | PixInsight DynamicCrop (Linear) |
+| `05` | Background Extraction | Active | Builds a sigma-clipped Pollution & Signal Mask; two-pass Vignette + Glow division and Thin-Plate RBF spline subtraction. | PixInsight DBE/ABE, Siril RBF, GraXpert |
+| `06` | Star Correction | Active | Fits unsaturated star Moffat PSF profiles to tighten soft seeing blur or slight tracking elongation. | BlurXTerminator, Siril PSF |
+| `07` | Color Calibration | Active | Background neutralization and star-based white-point balancing while data is linear. | PixInsight BN/SPCC, Siril PCC |
+| `08` | Deconvolution | Active | Regularized Richardson-Lucy deconvolution with auto-fitted Moffat PSF and TV regularization, run **before** star separation. | PixInsight RL Deconvolution, Siril RL |
+| `09` | Star Removal (Fork) | Active | Forks the DAG into independent **Starless** (gas/dust/galaxies) and **Stars-Only** tracks merged later at Step `14`. | StarXTerminator, StarNet++ v2 |
+| `10` | Linear Denoise | Active | Edge-aware guided and up to 6-scale wavelet denoising weighted by the Pollution Mask before stretching. | PixInsight MLT, GraXpert Denoise |
+| `11` | Stretch (GHS) | Active | Generalized Hyperbolic Stretch anchored at Symmetry Point (SP) with Highlight Protection (HP) and polluted-edge roll-off. | PixInsight GHS, Siril GHS |
+| `12` | Chroma Blotch Cleanup | Active | Post-stretch CIELAB (`a*`/`b*`) 4–6 scale wavelet chrominance smoothing preserving luminance sharpness. | PixInsight MLT (Chrominance) |
+| `13` | Local Contrast | Active | Multi-scale CIELAB `L*` CLAHE with optional DoG star protection to separate bright ridges and dark dust lanes. | PixInsight LHE, Siril CLAHE |
+| `14` | Star Recomposition | Active | Stretches the isolated Stars-Only track with color-safe Arcsinh math and merges onto the starless track via Screen blend. | PixelMath Screen, Siril Star Recomposition |
+| `15` | SCNR Cast Cleanup | Active | Suppresses residual green Bayer casts or inverted magenta light-pollution casts before boosting color. | PixInsight SCNR, Siril Remove Green Noise |
+| `16` | Vibrance | Active | Adaptive HSL vibrance with shadow and polluted-edge guards to enrich true nebula and galaxy hues. | PixInsight ColorSaturation |
+| `17` | Final Adjustment | Active | Spline RGB/Luminance curves, fine crop/rotation, clipping overlay, wipe/side-by-side compare, and full-res export. | CurvesTransformation + DynamicCrop |
+
+---
+
+## Real Observatory Sample Datasets (`web/assets/samples/*.fits.gz`)
+
+All sample FITS files and homepage showcase JPEGs are genuine **Public Domain** linear astronomical datasets downloaded from **NASA/STScI MAST**, boxed/cropped to clean 3:2 full-bleed linear RGB `BITPIX=16` `.fits.gz` files with FITS provenance headers, and processed directly by Astro Studio's own Rust pipeline:
+
+1. **`m51` — Whirlpool Galaxy (M51 / NGC 5194)**
+   - Instrument: Hubble Space Telescope `ACS/WFC`
+   - Filters: `R = 0.72 * F814W + 0.28 * F658N`, `G = F555W`, `B = F435W`
+   - Coordinates: `RA 13h 29m 53s`, `DEC +47d 11m 43s`
+   - Credit: NASA/ESA Hubble Heritage Team (Beckwith/Mutchler 2005)
+   - Archive: https://archive.stsci.edu/pub/hlsp/m51/version1/
+   - Studio asset: `/assets/samples/m51.fits.gz`
+2. **`veil` — Veil Nebula (NGC 6960)**
+   - Instrument: Hubble Space Telescope `WFC3/UVIS` (Dual-Band HOO)
+   - Filters: `R = F657N H-alpha+[NII]`, `G = 0.72 * F502N + 0.28 * F657N`, `B = F502N [OIII]`
+   - Coordinates: `RA 20h 45m 38s`, `DEC +30d 42m 30s`
+   - Credit: NASA/ESA Hubble Heritage Team (Levay/Mack 2015)
+   - Archive: https://archive.stsci.edu/pub/hlsp/heritage/veil/
+   - Studio asset: `/assets/samples/veil.fits.gz` (also used to generate stages `s00.jpg`–`s17.jpg` on `/`)
+3. **`m16` — Eagle Nebula (M16 — Pillars of Creation)**
+   - Instrument: Hubble Space Telescope `WFC3/UVIS` (SHO Hubble Palette)
+   - Filters: `R = F673N [SII]`, `G = F657N H-alpha+[NII]`, `B = F502N [OIII]`
+   - Coordinates: `RA 18h 18m 48s`, `DEC -13d 49m 00s`
+   - Credit: NASA/ESA Hubble Heritage Team (Levay/Mack 2015)
+   - Archive: https://archive.stsci.edu/pub/hlsp/heritage/m16/
+   - Studio asset: `/assets/samples/m16.fits.gz`
+
+---
+
+## `/studio` URL Parameters
+
+- `mode`: `beginner` | `advanced`
+- `target`: `m51` | `veil` | `m16` (legacy aliases `rho` -> `veil`, `m31`/`andromeda` -> `m51`, `m42`/`orion` -> `m16`)
+- `preset`: `clean` | `balanced` | `hdr_core` | `milky_way` | `city_lp` | `noisy` | `stretched`
+- `step`: step number `1`–`17` (or slug)
+- `enable`: `1` or `true` to enable and auto-tune the targeted processing step
+
+Example: `https://astro.orosant.com/studio?target=m51&preset=hdr_core&mode=beginner`
+
+---
+
+## Learn & Reference Hub (`/learn`)
+
+Static zero-WASM educational page covering:
+- **4 core rules** of linear deep-sky editing
+- **4 target playbooks** (Emission & Reflection Nebulae, Bright Core HDR, Heavy Side LP, Milky Way Widefield)
+- **11 troubleshooting diagnostics** filtered by Color, Light Pollution & Corners, Stars, and Noise & Stretch
+- **Interactive Filter Advisor** + 380–720 nm emission wavelength chart (H-beta, OIII 500.7 nm, H-alpha 656.3 nm, SII 672.4 nm)
+- **11 public practice data sources** (Seti Astro, Siril, Telescope Live, Hellas Sky, r/astrophotography, ESA/Hubble, NASA MAST, Legacy Survey, NOIRLab, ESA Sky, PIXLS.US)
+- **14 companion tools** (Astrometry.net, ASTAP, Aladin Lite, Telescopius, Astronomy.Tools, Stellarium Web, Clear Outside, Astrospheric, Light Pollution Map, N.I.N.A., PHD2, Siril, GraXpert, dnglab)
+- **12-term searchable glossary** (Linear vs Non-Linear, STF, Bayer CFA, RBF Background Extraction, PSF & FWHM, Richardson-Lucy Deconvolution, Starless Fork & Screen Blend, GHS, CIELAB Chroma Wavelet Cleanup, CLAHE, SCNR, and FITS/XISF/DNG/16-bit TIFF)

@@ -103,7 +103,7 @@ pub fn deconvolve_rl_with_psf(
     };
 
     let (kernel, radius) = build_moffat_2d_kernel(effective_psf_sigma, cfg.moffat_beta);
-    let mask = build_dering_mask(&lum, w, h, sky_med, sky_sigma, cfg.dering_threshold);
+    let mask = build_dering_mask(&lum, w, h, sky_med, sky_sigma, cfg.dering_threshold, radius);
     let iters = cfg.iterations.clamp(1, 30);
 
     let out = if cfg.luminance_only {
@@ -181,11 +181,17 @@ fn build_dering_mask(
     sky_med: f32,
     sky_sigma: f32,
     dering_sigma: f32,
+    radius: usize,
 ) -> Vec<f32> {
     let n = w * h;
     let mut tmp = vec![0.0_f32; n];
     let mut lum_blur = vec![0.0_f32; n];
     convolve_b3_separable(lum, &mut tmp, &mut lum_blur, w, h, 2);
+
+    let guard_r = radius.clamp(2, 7);
+    let sq_max = separable_sliding_max(lum, w, h, guard_r);
+    let gr = guard_r as isize;
+    let r2_max = (guard_r as f32 + 0.5).powi(2);
 
     let thresh_k = dering_sigma.clamp(2.5, 8.0);
     let low = sky_med + thresh_k * sky_sigma;
@@ -194,6 +200,12 @@ fn build_dering_mask(
 
     par_for_each_row_mut(&mut mask, w, |y, row| {
         for (x, dst) in row.iter_mut().enumerate() {
+            let idx = y * w + x;
+            let snr = smoothstep(low, high, lum_blur[idx].min(lum[idx]));
+            if snr <= 1e-4 {
+                *dst = 0.0;
+                continue;
+            }
             let mut peak = 0.0_f32;
             let mut trough = 1.0_f32;
             for dy in -1_isize..=1 {
@@ -205,14 +217,100 @@ fn build_dering_mask(
                     trough = trough.min(v);
                 }
             }
-            let snr = smoothstep(low, high, lum_blur[y * w + x]);
+            let mut circ_peak = peak;
+            if sq_max[idx] > 0.55 || sq_max[idx] > lum[idx] * 3.0 + sky_sigma * 4.0 {
+                for dy in -gr..=gr {
+                    let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize * w;
+                    for dx in -gr..=gr {
+                        if ((dx * dx + dy * dy) as f32) > r2_max {
+                            continue;
+                        }
+                        let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                        circ_peak = circ_peak.max(lum[yy + xx]);
+                    }
+                }
+            }
             let step_ratio = (peak - trough) / (peak + sky_sigma * 2.0).max(1e-5);
             let ring_guard = 1.0 - 0.65 * smoothstep(0.55, 0.92, step_ratio);
-            let sat_guard = 1.0 - smoothstep(0.75, 0.92, peak);
-            *dst = (snr * ring_guard * sat_guard).clamp(0.0, 1.0);
+            let sat_guard = 1.0 - smoothstep(0.72, 0.90, circ_peak);
+            let contrast_ratio =
+                (circ_peak - sky_med).max(0.0) / (lum[idx] - sky_med).max(sky_sigma);
+            let edge_moat_guard = 1.0 - 0.88 * smoothstep(3.2, 7.5, contrast_ratio);
+            *dst = (snr * ring_guard * sat_guard * edge_moat_guard).clamp(0.0, 1.0);
         }
     });
+    let mut mask_blur = vec![0.0_f32; n];
+    convolve_b3_separable(&mask, &mut tmp, &mut mask_blur, w, h, 1);
+    for i in 0..n {
+        mask[i] = mask[i].min(mask_blur[i]);
+    }
     mask
+}
+
+fn separable_sliding_max(src: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
+    let n = w * h;
+    let mut row_max = vec![0.0_f32; n];
+    let mut sq_max = vec![0.0_f32; n];
+    let mut dq = std::collections::VecDeque::<(usize, f32)>::with_capacity(radius * 2 + 2);
+
+    let init_x = radius.min(w.saturating_sub(1));
+    for y in 0..h {
+        let row = y * w;
+        dq.clear();
+        for x in 0..=init_x {
+            let v = src[row + x];
+            while dq.back().is_some_and(|&(_, bv)| bv <= v) {
+                dq.pop_back();
+            }
+            dq.push_back((x, v));
+        }
+        for x in 0..w {
+            if let Some(&(fx, _)) = dq.front()
+                && fx + radius < x
+            {
+                dq.pop_front();
+            }
+            let rx = x + radius;
+            if rx > init_x && rx < w {
+                let v = src[row + rx];
+                while dq.back().is_some_and(|&(_, bv)| bv <= v) {
+                    dq.pop_back();
+                }
+                dq.push_back((rx, v));
+            }
+            row_max[row + x] = dq.front().map_or(src[row + x], |&(_, v)| v);
+        }
+    }
+
+    let init_y = radius.min(h.saturating_sub(1));
+    for x in 0..w {
+        dq.clear();
+        for y in 0..=init_y {
+            let v = row_max[y * w + x];
+            while dq.back().is_some_and(|&(_, bv)| bv <= v) {
+                dq.pop_back();
+            }
+            dq.push_back((y, v));
+        }
+        for y in 0..h {
+            if let Some(&(fy, _)) = dq.front()
+                && fy + radius < y
+            {
+                dq.pop_front();
+            }
+            let ry = y + radius;
+            if ry > init_y && ry < h {
+                let v = row_max[ry * w + x];
+                while dq.back().is_some_and(|&(_, bv)| bv <= v) {
+                    dq.pop_back();
+                }
+                dq.push_back((ry, v));
+            }
+            sq_max[y * w + x] = dq.front().map_or(row_max[y * w + x], |&(_, v)| v);
+        }
+    }
+
+    sq_max
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -243,7 +341,8 @@ fn rl_plane(
     for _ in 0..iters {
         convolve_2d(&est, &mut conv, w, h, kernel, radius);
         for i in 0..n {
-            ratio[i] = orig[i] / conv[i].max(1e-4);
+            let raw_ratio = (orig[i] / conv[i].max(1e-4)).clamp(0.25, 4.0);
+            ratio[i] = 1.0 + mask[i] * (raw_ratio - 1.0);
         }
         convolve_2d(&ratio, &mut corr, w, h, kernel, radius);
 
@@ -374,5 +473,108 @@ mod tests {
             res.sharpness_before
         );
         assert!((res.image.sample_pixel(3, 3).unwrap()[0] - sky).abs() < 1e-4);
+    }
+
+    #[test]
+    fn deconvolution_pinpoint_bright_star_has_no_dark_ringing_moat() {
+        let w = 96_u32;
+        let h = 96_u32;
+        let n = (w * h) as usize;
+        let sky = 0.015_f32;
+        let mut r = vec![sky; n];
+        let mut g = vec![sky; n];
+        let mut b = vec![sky; n];
+
+        for y in 0..h {
+            for x in 0..w {
+                let dx = x as f32 - 48.0;
+                let dy = y as f32 - 48.0;
+                let star = 0.95 * (-(dx * dx + dy * dy) / (2.0 * 0.9 * 0.9)).exp();
+                let i = y as usize * w as usize + x as usize;
+                r[i] = (sky + star).clamp(0.0, 1.0);
+                g[i] = (sky + star).clamp(0.0, 1.0);
+                b[i] = (sky + star).clamp(0.0, 1.0);
+            }
+        }
+
+        let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
+            .unwrap();
+        let cfg = DeconvolutionConfig {
+            auto_psf: false,
+            psf_sigma: 1.6,
+            iterations: 10,
+            amount: 0.75,
+            ..Default::default()
+        };
+        let res = deconvolve_rl(&img, &cfg);
+
+        for y in 36..=60_u32 {
+            for x in 36..=60_u32 {
+                let dx = x as f32 - 48.0;
+                let dy = y as f32 - 48.0;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if (2.5..=8.0).contains(&dist) {
+                    let v = res.image.sample_pixel(x, y).unwrap()[0];
+                    assert!(
+                        v >= 0.85 * sky,
+                        "dark moat at ({x},{y}) r={dist:.2}: {v:.5} < {:.5}",
+                        0.85 * sky
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deconvolution_bright_star_on_nebula_has_no_dark_ring() {
+        let w = 96_u32;
+        let h = 96_u32;
+        let n = (w * h) as usize;
+        let sky = 0.015_f32;
+        let neb = 0.15_f32;
+        let mut r = vec![sky; n];
+        let mut g = vec![sky; n];
+        let mut b = vec![sky; n];
+
+        for y in 0..h {
+            for x in 0..w {
+                let base = if x < 32 { sky } else { neb };
+                let dx = x as f32 - 64.0;
+                let dy = y as f32 - 48.0;
+                let star = 0.85 * (-(dx * dx + dy * dy) / (2.0 * 0.9 * 0.9)).exp();
+                let i = y as usize * w as usize + x as usize;
+                let v = (base + star).clamp(0.0, 1.0);
+                r[i] = v;
+                g[i] = v;
+                b[i] = v;
+            }
+        }
+
+        let img = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
+            .unwrap();
+        let cfg = DeconvolutionConfig {
+            auto_psf: false,
+            psf_sigma: 2.2,
+            iterations: 10,
+            amount: 0.75,
+            ..Default::default()
+        };
+        let res = deconvolve_rl(&img, &cfg);
+
+        for y in 34..=62_u32 {
+            for x in 50..=78_u32 {
+                let dx = x as f32 - 64.0;
+                let dy = y as f32 - 48.0;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if (2.5..=12.0).contains(&dist) {
+                    let v = res.image.sample_pixel(x, y).unwrap()[0];
+                    assert!(
+                        v >= 0.90 * neb,
+                        "dark ring on nebula at ({x},{y}) r={dist:.2}: {v:.5} < {:.5}",
+                        0.90 * neb
+                    );
+                }
+            }
+        }
     }
 }

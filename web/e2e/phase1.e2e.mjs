@@ -14,7 +14,7 @@ const E2E_URL = DEFAULT_E2E_URL;
 const OUT_DIR = DEFAULT_OUT_DIR;
 
 async function main() {
-  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=rho"));
+  const session = await launchAstroPage(studioUrl(E2E_URL, "?target=m16"));
   const { browser, page } = session;
 
   try {

@@ -10,7 +10,42 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Astro Studio" />
-    <title>Astro Studio — Interactive Darkroom Workspace</title>
+    <title>Astro Studio — Browser Deep-Sky Astrophotography Darkroom</title>
+    <meta
+      name="description"
+      content="Interactive client-side deep-sky astrophotography raw image processor running locally in your browser with Rust/WASM and WebGPU/WebGL2. Open FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG with zero uploads."
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <link rel="canonical" href="https://astro.orosant.com/studio" />
+    <link rel="alternate" type="text/plain" title="LLMs summary" href="/llms.txt" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Astro Studio" />
+    <meta property="og:title" content="Astro Studio — Interactive Darkroom Workspace" />
+    <meta property="og:description" content="Process linear FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG deep-sky photos locally in your browser with 32-bit float precision and zero uploads." />
+    <meta property="og:url" content="https://astro.orosant.com/studio" />
+    <meta property="og:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Whirlpool Galaxy (M51) HST ACS data processed in Astro Studio" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Astro Studio — Interactive Darkroom Workspace" />
+    <meta name="twitter:description" content="Local Rust/WASM + WebGPU deep-sky astrophotography processor with zero uploads." />
+    <meta name="twitter:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "@id": "https://astro.orosant.com/#app",
+        "name": "Astro Studio",
+        "url": "https://astro.orosant.com/studio",
+        "description": "Free, open-source, client-side deep-sky astrophotography raw image processing darkroom in Rust/WASM and WebGPU/WebGL2 with zero uploads.",
+        "applicationCategory": "MultimediaApplication",
+        "applicationSubCategory": "Astrophotography Image Processing",
+        "operatingSystem": "Any (WebGPU / WebGL2 browser)",
+        "isAccessibleForFree": true,
+        "softwareVersion": "0.8.0"
+      }
+    </script>
     <script>
       (function () {
         var colors = { neutral: "#080809", copper: "#090909", night: "#0c0405" };
@@ -38,6 +73,10 @@
     <link data-trunk rel="copy-file" href="ai_onnx.js" />
     <link data-trunk rel="copy-file" href="manifest.webmanifest" />
     <link data-trunk rel="copy-file" href="sw.js" />
+    <link data-trunk rel="copy-file" href="robots.txt" />
+    <link data-trunk rel="copy-file" href="sitemap.xml" />
+    <link data-trunk rel="copy-file" href="llms.txt" />
+    <link data-trunk rel="copy-file" href="llms-full.txt" />
     <link data-trunk rel="copy-dir" href="assets" />
     <link data-trunk rel="rust" href="../crates/astro-web/Cargo.toml" data-bin="astro-web" data-wasm-opt="z" data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
     <script defer src="/file_bridge.js"></script>
@@ -323,6 +362,11 @@
         </div>
       </div>
     </div>
+    <noscript>
+      <div class="err" style="margin:24px auto">
+        <strong>Astro Studio requires JavaScript and WebAssembly</strong> (with WebGPU or WebGL2) to process deep-sky astrophotography locally in your browser with zero uploads. Visit <a href="/" style="color:#ffb36b">Home</a> or <a href="/learn" style="color:#ffb36b">Learn &amp; Reference Hub</a> for static guides, supported formats, and observatory dataset credits.
+      </div>
+    </noscript>
     <script>
       (function () {
         var bar = document.getElementById("load_bar");
@@ -332,24 +376,24 @@
         var imgEl = document.getElementById("load_preview_img");
         var nameEl = document.getElementById("load_target_name");
         var q = (window.location.search || "").toLowerCase();
-        if (q.indexOf("target=m42") !== -1 || q.indexOf("target=orion") !== -1) {
+        if (q.indexOf("target=m51") !== -1 || q.indexOf("target=whirlpool") !== -1 || q.indexOf("target=m31") !== -1 || q.indexOf("target=andromeda") !== -1) {
           if (imgEl) {
-            imgEl.src = "/assets/samples/m42_stf.jpg";
+            imgEl.src = "/assets/samples/m51_stf.jpg";
             imgEl.style.display = "block";
           }
-          if (nameEl) nameEl.textContent = "Orion Nebula (M42)";
-        } else if (q.indexOf("target=m31") !== -1 || q.indexOf("target=andromeda") !== -1) {
+          if (nameEl) nameEl.textContent = "Whirlpool Galaxy (M51) — HST ACS";
+        } else if (q.indexOf("target=veil") !== -1 || q.indexOf("target=ngc6960") !== -1 || q.indexOf("target=rho") !== -1) {
           if (imgEl) {
-            imgEl.src = "/assets/samples/m31_stf.jpg";
+            imgEl.src = "/assets/samples/veil_stf.jpg";
             imgEl.style.display = "block";
           }
-          if (nameEl) nameEl.textContent = "Andromeda Galaxy (M31)";
-        } else if (q.indexOf("target=rho") !== -1) {
+          if (nameEl) nameEl.textContent = "Veil Nebula (NGC 6960) — HST WFC3";
+        } else if (q.indexOf("target=m16") !== -1 || q.indexOf("target=eagle") !== -1 || q.indexOf("target=pillars") !== -1 || q.indexOf("target=m42") !== -1 || q.indexOf("target=orion") !== -1) {
           if (imgEl) {
-            imgEl.src = "/assets/samples/rho_stf.jpg";
+            imgEl.src = "/assets/samples/m16_stf.jpg";
             imgEl.style.display = "block";
           }
-          if (nameEl) nameEl.textContent = "Rho Ophiuchi Complex";
+          if (nameEl) nameEl.textContent = "Eagle Nebula (M16) — HST WFC3";
         } else if (q.indexOf("upload=1") !== -1) {
           if (nameEl) nameEl.textContent = "Opening Your Uploaded Image";
         }

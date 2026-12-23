@@ -229,7 +229,7 @@ async function verifyDesktopAllStepsIndividually() {
   const VW = 1440;
   const VH = 900;
   const session = await launchAstroPage(
-    studioUrl(E2E_URL, "?target=rho&preset=balanced"),
+    studioUrl(E2E_URL, "?target=veil&preset=balanced"),
     { viewport: { width: VW, height: VH } },
   );
   const { browser, page } = session;
@@ -506,7 +506,7 @@ async function verifyMobileAllStepsIndividually() {
   const VW = 390;
   const VH = 844;
   const session = await launchAstroPage(
-    studioUrl(E2E_URL, "?target=rho&preset=balanced"),
+    studioUrl(E2E_URL, "?target=veil&preset=balanced"),
     {
       viewport: { width: VW, height: VH },
       isMobile: true,

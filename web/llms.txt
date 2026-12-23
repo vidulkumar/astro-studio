@@ -1,0 +1,42 @@
+# Astro Studio
+
+> Astro Studio is a free, open-source, client-side web application for processing deep-sky astrophotography raw images directly in the browser using Rust/WebAssembly and WebGPU/WebGL2, with 32-bit planar floating-point precision and zero uploads.
+
+Canonical URL: https://astro.orosant.com/
+Source repository: https://github.com/vidulkumar/astro-studio
+License: MIT OR Apache-2.0
+Current version: 0.8.0
+
+## What Astro Studio Does
+
+- Processes single exposures and pre-stacked linear deep-sky master frames locally in your browser (all pixels remain on the user's device; nothing is uploaded to a server).
+- Supports FITS / FITS.GZ, XISF (UInt8/16/32 and Float32/64 with zlib/lz4), Camera RAW (DNG, CR2, NEF, ARW, ORF, RW2, RAF, PEF), TIFF (8/16/32-bit integer and 16/32/64-bit float), PNG, JPEG, and WebP.
+- Provides a 16-active-stage non-destructive DAG pipeline (`01`, `03`–`17`) with real-time WebGPU/WebGL2 preview, Undo/Redo history, Beginner Mode (plain-English controls & presets), and Advanced Mode (full linear and starless DAG controls).
+- Exports 16-bit TIFF, 16-bit PNG, 32-bit Float XISF, and 8-bit 95% JPEG.
+- Ships as an installable offline-capable Progressive Web App (PWA) with Neutral, Copper, and Night Vision Red themes.
+
+## What Astro Studio Is NOT
+
+- **Not astrology**: Astro Studio has nothing to do with horoscopes, zodiac signs, or birth charts.
+- **Not Astro.build**: Unrelated to the Astro web framework, Astro JS, or Astro DB.
+- **Not a multi-frame stacker (yet)**: Step 02 (Calibration & Stacking) is planned and not currently implemented. Use Siril, DeepSkyStacker, or ASTAP to calibrate and stack sub-exposures into a linear master frame first, then process the master in Astro Studio.
+- **Not capture, guiding, or mount control software**: Does not control telescopes, cameras, or autoguiders (pair with N.I.N.A. or PHD2).
+- **Not a plate solver or planetarium**: Does not solve star coordinates or draw sky maps (pair with ASTAP, Astrometry.net, or Stellarium).
+- **Not a planetary video stacker**: Does not stack `.ser` or `.avi` lucky-imaging planetary videos.
+- **No direct Canon CR3 decoding**: Convert `.CR3` files to DNG first using `dnglab` or Adobe DNG Converter.
+- **No cloud uploads or generative AI image synthesis**: All processing is deterministic, local, and math-based.
+
+## Key Pages
+
+- [Home & Interactive Comparison](https://astro.orosant.com/): Before/after wipe comparison using real NASA/ESA Hubble Heritage FITS datasets, Bortle sky selector, interactive 00–17 stage explorer, and local drag-and-drop entry.
+- [Interactive Darkroom Workspace](https://astro.orosant.com/studio): Rust/WASM + WebGPU/WebGL2 editor supporting URL launch parameters (`mode`, `target`, `preset`, `step`, `enable`).
+- [Learn & Reference Hub](https://astro.orosant.com/learn): Plain-English rules, target recipes, 11 troubleshooting guides, interactive filter advisor with 380–720 nm spectrum chart, 11 free practice data archives, 14 companion software tools, and 12-term glossary.
+- [Full Technical Reference for LLMs](https://astro.orosant.com/llms-full.txt): Complete pipeline stages, formats, limits, URL parameters, sample dataset provenance, and disambiguation details.
+
+## Built-In Real Observatory Sample Datasets
+
+All showcase images and `/studio` sample files are genuine Public Domain linear science datasets from NASA/STScI MAST processed locally by Astro Studio's own Rust pipeline:
+
+- **Whirlpool Galaxy (M51 / NGC 5194)** (`?target=m51`): HST ACS/WFC (`F435W`, `F555W`, `F814W`, `F658N`), NASA/ESA Hubble Heritage Team (Beckwith/Mutchler 2005). Source: https://archive.stsci.edu/pub/hlsp/m51/version1/
+- **Veil Nebula (NGC 6960)** (`?target=veil`): HST WFC3/UVIS Dual-Band HOO (`F657N`, `F502N`), NASA/ESA Hubble Heritage Team (Levay/Mack 2015). Source: https://archive.stsci.edu/pub/hlsp/heritage/veil/
+- **Eagle Nebula (M16 — Pillars of Creation)** (`?target=m16`): HST WFC3/UVIS SHO (`F673N`, `F657N`, `F502N`), NASA/ESA Hubble Heritage Team (Levay/Mack 2015). Source: https://archive.stsci.edu/pub/hlsp/heritage/m16/

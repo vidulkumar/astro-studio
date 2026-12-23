@@ -275,7 +275,7 @@ fn process_tile(
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     let r_max = (cfg.star_radius as usize * 5 + 14).clamp(20, 44).min(tw.min(th).saturating_sub(2) / 2);
-    let hwhm_max = (cfg.star_radius as f32 * 1.6 + 3.0).clamp(6.0, 20.0);
+    let hwhm_max = (cfg.star_radius as f32 * 1.15 + 1.5).clamp(4.0, 14.0);
     let halo_scale = 0.85 + 0.55 * cfg.halo_suppression.clamp(0.0, 1.0);
 
     let mut detected: Vec<DetectedStar> = Vec::new();
@@ -491,10 +491,84 @@ fn validate_and_size_star(
         return None;
     }
 
-    // Verify radial profile decays steeply enough to reject compact nebula knots.
+    // Verify radial profile decays steeply enough to reject compact nebula knots and galaxy cores.
     let r_check = ((hwhm * 2.8).ceil() as usize).clamp(4, r_max);
-    if prof[r_check] - bg > 0.35 * peak_net {
+    if prof[r_check] - bg > (0.18 * peak_net).max(2.0 * sigma) {
         return None;
+    }
+
+    // Reject thin filaments, nebula rims, and elongated galaxy cores via 8-octant azimuthal
+    // decay and intensity-weighted 2nd-moment core elongation.
+    let r_ann_in = (hwhm * 1.75).max(2.0);
+    let r_ann_out = (hwhm * 3.0).max(r_ann_in + 1.5).min(r_max as f32);
+    let r_ann_i = r_ann_out.ceil() as isize;
+    let r_mom = (hwhm * 1.8).clamp(3.0, 10.0);
+    let check_moments = peak_net > 6.0 * sigma;
+    let mut oct_vals: [Vec<f32>; 8] = std::array::from_fn(|_| Vec::new());
+    let mut m00 = 0.0_f32;
+    let mut mxx = 0.0_f32;
+    let mut myy = 0.0_f32;
+    let mut mxy = 0.0_f32;
+    let oct_step = TAU / 8.0;
+
+    for dy in -r_ann_i..=r_ann_i {
+        let y = sy + dy;
+        if y < 0 || y >= h as isize {
+            continue;
+        }
+        let fdy = dy as f32;
+        let row = y as usize * w;
+        for dx in -r_ann_i..=r_ann_i {
+            let x = sx + dx;
+            if x < 0 || x >= w as isize {
+                continue;
+            }
+            let fdx = dx as f32;
+            let dist = (fdx * fdx + fdy * fdy).sqrt();
+            let lum_px = lum[row + x as usize];
+            if dist >= r_ann_in && dist <= r_ann_out {
+                let ang = fdy.atan2(fdx) + std::f32::consts::PI;
+                let oct = ((ang / oct_step).floor() as usize).min(7);
+                oct_vals[oct].push(lum_px);
+            }
+            if check_moments && dist <= r_mom {
+                let w_px = (lum_px - bg).max(0.0);
+                m00 += w_px;
+                mxx += w_px * fdx * fdx;
+                myy += w_px * fdy * fdy;
+                mxy += w_px * fdx * fdy;
+            }
+        }
+    }
+
+    let oct_thresh = (0.28 * peak_net).max(3.0 * sigma);
+    let mut bright_octs = 0_usize;
+    for vals in &mut oct_vals {
+        if !vals.is_empty() {
+            let q_idx = (vals.len() * 3) / 4;
+            let (_, q75, _) = vals.select_nth_unstable_by(q_idx, f32::total_cmp);
+            if *q75 - bg > oct_thresh {
+                bright_octs += 1;
+            }
+        }
+    }
+    if bright_octs >= 2 {
+        return None;
+    }
+
+    if check_moments && m00 > 1e-6 {
+        let ixx = mxx / m00;
+        let iyy = myy / m00;
+        let ixy = mxy / m00;
+        let tr = ixx + iyy;
+        let diff = ixx - iyy;
+        let disc = (diff * diff + 4.0 * ixy * ixy).sqrt();
+        let lam_max = 0.5 * (tr + disc);
+        let lam_min = (0.5 * (tr - disc)).max(1e-4);
+        let elongation = (lam_max / lam_min).sqrt();
+        if elongation > 2.3 {
+            return None;
+        }
     }
 
     let sigma_star = (hwhm / 1.177_41).clamp(0.7, 10.0);
@@ -898,5 +972,56 @@ mod tests {
         let res = remove_stars(&img, &StarRemovalConfig::default());
         assert_eq!(res.tiles_processed, 4);
         assert!((res.starless.sample_pixel(512, 300).unwrap()[0] - 0.18).abs() < 1e-5);
+    }
+
+    #[test]
+    fn star_removal_preserves_thin_filament_while_removing_star() {
+        let w = 128_u32;
+        let h = 128_u32;
+        let n = (w * h) as usize;
+        let sky = 0.015_f32;
+        let inv_s2 = std::f32::consts::FRAC_1_SQRT_2;
+        let mut r = vec![sky; n];
+        let mut g = vec![sky; n];
+        let mut b = vec![sky; n];
+
+        for y in 0..h {
+            for x in 0..w {
+                let dx = x as f32 - 64.0;
+                let dy = y as f32 - 64.0;
+                let d_par = (dx + dy) * inv_s2;
+                let d_perp = (dx - dy) * inv_s2;
+                let end_taper = 1.0 - smoothstep(32.0, 44.0, d_par.abs());
+                let fil = 0.25 * (-(d_perp * d_perp) / (2.0 * 2.2 * 2.2)).exp() * end_taper;
+
+                let sx = x as f32 - 24.0;
+                let sy = y as f32 - 96.0;
+                let star = 0.50 * (-(sx * sx + sy * sy) / (2.0 * 1.8 * 1.8)).exp();
+
+                let i = y as usize * w as usize + x as usize;
+                let v = (sky + fil + star).clamp(0.0, 1.0);
+                r[i] = v;
+                g[i] = v;
+                b[i] = v;
+            }
+        }
+
+        let orig = AstroImage::from_planes(w, h, r, g, b, ColorSpace::Linear, ImageMetadata::default())
+            .unwrap();
+        let res = remove_stars(&orig, &StarRemovalConfig::default());
+
+        let star_orig = orig.sample_pixel(24, 96).unwrap()[0];
+        let star_less = res.starless.sample_pixel(24, 96).unwrap()[0];
+        assert!(
+            star_less < star_orig * 0.25,
+            "star peak not removed: orig={star_orig:.4} starless={star_less:.4}"
+        );
+
+        let fil_orig = orig.sample_pixel(64, 64).unwrap()[0];
+        let fil_less = res.starless.sample_pixel(64, 64).unwrap()[0];
+        assert!(
+            fil_less > fil_orig * 0.85,
+            "filament center eroded: orig={fil_orig:.4} starless={fil_less:.4}"
+        );
     }
 }

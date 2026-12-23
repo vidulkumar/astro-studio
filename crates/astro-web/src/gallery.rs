@@ -1,6 +1,7 @@
-use astro_core::{PipelineStep, SampleTarget, step_guide};
+use astro_core::{PipelineStep, step_guide};
 use egui::{RichText, Sense, Vec2};
 
+use crate::samples::StudioSample;
 use crate::state::{AstroStudioApp, MobileTab, WorkspaceMode};
 
 pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
@@ -13,7 +14,7 @@ pub fn render_journey_grid(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("Step-by-Step Photo Progress");
                 ui.add_space(12.0);
-                for target in SampleTarget::ALL {
+                for target in StudioSample::ALL {
                     let selected = !app.is_custom_upload && app.selected_sample == Some(target);
                     if ui.selectable_label(selected, target.label()).clicked() {
                         app.load_sample_target(target, &ctx);
