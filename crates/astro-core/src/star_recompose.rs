@@ -135,7 +135,7 @@ pub fn recompose_stars_matched(
         stretch_factor: (ghs_cfg.stretch_factor * (cfg.star_stretch / 3.0).clamp(0.15, 1.5))
             .clamp(0.0, 10.0),
         pollution_rolloff: 0.0,
-        ..ghs_cfg.clone()
+        ..*ghs_cfg
     };
 
     let mut orig_r = Vec::with_capacity(n);

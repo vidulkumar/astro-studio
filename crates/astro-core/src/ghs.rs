@@ -96,6 +96,7 @@ fn eval_unnormalized_ghs(x: f64, d: f64, b: f64, sp: f64, lp: f64, hp: f64) -> f
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn ghs_scalar_post_bp(
     x_bp: f64,
     d: f64,

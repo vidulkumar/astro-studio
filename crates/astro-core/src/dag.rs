@@ -392,7 +392,7 @@ impl DagPipelineCache {
         let stars_only_ref = self.removal.res.as_ref().map(|r| &r.stars_only).unwrap_or(cc_img);
         let mut rec_cfg = params.star_recompose.clone();
         rec_cfg.preview = RecomposePreview::Merged;
-        let recompose_key = (rec_cfg, params.star_removal.enabled, params.ghs.clone());
+        let recompose_key = (rec_cfg, params.star_removal.enabled, params.ghs);
         let recompose_local_starless = &mut self.recompose_local_starless;
         let (rec_gen, changed) = self.recompose.update_if_needed(
             step_num >= 14,

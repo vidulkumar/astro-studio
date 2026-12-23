@@ -289,15 +289,15 @@ fn process_tile(
         }) {
             continue;
         }
-        if let Some(star) = validate_and_size_star(&lum, tw, th, cand.x, cand.y, r_max, hwhm_max, sens, sigma, halo_scale) {
-            if !detected.iter().any(|s| {
+        if let Some(star) = validate_and_size_star(&lum, tw, th, cand.x, cand.y, r_max, hwhm_max, sens, sigma, halo_scale)
+            && !detected.iter().any(|s| {
                 let dx = star.x as f32 - s.x as f32;
                 let dy = star.y as f32 - s.y as f32;
                 let sep = (s.hwhm * 1.5).max(3.0);
                 dx * dx + dy * dy <= sep * sep
-            }) {
-                detected.push(star);
-            }
+            })
+        {
+            detected.push(star);
         }
     }
 
@@ -505,13 +505,13 @@ fn validate_and_size_star(
     let mut r_prof = hwhm;
     let wing_stop = 0.35 * sigma;
     let r_start = (hwhm.ceil() as usize).max(1);
-    for r in r_start..=r_max {
+    for (r, &pv) in prof.iter().enumerate().take(r_max + 1).skip(r_start) {
         let rf = r as f32;
         if rf > r_prof_cap {
             r_prof = r_prof_cap;
             break;
         }
-        if prof[r] - bg <= wing_stop {
+        if pv - bg <= wing_stop {
             r_prof = rf;
             break;
         }
