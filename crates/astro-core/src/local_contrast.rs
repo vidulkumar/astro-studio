@@ -11,6 +11,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_wavelet_detail() -> f32 {
+    0.30
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalContrastConfig {
@@ -21,6 +25,8 @@ pub struct LocalContrastConfig {
     pub multi_scale: bool,
     #[serde(default = "default_true")]
     pub protect_stars: bool,
+    #[serde(default = "default_wavelet_detail")]
+    pub wavelet_detail: f32,
 }
 
 impl Default for LocalContrastConfig {
@@ -29,9 +35,10 @@ impl Default for LocalContrastConfig {
             enabled: true,
             kernel_radius: 96,
             contrast_limit: 2.2,
-            amount: 0.38,
+            amount: 0.30,
             multi_scale: true,
             protect_stars: true,
+            wavelet_detail: default_wavelet_detail(),
         }
     }
 }
@@ -131,6 +138,27 @@ pub fn apply_local_contrast_masked(
     let guard_lo = (4.0 + noise_t * (sky_l + 2.0 * sigma_l - 4.0)).max(4.0);
     let guard_hi = (16.0 + noise_t * (sky_l + (6.5 * sigma_l).max(6.0) - 16.0)).max(guard_lo + 4.0);
 
+    let wavelet_amt = cfg.wavelet_detail.clamp(0.0, 1.0);
+    let wavelet_boost = (wavelet_amt > 1e-4).then(|| {
+        let mut c1 = vec![0.0_f32; n];
+        let mut c2 = vec![0.0_f32; n];
+        let mut c3 = vec![0.0_f32; n];
+        let mut c4 = vec![0.0_f32; n];
+        convolve_b3_separable(&l_in, &mut tmp, &mut c1, w, h, 1);
+        convolve_b3_separable(&c1, &mut tmp, &mut c2, w, h, 2);
+        convolve_b3_separable(&c2, &mut tmp, &mut c3, w, h, 4);
+        convolve_b3_separable(&c3, &mut tmp, &mut c4, w, h, 8);
+        let mut boost = Vec::with_capacity(n);
+        for i in 0..n {
+            // Skip scale 0 (l_in - c1) pixel noise; lift continuous mid-scale filaments.
+            boost.push(
+                wavelet_amt
+                    * (0.18 * (c1[i] - c2[i]) + 0.45 * (c2[i] - c3[i]) + 0.35 * (c3[i] - c4[i])),
+            );
+        }
+        boost
+    });
+
     let amount = cfg.amount.clamp(0.0, 1.0);
     let mut r_out = Vec::with_capacity(n);
     let mut g_out = Vec::with_capacity(n);
@@ -142,8 +170,9 @@ pub fn apply_local_contrast_masked(
         let shadow_guard = smoothstep(guard_lo, guard_hi, l_blur[i]);
         let hi_guard = 1.0 - 0.55 * smoothstep(82.0, 99.0, lin);
         let star_guard = star_mask.as_ref().map(|m| 1.0 - 0.90 * m[i]).unwrap_or(1.0);
-        let l_new =
-            (lin + amount * shadow_guard * hi_guard * star_guard * (combined[i] - lin)).clamp(0.0, 100.0);
+        let w_detail = wavelet_boost.as_ref().map(|b| b[i]).unwrap_or(0.0);
+        let delta = (combined[i] - lin) + w_detail;
+        let l_new = (lin + amount * shadow_guard * hi_guard * star_guard * delta).clamp(0.0, 100.0);
         l_out_vec.push(l_new);
         lab[0] = l_new;
         let rgb = if is_linear {

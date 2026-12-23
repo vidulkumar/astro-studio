@@ -25,19 +25,24 @@ fn cfa_color_at(pattern: BayerPattern, x: usize, y: usize) -> CfaColor {
     }
 }
 
-/// Mirror index by `-1` or `+1` at boundaries so the Bayer parity matches the opposite side.
+/// Mirror index symmetrically at boundaries so offsets of `±1` and `±2` preserve Bayer parity.
 #[inline]
-fn mirror_prev(idx: usize, len: usize) -> usize {
-    if idx == 0 { 1.min(len - 1) } else { idx - 1 }
-}
-
-#[inline]
-fn mirror_next(idx: usize, len: usize) -> usize {
-    if idx + 1 >= len {
-        len.saturating_sub(2)
-    } else {
-        idx + 1
+fn mirror_idx(idx: isize, len: usize) -> usize {
+    if len <= 1 {
+        return 0;
     }
+    if len == 2 {
+        return idx.rem_euclid(2) as usize;
+    }
+    let last = len as isize - 1;
+    let mirrored = if idx < 0 {
+        -idx
+    } else if idx > last {
+        2 * last - idx
+    } else {
+        idx
+    };
+    mirrored.clamp(0, last) as usize
 }
 
 struct BayerGrid<'a> {
@@ -47,6 +52,7 @@ struct BayerGrid<'a> {
     pattern: BayerPattern,
 }
 
+/// Gradient-corrected Malvar-He-Cutler (2004) 5×5 HQ linear CFA demosaicing.
 fn debayer_row(
     grid: &BayerGrid<'_>,
     y: usize,
@@ -58,49 +64,74 @@ fn debayer_row(
     let w = grid.w;
     let h = grid.h;
     let pattern = grid.pattern;
-    let ym = mirror_prev(y, h);
-    let yp = mirror_next(y, h);
+    let yi = y as isize;
+    let row_m2 = mirror_idx(yi - 2, h) * w;
+    let row_m1 = mirror_idx(yi - 1, h) * w;
     let row = y * w;
-    let row_m = ym * w;
-    let row_p = yp * w;
+    let row_p1 = mirror_idx(yi + 1, h) * w;
+    let row_p2 = mirror_idx(yi + 2, h) * w;
 
     for x in 0..w {
-        let xm = mirror_prev(x, w);
-        let xp = mirror_next(x, w);
-        let c = raw[row + x];
+        let xi = x as isize;
+        let xm2 = mirror_idx(xi - 2, w);
+        let xm1 = mirror_idx(xi - 1, w);
+        let xp1 = mirror_idx(xi + 1, w);
+        let xp2 = mirror_idx(xi + 2, w);
 
-        let h_avg = 0.5 * (raw[row + xm] + raw[row + xp]);
-        let v_avg = 0.5 * (raw[row_m + x] + raw[row_p + x]);
-        let cross_avg = 0.25 * (raw[row + xm] + raw[row + xp] + raw[row_m + x] + raw[row_p + x]);
-        let diag_avg =
-            0.25 * (raw[row_m + xm] + raw[row_m + xp] + raw[row_p + xm] + raw[row_p + xp]);
+        let c = raw[row + x];
+        let n = raw[row_m1 + x];
+        let s = raw[row_p1 + x];
+        let wt = raw[row + xm1];
+        let e = raw[row + xp1];
+        let n2 = raw[row_m2 + x];
+        let s2 = raw[row_p2 + x];
+        let w2 = raw[row + xm2];
+        let e2 = raw[row + xp2];
+        let nw = raw[row_m1 + xm1];
+        let ne = raw[row_m1 + xp1];
+        let sw = raw[row_p1 + xm1];
+        let se = raw[row_p1 + xp1];
+
+        let g_at_rb = ((4.0 * c + 2.0 * (n + s + e + wt) - (n2 + s2 + e2 + w2)) * 0.125)
+            .clamp(0.0, 1.0);
+        let rb_diag = ((6.0 * c + 2.0 * (nw + ne + sw + se) - 1.5 * (n2 + s2 + e2 + w2)) * 0.125)
+            .clamp(0.0, 1.0);
+        let rb_horiz = ((5.0 * c + 4.0 * (e + wt) - (nw + ne + sw + se + e2 + w2)
+            + 0.5 * (n2 + s2))
+            * 0.125)
+            .clamp(0.0, 1.0);
+        let rb_vert = ((5.0 * c + 4.0 * (n + s) - (nw + ne + sw + se + n2 + s2)
+            + 0.5 * (e2 + w2))
+            * 0.125)
+            .clamp(0.0, 1.0);
 
         match cfa_color_at(pattern, x, y) {
             CfaColor::Red => {
                 r_row[x] = c;
-                g_row[x] = cross_avg;
-                b_row[x] = diag_avg;
+                g_row[x] = g_at_rb;
+                b_row[x] = rb_diag;
             }
             CfaColor::Blue => {
-                r_row[x] = diag_avg;
-                g_row[x] = cross_avg;
+                r_row[x] = rb_diag;
+                g_row[x] = g_at_rb;
                 b_row[x] = c;
             }
             CfaColor::Green => {
                 g_row[x] = c;
-                if cfa_color_at(pattern, xp, y) == CfaColor::Red {
-                    r_row[x] = h_avg;
-                    b_row[x] = v_avg;
+                if cfa_color_at(pattern, xp1, y) == CfaColor::Red {
+                    r_row[x] = rb_horiz;
+                    b_row[x] = rb_vert;
                 } else {
-                    r_row[x] = v_avg;
-                    b_row[x] = h_avg;
+                    r_row[x] = rb_vert;
+                    b_row[x] = rb_horiz;
                 }
             }
         }
     }
 }
 
-/// Row-sliced bilinear CFA debayering into pre-allocated planar slices for rows `y_start..y_end`.
+/// Row-sliced Malvar-He-Cutler (5×5 HQ linear) CFA debayering into pre-allocated planar slices
+/// for rows `y_start..y_end`.
 #[allow(clippy::too_many_arguments)]
 pub fn debayer_bilinear_rows(
     raw: &[f32],
@@ -272,7 +303,7 @@ pub fn debayer_superpixel_2x2_rows(
     Ok(())
 }
 
-/// Bilinear CFA debayering from single-plane linear mosaic into planar RGB `AstroImage`.
+/// Malvar-He-Cutler (5×5 HQ linear) CFA debayering from single-plane linear mosaic into planar RGB `AstroImage`.
 pub fn debayer_bilinear(
     raw: &[f32],
     width: u32,
@@ -393,5 +424,40 @@ mod tests {
                 assert!((b[i] - color[2]).abs() < 1e-5, "{pattern:?} b[{i}]={}", b[i]);
             }
         }
+    }
+
+    #[test]
+    fn debayer_mhc_preserves_linear_ramp_and_sharp_edges() {
+        let (w, h) = (24_u32, 24_u32);
+        let mut ramp = vec![0.0_f32; (w * h) as usize];
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                ramp[y * w as usize + x] = 0.1 + 0.02 * x as f32 + 0.015 * y as f32;
+            }
+        }
+        let img = debayer_bilinear(&ramp, w, h, BayerPattern::Rggb, ImageMetadata::default()).unwrap();
+        for y in 2..(h - 2) {
+            for x in 2..(w - 2) {
+                let expected = 0.1 + 0.02 * x as f32 + 0.015 * y as f32;
+                let p = img.sample_pixel(x, y).unwrap();
+                for c in p {
+                    assert!((c - expected).abs() < 1e-4, "ramp mismatch at ({x},{y}): {p:?} vs {expected}");
+                }
+            }
+        }
+
+        // Neutral vertical step edge: MHC recovers steeper edge transition than naive bilinear.
+        let mut edge = vec![0.1_f32; (w * h) as usize];
+        for y in 0..h as usize {
+            for x in 12..w as usize {
+                edge[y * w as usize + x] = 0.9;
+            }
+        }
+        let mhc = debayer_bilinear(&edge, w, h, BayerPattern::Rggb, ImageMetadata::default()).unwrap();
+        // Compare red channel at x=12, y=10 (R site = 0.9) and green reconstruction at x=12, y=10:
+        // Bilinear green at (12,10) = (0.1 + 0.9 + 0.9 + 0.9)/4 = 0.70.
+        // MHC green at (12,10) = (4*0.9 + 2*(0.1+0.9+0.9+0.9) - (0.1+0.9+0.9+0.9))/8 = 0.80.
+        let g_mhc = mhc.sample_pixel(12, 10).unwrap()[1];
+        assert!(g_mhc > 0.78, "expected MHC green edge >= 0.78 (vs bilinear 0.70), got {g_mhc}");
     }
 }

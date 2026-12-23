@@ -681,3 +681,290 @@ fn background_extraction_shared_pedestal_and_default_model() {
     let spread = meds.into_iter().fold(0.0_f32, f32::max) - meds.into_iter().fold(1.0_f32, f32::min);
     assert!(spread < 0.0005, "expected neutral shared pedestal, meds={meds:?}");
 }
+
+fn gauss_blur_plane(src: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
+    let rad = (sigma * 3.0).ceil() as isize;
+    let kernel: Vec<f32> = (-rad..=rad)
+        .map(|d| (-(d * d) as f32 / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let ksum: f32 = kernel.iter().sum();
+    let mut tmp = vec![0.0_f32; w * h];
+    let mut out = vec![0.0_f32; w * h];
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut acc = 0.0_f32;
+            for (j, &kv) in kernel.iter().enumerate() {
+                let sx = (x as isize + j as isize - rad).clamp(0, w as isize - 1) as usize;
+                acc += src[row + sx] * kv;
+            }
+            tmp[row + x] = acc / ksum;
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = 0.0_f32;
+            for (j, &kv) in kernel.iter().enumerate() {
+                let sy = (y as isize + j as isize - rad).clamp(0, h as isize - 1) as usize;
+                acc += tmp[sy * w + x] * kv;
+            }
+            out[y * w + x] = acc / ksum;
+        }
+    }
+    out
+}
+
+fn turbulent_nebula_field(w: usize, h: usize, seed: &mut u64) -> Vec<f32> {
+    let n = w * h;
+    let mut field = vec![0.0_f32; n];
+    for (oct, s) in [(1.0_f32, 24.0_f32), (0.6, 10.0), (0.4, 4.0), (0.25, 1.8)] {
+        let white: Vec<f32> = (0..n).map(|_| rng_gauss(seed)).collect();
+        let b = gauss_blur_plane(&white, w, h, s);
+        let sd = (b.iter().map(|v| v * v).sum::<f32>() / n as f32).sqrt().max(1e-6);
+        for i in 0..n {
+            field[i] += oct * (1.0 - (b[i] / sd).abs());
+        }
+    }
+    let env_white: Vec<f32> = (0..n).map(|_| rng_gauss(seed)).collect();
+    let env = gauss_blur_plane(&env_white, w, h, 60.0);
+    let esd = (env.iter().map(|v| v * v).sum::<f32>() / n as f32).sqrt().max(1e-6);
+    field
+        .iter()
+        .zip(&env)
+        .map(|(v, e)| ((v - 0.6).max(0.0) * (0.5 + 0.5 * (e / esd).tanh())).max(0.0))
+        .collect()
+}
+
+fn band_correlation(
+    a: &[f32],
+    t: &[f32],
+    w: usize,
+    h: usize,
+    s1: f32,
+    s2: f32,
+    region: &[bool],
+) -> f32 {
+    let a1 = if s1 > 0.0 {
+        gauss_blur_plane(a, w, h, s1)
+    } else {
+        a.to_vec()
+    };
+    let a2 = gauss_blur_plane(a, w, h, s2);
+    let t1 = if s1 > 0.0 {
+        gauss_blur_plane(t, w, h, s1)
+    } else {
+        t.to_vec()
+    };
+    let t2 = gauss_blur_plane(t, w, h, s2);
+    let (mut sab, mut saa, mut stt) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for i in 0..a.len() {
+        if !region[i] {
+            continue;
+        }
+        let da = (a1[i] - a2[i]) as f64;
+        let dt = (t1[i] - t2[i]) as f64;
+        sab += da * dt;
+        saa += da * da;
+        stt += dt * dt;
+    }
+    (sab / (saa.sqrt() * stt.sqrt()).max(1e-20)) as f32
+}
+
+#[test]
+fn star_removal_preserves_star_free_turbulent_nebula() {
+    let (w, h) = (512_usize, 512_usize);
+    let sky = 0.004_f32;
+    let sigma = 0.0006_f32;
+    let neb_amp = 0.006_f32;
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+
+    let neb = turbulent_nebula_field(w, h, &mut seed);
+    let truth: Vec<f32> = gauss_blur_plane(
+        &neb.iter().map(|v| sky + neb_amp * v).collect::<Vec<_>>(),
+        w,
+        h,
+        1.3,
+    );
+    let noisy: Vec<f32> = truth
+        .iter()
+        .map(|&v| (v + sigma * (v / sky).sqrt() * rng_gauss(&mut seed)).clamp(0.0, 1.0))
+        .collect();
+    let img = AstroImage::from_planes(
+        w as u32,
+        h as u32,
+        noisy.clone(),
+        noisy.iter().map(|v| v * 0.8).collect(),
+        noisy.iter().map(|v| v * 0.9).collect(),
+        ColorSpace::Linear,
+        ImageMetadata::default(),
+    )
+    .unwrap();
+
+    let region: Vec<bool> = (0..(w * h))
+        .map(|i| {
+            let x = i % w;
+            let y = i / w;
+            x >= 16 && y >= 16 && x < w - 16 && y < h - 16 && truth[i] >= sky + 0.0015
+        })
+        .collect();
+
+    let res = remove_stars(&img, &StarRemovalConfig::default());
+    let corr_2_4 = band_correlation(&res.starless.r, &truth, w, h, 2.0, 4.0, &region);
+    let corr_4_8 = band_correlation(&res.starless.r, &truth, w, h, 4.0, 8.0, &region);
+    println!(
+        "star-free nebula: masked={:.2}%, corr[2-4]={corr_2_4:.3}, corr[4-8]={corr_4_8:.3}",
+        res.star_pixel_ratio * 100.0
+    );
+    assert!(
+        res.star_pixel_ratio < 0.03,
+        "false-positive star mask too high on star-free nebula: {:.2}%",
+        res.star_pixel_ratio * 100.0
+    );
+    assert!(
+        corr_2_4 > 0.90,
+        "2-4px filament correlation degraded: {corr_2_4:.3}"
+    );
+    assert!(
+        corr_4_8 > 0.90,
+        "4-8px filament correlation degraded: {corr_4_8:.3}"
+    );
+}
+
+#[test]
+fn full_pipeline_preserves_continuous_nebula_filaments() {
+    let (w, h) = (512_usize, 512_usize);
+    let sky = 0.004_f32;
+    let sigma = 0.0006_f32;
+    let neb_amp = 0.006_f32;
+    let mut seed = 0x517C_C1B7_2722_0A95_u64;
+
+    let neb = turbulent_nebula_field(w, h, &mut seed);
+    let truth_lin: Vec<f32> = gauss_blur_plane(
+        &neb.iter().map(|v| sky + neb_amp * v).collect::<Vec<_>>(),
+        w,
+        h,
+        1.3,
+    );
+
+    let mut star_plane = vec![0.0_f32; w * h];
+    let mut star_pos = Vec::new();
+    let mut next_u = || {
+        seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = seed;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        ((z >> 11) as f64 / (1_u64 << 53) as f64).max(1e-12)
+    };
+    for _ in 0..200 {
+        let sx = next_u() as f32 * w as f32;
+        let sy = next_u() as f32 * h as f32;
+        let peak = (0.003 * (1.0 / next_u().powf(0.9)) as f32).min(0.9);
+        star_pos.push((sx, sy));
+        let s = 1.4_f32;
+        for dy in -12_i32..=12 {
+            for dx in -12_i32..=12 {
+                let x = sx as i32 + dx;
+                let y = sy as i32 + dy;
+                if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+                    continue;
+                }
+                let d2 = (x as f32 - sx).powi(2) + (y as f32 - sy).powi(2);
+                star_plane[y as usize * w + x as usize] +=
+                    peak * ((-d2 / (2.0 * s * s)).exp() + 0.03 * (1.0 + d2 / 9.0).powf(-1.5));
+            }
+        }
+    }
+
+    let obs_r: Vec<f32> = truth_lin
+        .iter()
+        .zip(&star_plane)
+        .map(|(&t, &s)| {
+            let v = t + s;
+            (v + sigma * (v / sky).sqrt() * rng_gauss(&mut seed)).clamp(0.0, 1.0)
+        })
+        .collect();
+    let obs = AstroImage::from_planes(
+        w as u32,
+        h as u32,
+        obs_r.clone(),
+        obs_r.iter().map(|v| v * 0.8).collect(),
+        obs_r.iter().map(|v| v * 0.9).collect(),
+        ColorSpace::Linear,
+        ImageMetadata::default(),
+    )
+    .unwrap();
+    let truth_img = AstroImage::from_planes(
+        w as u32,
+        h as u32,
+        truth_lin.clone(),
+        truth_lin.iter().map(|v| v * 0.8).collect(),
+        truth_lin.iter().map(|v| v * 0.9).collect(),
+        ColorSpace::Linear,
+        ImageMetadata::default(),
+    )
+    .unwrap();
+
+    let region: Vec<bool> = (0..(w * h))
+        .map(|i| {
+            let x = (i % w) as f32;
+            let y = (i / w) as f32;
+            if truth_lin[i] < sky + 0.0015
+                || x < 16.0
+                || y < 16.0
+                || x > w as f32 - 16.0
+                || y > h as f32 - 16.0
+            {
+                return false;
+            }
+            !star_pos
+                .iter()
+                .any(|&(sx, sy)| (sx - x).powi(2) + (sy - y).powi(2) < 100.0)
+        })
+        .collect();
+
+    let dc = deconvolve_rl_with_psf(&obs, &DeconvolutionConfig::default(), None).image;
+    let sr = remove_stars(&dc, &StarRemovalConfig::default());
+    let dn = denoise_wavelets(&sr.starless, &DenoiseConfig::default()).image;
+    let ghs_cfg = suggest_auto_ghs(&compute_stats(&dn));
+    let st = apply_ghs(&dn, &ghs_cfg);
+    let truth_st = apply_ghs(&truth_img, &ghs_cfg);
+    let cc = apply_chroma_cleanup(&st, &ChromaCleanupConfig::default(), None).image;
+    let lc = apply_local_contrast_masked(&cc, &LocalContrastConfig::default(), true).image;
+
+    let corr_2_4 = band_correlation(&lc.r, &truth_st.r, w, h, 2.0, 4.0, &region);
+    let hp: Vec<f32> = lc
+        .r
+        .iter()
+        .zip(gauss_blur_plane(&lc.r, w, h, 1.5))
+        .map(|(x, b)| x - b)
+        .collect();
+    let mut stds = Vec::new();
+    for by in (16..h - 32).step_by(16) {
+        for bx in (16..w - 32).step_by(16) {
+            let mut vals = Vec::new();
+            for y in by..(by + 16) {
+                for x in bx..(bx + 16) {
+                    if region[y * w + x] {
+                        vals.push(hp[y * w + x]);
+                    }
+                }
+            }
+            if vals.len() < 200 {
+                continue;
+            }
+            let m = vals.iter().sum::<f32>() / vals.len() as f32;
+            stds.push((vals.iter().map(|q| (q - m) * (q - m)).sum::<f32>() / vals.len() as f32).sqrt());
+        }
+    }
+    let m = stds.iter().sum::<f32>() / stds.len().max(1) as f32;
+    let patch_cv = (stds.iter().map(|s| (s - m) * (s - m)).sum::<f32>() / stds.len().max(1) as f32).sqrt()
+        / m.max(1e-6);
+
+    println!(
+        "full pipeline nebula: masked={:.2}%, corr[2-4]={corr_2_4:.3}, patch_cv={patch_cv:.3}",
+        sr.star_pixel_ratio * 100.0
+    );
+    assert!(corr_2_4 > 0.65, "2-4px filament correlation too low: {corr_2_4:.3}");
+    assert!(patch_cv < 0.30, "texture patchiness CV too high: {patch_cv:.3}");
+}

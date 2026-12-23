@@ -101,6 +101,16 @@ struct DetectedStar {
 /// Forks the linear image into `starless` and `stars_only = Orig - Starless` across
 /// overlapping `512x512` Hann-feathered tiles so tile boundaries remain invisible.
 pub fn remove_stars(img: &AstroImage, cfg: &StarRemovalConfig) -> StarRemovalResult {
+    remove_stars_with_psf(img, cfg, None)
+}
+
+/// Forks the linear image into `starless` and `stars_only = Orig - Starless`, optionally
+/// constraining star sizing with the upstream measured FWHM from Step 6.
+pub fn remove_stars_with_psf(
+    img: &AstroImage,
+    cfg: &StarRemovalConfig,
+    measured_fwhm: Option<f32>,
+) -> StarRemovalResult {
     let w = img.width as usize;
     let h = img.height as usize;
     let n = img.pixel_count();
@@ -143,7 +153,8 @@ pub fn remove_stars(img: &AstroImage, cfg: &StarRemovalConfig) -> StarRemovalRes
     for &ty0 in &ys {
         for &tx0 in &xs {
             tiles_processed += 1;
-            let (sr, sg, sb, tile_mask) = process_tile(img, tx0 as usize, ty0 as usize, tw, th, cfg);
+            let (sr, sg, sb, tile_mask) =
+                process_tile(img, tx0 as usize, ty0 as usize, tw, th, cfg, measured_fwhm);
             for ly in 0..th {
                 let dst_row = (ty0 as usize + ly) * w + tx0 as usize;
                 let src_row = ly * tw;
@@ -218,6 +229,7 @@ fn process_tile(
     tw: usize,
     th: usize,
     cfg: &StarRemovalConfig,
+    measured_fwhm: Option<f32>,
 ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
     let w = img.width as usize;
     let tn = tw * th;
@@ -251,11 +263,12 @@ fn process_tile(
     // Estimate true sky noise σ from scale-0 high-pass detail (no fixed absolute floor).
     let d0: Vec<f32> = (0..tn).map(|i| lum[i] - c1[i]).collect();
     let sigma = (strided_mad(&d0, 16_384) / B3_SCALE0_FACTOR).max(1e-6);
+    let tile_sky_med = crate::stats::strided_median(&lum, 16_384).max(1e-5);
 
     let sens = cfg.sensitivity.clamp(1.5, 8.0);
-    let k1 = (sens * 1.45).clamp(2.8, 9.0) * 0.26 * sigma;
-    let k2 = (sens * 1.65).clamp(3.2, 10.0) * 0.13 * sigma;
-    let k3 = (sens * 1.9).clamp(3.8, 12.0) * 0.065 * sigma;
+    let k1 = (sens * 1.45).clamp(2.8, 9.0) * 0.38 * sigma;
+    let k2 = (sens * 2.4).clamp(5.0, 14.0) * 0.28 * sigma;
+    let k3 = (sens * 5.0).clamp(12.0, 30.0) * 0.14 * sigma;
 
     let dog1: Vec<f32> = (0..tn).map(|i| c1[i] - c3[i]).collect();
     let dog2: Vec<f32> = (0..tn).map(|i| c2[i] - c4[i]).collect();
@@ -275,7 +288,11 @@ fn process_tile(
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     let r_max = (cfg.star_radius as usize * 5 + 14).clamp(20, 44).min(tw.min(th).saturating_sub(2) / 2);
-    let hwhm_max = (cfg.star_radius as f32 * 1.15 + 1.5).clamp(4.0, 14.0);
+    let base_hwhm_max = if let Some(fwhm) = measured_fwhm.filter(|&f| f > 0.5) {
+        (fwhm * 0.5 * 2.1).clamp(2.8, 6.0)
+    } else {
+        (cfg.star_radius as f32 * 0.85 + 1.5).clamp(3.0, 6.5)
+    };
     let halo_scale = 0.85 + 0.55 * cfg.halo_suppression.clamp(0.0, 1.0);
 
     let mut detected: Vec<DetectedStar> = Vec::new();
@@ -289,14 +306,24 @@ fn process_tile(
         }) {
             continue;
         }
-        if let Some(star) = validate_and_size_star(&lum, tw, th, cand.x, cand.y, r_max, hwhm_max, sens, sigma, halo_scale)
-            && !detected.iter().any(|s| {
-                let dx = star.x as f32 - s.x as f32;
-                let dy = star.y as f32 - s.y as f32;
-                let sep = (s.hwhm * 1.5).max(3.0);
-                dx * dx + dy * dy <= sep * sep
-            })
-        {
+        if let Some(star) = validate_and_size_star(
+            &lum,
+            tw,
+            th,
+            cand.x,
+            cand.y,
+            r_max,
+            base_hwhm_max,
+            sens,
+            sigma,
+            tile_sky_med,
+            halo_scale,
+        ) && !detected.iter().any(|s| {
+            let dx = star.x as f32 - s.x as f32;
+            let dy = star.y as f32 - s.y as f32;
+            let sep = (s.hwhm * 1.5).max(3.0);
+            dx * dx + dy * dy <= sep * sep
+        }) {
             detected.push(star);
         }
     }
@@ -410,6 +437,7 @@ fn validate_and_size_star(
     hwhm_max: f32,
     sens: f32,
     sigma: f32,
+    tile_sky_med: f32,
     halo_scale: f32,
 ) -> Option<DetectedStar> {
     if r_max < 6 {
@@ -487,28 +515,62 @@ fn validate_and_size_star(
         prev_net = net;
     }
 
-    if hwhm > hwhm_max {
+    let peak_snr = peak_net / sigma;
+    let effective_hwhm_max = if peak_snr < 25.0 {
+        hwhm_max.min(3.8)
+    } else if peak_snr > 120.0 {
+        hwhm_max * 1.35
+    } else {
+        hwhm_max
+    };
+    if hwhm > effective_hwhm_max {
         return None;
     }
 
     // Verify radial profile decays steeply enough to reject compact nebula knots and galaxy cores.
     let r_check = ((hwhm * 2.8).ceil() as usize).clamp(4, r_max);
-    if prof[r_check] - bg > (0.18 * peak_net).max(2.0 * sigma) {
+    let max_decay_ratio = if peak_snr < 25.0 { 0.22 } else { 0.30 };
+    if prof[r_check] - bg > max_decay_ratio * peak_net {
         return None;
     }
 
-    // Reject thin filaments, nebula rims, and elongated galaxy cores via 8-octant azimuthal
-    // decay and intensity-weighted 2nd-moment core elongation.
+    // Local Poisson-aware prominence gate: reject noise spikes and bumps riding on nebula plateaus.
+    let size_bg = if peak_snr < 35.0 {
+        let r_loc = ((hwhm * 2.8).ceil() as usize).clamp(5, 12).min(r_max);
+        let bg_local = prof[r_loc];
+        let local_excess = peak_val - bg_local;
+        let sigma_local = sigma * (bg_local / tile_sky_med).max(1.0).sqrt();
+        let local_gate = (sens * 1.65).clamp(5.2, 8.5);
+        if local_excess < local_gate * sigma_local || local_excess < 0.45 * peak_net {
+            return None;
+        }
+        // Reject single-pixel spikes whose immediate neighbors sit near background.
+        if prof[1] - bg_local < 1.8 * sigma_local {
+            return None;
+        }
+        bg_local
+    } else {
+        bg
+    };
+
+    // Azimuthal consistency check: ridges and filament edges drop to background on one side.
+    if peak_snr < 40.0 {
+        let r_sym = (hwhm.round() as usize).clamp(1, 4).min(r_max);
+        let ring = &mut ring_vals[r_sym];
+        if ring.len() >= 5 {
+            let idx20 = ring.len() / 5;
+            let (_, q20, _) = ring.select_nth_unstable_by(idx20, f32::total_cmp);
+            if *q20 - bg < 0.12 * peak_net {
+                return None;
+            }
+        }
+    }
+
+    // Reject thin filaments, nebula rims, and elongated galaxy cores via 8-octant azimuthal decay.
     let r_ann_in = (hwhm * 1.75).max(2.0);
     let r_ann_out = (hwhm * 3.0).max(r_ann_in + 1.5).min(r_max as f32);
     let r_ann_i = r_ann_out.ceil() as isize;
-    let r_mom = (hwhm * 1.8).clamp(3.0, 10.0);
-    let check_moments = peak_net > 6.0 * sigma;
     let mut oct_vals: [Vec<f32>; 8] = std::array::from_fn(|_| Vec::new());
-    let mut m00 = 0.0_f32;
-    let mut mxx = 0.0_f32;
-    let mut myy = 0.0_f32;
-    let mut mxy = 0.0_f32;
     let oct_step = TAU / 8.0;
 
     for dy in -r_ann_i..=r_ann_i {
@@ -525,18 +587,10 @@ fn validate_and_size_star(
             }
             let fdx = dx as f32;
             let dist = (fdx * fdx + fdy * fdy).sqrt();
-            let lum_px = lum[row + x as usize];
             if dist >= r_ann_in && dist <= r_ann_out {
                 let ang = fdy.atan2(fdx) + std::f32::consts::PI;
                 let oct = ((ang / oct_step).floor() as usize).min(7);
-                oct_vals[oct].push(lum_px);
-            }
-            if check_moments && dist <= r_mom {
-                let w_px = (lum_px - bg).max(0.0);
-                m00 += w_px;
-                mxx += w_px * fdx * fdx;
-                myy += w_px * fdy * fdy;
-                mxy += w_px * fdx * fdy;
+                oct_vals[oct].push(lum[row + x as usize]);
             }
         }
     }
@@ -556,23 +610,75 @@ fn validate_and_size_star(
         return None;
     }
 
-    if check_moments && m00 > 1e-6 {
-        let ixx = mxx / m00;
-        let iyy = myy / m00;
-        let ixy = mxy / m00;
-        let tr = ixx + iyy;
-        let diff = ixx - iyy;
-        let disc = (diff * diff + 4.0 * ixy * ixy).sqrt();
-        let lam_max = 0.5 * (tr + disc);
-        let lam_min = (0.5 * (tr - disc)).max(1e-4);
-        let elongation = (lam_max / lam_min).sqrt();
-        if elongation > 2.3 {
+    // 2D second-moment elongation check rejects narrow nebula ridges/filaments.
+    let r_mom = (hwhm * 2.0).ceil().clamp(3.0, 8.0) as isize;
+    let mom_floor = bg + 0.15 * peak_net;
+    let mut sum_w = 0.0_f32;
+    let mut sum_x = 0.0_f32;
+    let mut sum_y = 0.0_f32;
+    for dy in -r_mom..=r_mom {
+        let y = sy + dy;
+        if y < 0 || y >= h as isize {
+            continue;
+        }
+        let row = y as usize * w;
+        for dx in -r_mom..=r_mom {
+            let x = sx + dx;
+            if x < 0 || x >= w as isize {
+                continue;
+            }
+            let ex = (lum[row + x as usize] - mom_floor).max(0.0);
+            if ex > 0.0 {
+                sum_w += ex;
+                sum_x += ex * dx as f32;
+                sum_y += ex * dy as f32;
+            }
+        }
+    }
+    if sum_w > 1e-6 {
+        let mx = sum_x / sum_w;
+        let my = sum_y / sum_w;
+        let mut ixx = 0.0_f32;
+        let mut iyy = 0.0_f32;
+        let mut ixy = 0.0_f32;
+        for dy in -r_mom..=r_mom {
+            let y = sy + dy;
+            if y < 0 || y >= h as isize {
+                continue;
+            }
+            let row = y as usize * w;
+            for dx in -r_mom..=r_mom {
+                let x = sx + dx;
+                if x < 0 || x >= w as isize {
+                    continue;
+                }
+                let ex = (lum[row + x as usize] - mom_floor).max(0.0);
+                if ex > 0.0 {
+                    let fx = dx as f32 - mx;
+                    let fy = dy as f32 - my;
+                    ixx += ex * fx * fx;
+                    iyy += ex * fy * fy;
+                    ixy += ex * fx * fy;
+                }
+            }
+        }
+        ixx = (ixx / sum_w).max(0.08);
+        iyy = (iyy / sum_w).max(0.08);
+        ixy /= sum_w;
+        let trace = ixx + iyy;
+        let disc = ((ixx - iyy).powi(2) + 4.0 * ixy * ixy).sqrt();
+        let l1 = ((trace + disc) * 0.5).max(0.08);
+        let l2 = ((trace - disc) * 0.5).max(0.08);
+        let elongation = (l1 / l2).sqrt();
+        let max_elong = if hwhm < 1.5 { 2.0 } else { 1.75 };
+        if elongation > max_elong {
             return None;
         }
     }
 
     let sigma_star = (hwhm / 1.177_41).clamp(0.7, 10.0);
-    let snr = (peak_net / (0.20 * sigma)).max(2.0);
+    let size_net = (peak_val - size_bg).max(sigma);
+    let snr = (size_net / (0.20 * sigma)).max(2.0);
     let r_gauss = sigma_star * (2.0 * snr.ln()).sqrt();
     let r_prof_cap = (r_gauss * 1.7 + 2.0).min(r_max as f32);
 
@@ -585,7 +691,7 @@ fn validate_and_size_star(
             r_prof = r_prof_cap;
             break;
         }
-        if pv - bg <= wing_stop {
+        if pv - size_bg <= wing_stop {
             r_prof = rf;
             break;
         }

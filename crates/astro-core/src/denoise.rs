@@ -34,6 +34,10 @@ fn default_pollution_boost() -> f32 {
     0.45
 }
 
+fn default_grain_preserve() -> f32 {
+    0.15
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DenoiseConfig {
@@ -48,6 +52,8 @@ pub struct DenoiseConfig {
     pub shadow_boost: f32,
     #[serde(default = "default_pollution_boost")]
     pub pollution_boost: f32,
+    #[serde(default = "default_grain_preserve")]
+    pub grain_preserve: f32,
 }
 
 impl Default for DenoiseConfig {
@@ -62,6 +68,7 @@ impl Default for DenoiseConfig {
             chroma_scales: 5,
             shadow_boost: 0.55,
             pollution_boost: 0.45,
+            grain_preserve: default_grain_preserve(),
         }
     }
 }
@@ -77,6 +84,7 @@ pub(crate) const B3_NOISE_FACTORS: [f32; 6] = [
     0.890_796, 0.200_664, 0.085_507, 0.041_217, 0.020_425, 0.010_185,
 ];
 
+const LUMA_SCALE_SIGMAS_4: &[f32] = &[3.6, 2.2, 1.15, 0.55];
 const SCALE_SIGMAS_4: &[f32] = &[3.8, 2.6, 1.8, 1.1];
 const SCALE_SIGMAS_5: &[f32] = &[3.8, 2.6, 1.8, 1.2, 0.75];
 const SCALE_SIGMAS_6: &[f32] = &[3.8, 2.6, 1.8, 1.2, 0.85, 0.60];
@@ -139,10 +147,12 @@ pub fn denoise_wavelets_with_mask(
     let detail_preserve = cfg.detail_preserve.clamp(0.0, 1.0);
     let shadow_boost = cfg.shadow_boost.clamp(0.0, 1.0);
     let poll_boost = cfg.pollution_boost.clamp(0.0, 1.0);
+    let grain_preserve = cfg.grain_preserve.clamp(0.0, 0.5);
     let active_mask = mask.filter(|m| m.is_active());
 
     let mut luma_weights = Vec::with_capacity(n);
     let mut chroma_weights = Vec::with_capacity(n);
+    let mut hi_map = Vec::with_capacity(n);
     let inv_w = 1.0 / (w.saturating_sub(1)).max(1) as f32;
     let inv_h = 1.0 / (h.saturating_sub(1)).max(1) as f32;
 
@@ -152,7 +162,7 @@ pub fn denoise_wavelets_with_mask(
         for x in 0..w {
             let i = row + x;
             let ex = (y_guide[i] - sky_y_med).max(0.0);
-            let hi = smoothstep(noise_sigma * 2.5, (noise_sigma * 9.0).max(1e-4), ex);
+            let hi = smoothstep(noise_sigma * 1.4, (noise_sigma * 6.5).max(1e-4), ex);
             let dark_t = 1.0 - smoothstep(0.0, (noise_sigma * 3.0).max(1e-4), ex);
             let p_score = active_mask
                 .map(|m| m.sample_score(x as f32 * inv_w, ny))
@@ -163,19 +173,26 @@ pub fn denoise_wavelets_with_mask(
             let cw = (1.0 + shadow_boost * 0.70 * dark_t + poll_boost * 0.90 * p_score).min(2.35);
             luma_weights.push(lw);
             chroma_weights.push(cw);
+            hi_map.push(hi);
         }
     }
 
     let chroma_sigmas = scale_sigmas_for_count(cfg.chroma_scales, w, h);
-    let y_out = denoise_plane_atrous(
+    let mut y_out = denoise_plane_atrous(
         &y_in,
         w,
         h,
         strength * luma_gain,
         &luma_weights,
-        SCALE_SIGMAS_4,
+        LUMA_SCALE_SIGMAS_4,
         true,
     );
+    if grain_preserve > 1e-4 {
+        for i in 0..n {
+            let gp = grain_preserve * (0.35 + 0.65 * hi_map[i]);
+            y_out[i] = y_out[i] * (1.0 - gp) + y_in[i] * gp;
+        }
+    }
     let u_out = denoise_plane_atrous(
         &u_in,
         w,

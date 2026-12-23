@@ -58,6 +58,7 @@ pub fn render_local_contrast(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: 
     dirty |= tips.slider(ui, egui::Slider::new(&mut lc.kernel_radius, 32..=256).text("Kernel Radius px"), "lc_radius").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut lc.contrast_limit, 1.1..=5.0).text("Contrast Limit").fixed_decimals(2), "lc_limit").changed();
     dirty |= tips.slider(ui, egui::Slider::new(&mut lc.amount, 0.0..=1.0).text("Blend Amount").fixed_decimals(2), "lc_amount").changed();
+    dirty |= tips.slider(ui, egui::Slider::new(&mut lc.wavelet_detail, 0.0..=1.0).text("Filament Detail (Wavelet)").fixed_decimals(2), "lc_wavelet").changed();
     dirty |= tips.checkbox(ui, &mut lc.protect_stars, "Protect Stars (if Step 9 OFF)", "lc_protect_stars").changed();
 
     if ui.button("Reset CLAHE").clicked() {

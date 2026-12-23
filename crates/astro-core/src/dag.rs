@@ -20,6 +20,7 @@ use crate::star_recompose::{
 };
 use crate::star_removal::{
     StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,
+    remove_stars_with_psf,
 };
 use crate::stats::{ImageStats, compute_stats};
 use crate::stf::{StfConfig, StfParams, apply_stf_cpu, compute_auto_stf};
@@ -111,7 +112,7 @@ pub struct DagPipelineCache {
     stars: CachedNode<StarCorrectionConfig, StarCorrectionResult>,
     cc: CachedNode<ColorCalConfig, ColorCalResult>,
     deconv: CachedNode<(DeconvolutionConfig, Option<u32>), DeconvolutionResult>,
-    removal: CachedNode<(StarRemovalConfig, u64), StarRemovalResult>,
+    removal: CachedNode<(StarRemovalConfig, u64, Option<u32>), StarRemovalResult>,
     denoise: CachedNode<(DenoiseConfig, u64), DenoiseResult>,
     ghs: CachedNode<GhsConfig, AstroImage>,
     chroma_cln: CachedNode<ChromaCleanupConfig, ChromaCleanupResult>,
@@ -284,7 +285,11 @@ impl DagPipelineCache {
         let deconv_img = self.deconv.res.as_ref().map(|r| &r.image).unwrap_or(cc_img);
         let mut rem_cfg = params.star_removal.clone();
         rem_cfg.preview = StarRemovalPreview::Starless;
-        let rem_key = (rem_cfg, self.external_gen);
+        let rem_key = (
+            rem_cfg,
+            self.external_gen,
+            measured_fwhm.map(f32::to_bits),
+        );
         let ext_starless = &self.external_starless;
         let (rem_gen, changed) = self.removal.update_if_needed(
             step_num >= 9,
@@ -324,7 +329,7 @@ impl DagPipelineCache {
                         tiles_processed: 1,
                     };
                 }
-                remove_stars(deconv_img, &params.star_removal)
+                remove_stars_with_psf(deconv_img, &params.star_removal, measured_fwhm)
             },
         );
         any_recomputed |= changed;
@@ -1107,7 +1112,7 @@ impl StreamingPipelineExport {
                     }
                     ext
                 } else {
-                    let res = remove_stars(&cur, &self.params.star_removal);
+                    let res = remove_stars_with_psf(&cur, &self.params.star_removal, self.measured_fwhm);
                     if needs_stars_for_recompose {
                         self.stars_only = Some(res.stars_only);
                     }

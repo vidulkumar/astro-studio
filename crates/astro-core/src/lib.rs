@@ -86,6 +86,7 @@ pub use star_recompose::{
 };
 pub use star_removal::{
     StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,
+    remove_stars_with_psf,
 };
 pub use stats::{
     ChannelStats, ImageStats, compute_stats, median_in_place, strided_mad, strided_median,

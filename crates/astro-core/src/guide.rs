@@ -288,7 +288,8 @@ pub fn control_hint(key: &str) -> &'static str {
         "lc_multiscale" => "Combines broad cloud depth with finer filament contrast for balanced 3D structure.",
         "lc_radius" => "Tile scale in pixels — ~64px pops fine dust lanes; ~160px shapes broad glowing clouds.",
         "lc_limit" => "Caps maximum contrast boost per tile so background grain doesn't turn coarse.",
-        "lc_amount" => "Final mix of CLAHE contrast (0.25–0.45 is a great sweet spot for clean cores).",
+        "lc_amount" => "Final mix of CLAHE and wavelet filament contrast (0.25–0.45 is a great sweet spot for clean cores).",
+        "lc_wavelet" => "Enhances continuous mid-scale nebula filaments via À Trous wavelets while skipping scale-0 pixel noise.",
         "lc_protect_stars" => "Shields small stars automatically using a fast DoG mask when Step 9 Star Removal wasn't run.",
         // Step 14 Star Recomposition
         "rec_mode" => "Screen avoids adding star peaks into bright blown-white blotches; Add keeps strict optical sum.",

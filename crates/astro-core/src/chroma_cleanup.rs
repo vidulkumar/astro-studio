@@ -147,8 +147,8 @@ pub fn apply_chroma_cleanup(
         } else {
             0.0
         };
-        let lo = sky_l + 1.5 * sigma_l;
-        let hi = sky_l + (5.5 * sigma_l).max(8.0);
+        let lo = sky_l + 1.0 * sigma_l;
+        let hi = sky_l + (4.0 * sigma_l).max(5.5);
         let mut l_weights = Vec::with_capacity(n);
         for y in 0..h {
             let ny = y as f32 * inv_h;
@@ -168,7 +168,7 @@ pub fn apply_chroma_cleanup(
             h,
             cfg.luma_denoise.clamp(0.0, 1.0) * 0.95,
             &l_weights,
-            &[3.2, 2.0, 1.1, 0.6],
+            &[2.8, 1.6, 0.8],
             true,
         )
     } else {

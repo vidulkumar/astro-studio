@@ -497,6 +497,7 @@ pub fn auto_local_contrast_with_profile(
         amount,
         multi_scale: true,
         protect_stars: !stars_removed,
+        wavelet_detail: 0.30,
     };
     (
         cfg,

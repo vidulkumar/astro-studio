@@ -254,7 +254,7 @@ impl PipelineParams {
         out.star_correction.psf_radius =
             (self.star_correction.psf_radius * scale).clamp(1.0, 24.0);
         out.star_removal.star_radius =
-            ((self.star_removal.star_radius as f32 * scale).round() as u32).clamp(3, 24);
+            ((self.star_removal.star_radius as f32 * scale).round() as u32).clamp(3, 12);
         out.deconvolution.psf_sigma =
             (self.deconvolution.psf_sigma * scale).clamp(0.4, 6.0);
         out.local_contrast.kernel_radius =

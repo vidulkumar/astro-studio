@@ -170,7 +170,7 @@ fn scaled_for_dimensions_scales_radii_and_clamps_to_widened_bounds() {
     let full_res = base.scaled_for_dimensions(1500, 6000);
     assert_eq!(full_res.background.box_radius, 48);
     assert!((full_res.star_correction.psf_radius - 14.0).abs() < 1e-4);
-    assert_eq!(full_res.star_removal.star_radius, 20);
+    assert_eq!(full_res.star_removal.star_radius, 12);
     assert!((full_res.deconvolution.psf_sigma - 5.6).abs() < 1e-4);
     assert_eq!(full_res.local_contrast.kernel_radius, 512);
 
@@ -178,7 +178,7 @@ fn scaled_for_dimensions_scales_radii_and_clamps_to_widened_bounds() {
     let extreme = base.scaled_for_dimensions(512, 12000);
     assert_eq!(extreme.background.box_radius, 64);
     assert!((extreme.star_correction.psf_radius - 24.0).abs() < 1e-4);
-    assert_eq!(extreme.star_removal.star_radius, 24);
+    assert_eq!(extreme.star_removal.star_radius, 12);
     assert!((extreme.deconvolution.psf_sigma - 6.0).abs() < 1e-4);
     assert_eq!(extreme.local_contrast.kernel_radius, 1024);
 }
