@@ -409,12 +409,40 @@ fn render_background_task_pill(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Re
     let ctx = ui.ctx();
     let theme = app.theme();
 
-    let Some((frac, label, expected, remaining)) = app.export_job.as_mut().map(|export| export.progress_info()) else {
+    let pill_content = if let Some((frac, label, expected, remaining)) =
+        app.export_job.as_mut().map(|export| export.progress_info())
+    {
+        let pct = (frac * 100.0).clamp(0.0, 100.0);
+        let right = format!(
+            "~{} left (of ~{})",
+            format_eta_secs(remaining),
+            format_eta_secs(expected),
+        );
+        Some((frac, format!("{label} ({pct:.0}%)"), Some(right), true))
+    } else if let Some(job) = &app.pipeline_job {
+        let (frac, label, elapsed) = job.progress_info();
+        let right = if elapsed >= 0.4 {
+            Some(format!("{elapsed:.1}s"))
+        } else {
+            None
+        };
+        Some((frac, label, right, true))
+    } else if app.pending_commit.is_some() {
+        let label = if ctx.input(|i| i.pointer.any_down()) {
+            "Release slider to apply changes…".to_owned()
+        } else {
+            "Applying changes…".to_owned()
+        };
+        Some((0.0, label, None, false))
+    } else {
+        None
+    };
+
+    let Some((frac, label, right_label, show_bar)) = pill_content else {
         return;
     };
 
-    let bar_w = (rect.width() - 28.0).clamp(220.0, 320.0);
-    let pct = (frac * 100.0).clamp(0.0, 100.0);
+    let bar_w = (rect.width() - 28.0).clamp(220.0, 340.0);
     let y_offset = if rect.width() >= 780.0 && rect.height() > 260.0 {
         92.0
     } else {
@@ -428,37 +456,41 @@ fn render_background_task_pill(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Re
         ))
         .show(ctx, |ui| {
             egui::Frame::NONE
-                .fill(theme.bg_panel.linear_multiply(0.94))
-                .stroke(Stroke::new(1.0, theme.border_subtle))
+                .fill(theme.bg_panel.linear_multiply(0.95))
+                .stroke(Stroke::new(1.0, theme.border_active))
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.set_width(bar_w);
                     ui.horizontal(|ui| {
+                        ui.spinner();
                         ui.label(
-                            RichText::new(format!("{label} ({pct:.0}%)"))
+                            RichText::new(label)
                                 .small()
                                 .color(theme.text_primary),
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "~{} left (of ~{})",
-                                    format_eta_secs(remaining),
-                                    format_eta_secs(expected),
-                                ))
-                                .small()
-                                .monospace()
-                                .color(theme.accent),
+                        if let Some(right) = right_label {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(right)
+                                            .small()
+                                            .monospace()
+                                            .color(theme.accent),
+                                    );
+                                },
                             );
-                        });
+                        }
                     });
-                    ui.add(
-                        ProgressBar::new(frac)
-                            .fill(theme.accent)
-                            .desired_width(bar_w)
-                            .desired_height(4.0),
-                    );
+                    if show_bar {
+                        ui.add(
+                            ProgressBar::new(frac)
+                                .fill(theme.accent)
+                                .desired_width(bar_w)
+                                .desired_height(4.0),
+                        );
+                    }
                 });
         });
 }

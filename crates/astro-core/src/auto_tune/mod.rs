@@ -187,6 +187,41 @@ fn ensure_and_tune_step(
     auto_tune_step_with_preset(step, preset, upstream, stars_only, mask, params)
 }
 
+/// Returns the DAG stage that must be cached before tuning `step`.
+pub fn upstream_ensure_target(step: PipelineStep) -> PipelineStep {
+    if step == PipelineStep::StarRecomposition {
+        PipelineStep::LocalContrast
+    } else {
+        let prev_num = step.number().saturating_sub(1);
+        PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| s.number() <= prev_num)
+            .unwrap_or(PipelineStep::SingleExposure)
+    }
+}
+
+/// Tunes `step` purely from already-cached DAG outputs without forcing synchronous upstream evaluation.
+pub fn tune_step_from_cached_dag(
+    dag: &DagPipelineCache,
+    params: &mut PipelineParams,
+    preset: Option<PresetId>,
+    step: PipelineStep,
+) -> String {
+    let prev_num = step.number().saturating_sub(1);
+    let upstream_step = PipelineStep::ACTIVE_CURRENT
+        .iter()
+        .rev()
+        .copied()
+        .find(|&s| s.number() <= prev_num)
+        .unwrap_or(PipelineStep::SingleExposure);
+    let upstream = dag.stage_output_for_step(upstream_step);
+    let stars_only = dag.star_removal_result().map(|r| &r.stars_only);
+    let mask = dag.active_pollution_mask(params);
+    auto_tune_step_with_preset(step, preset, upstream, stars_only, mask, params)
+}
+
 /// Applies `preset_id` adaptively through the live DAG:
 /// auto-detects dead borders for Step 4 and sequentially auto-tunes every enabled step in order.
 pub fn apply_preset_adaptive(

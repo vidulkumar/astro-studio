@@ -1,5 +1,5 @@
 //! Pipeline evaluation, live GPU finishing synchronization, cursor readout,
-//! Bayer re-debayering, and incremental background thumbnail/OPFS warmup.
+//! Bayer re-debayering, and lazy incremental background thumbnail/OPFS warmup.
 
 use std::sync::Arc;
 
@@ -12,7 +12,10 @@ use astro_io::encode_fits_u16;
 
 use crate::async_events::set_body_ready_flag;
 use crate::opfs::save_checkpoint_async;
-use crate::state::{AstroStudioApp, CompareReference, StepThumbnail};
+use crate::pipeline_job::{PipelineJob, PipelineJobKind};
+use crate::state::{
+    AstroStudioApp, CompareReference, MobileTab, StepThumbnail, WorkspaceMode,
+};
 use crate::upload_job::now_sec;
 
 impl AstroStudioApp {
@@ -46,6 +49,28 @@ impl AstroStudioApp {
         self.pending_auto_ghs = false;
     }
 
+    pub fn live_finishing_enabled_for_current_view(&self) -> bool {
+        self.active_live_finishing
+    }
+
+    pub fn can_live_preview_vibrance(&self) -> bool {
+        if !self.active_live_finishing {
+            return false;
+        }
+        let step = self.effective_eval_step();
+        if step != PipelineStep::Vibrance && step != PipelineStep::FinalAdjustment {
+            return false;
+        }
+        let has_pollution_vib = self.params.background.enabled
+            && self.params.vibrance.pollution_guard > 1e-4
+            && self
+                .proxy_dag
+                .as_ref()
+                .and_then(|d| d.active_pollution_mask(&self.params))
+                .is_some_and(|m| m.is_active());
+        !has_pollution_vib && self.params.final_adjust.crop_rotate.is_identity()
+    }
+
     pub fn live_finishing_config(&self) -> LiveFinishingConfig {
         if !self.active_live_finishing {
             return LiveFinishingConfig::default();
@@ -54,20 +79,21 @@ impl AstroStudioApp {
         let vib = &self.params.vibrance;
         let scnr = &self.params.scnr;
         let fa = &self.params.final_adjust;
+        let is_final = step == PipelineStep::FinalAdjustment;
         LiveFinishingConfig {
-            vibrance_enabled: step == PipelineStep::Vibrance && vib.enabled,
+            vibrance_enabled: (step == PipelineStep::Vibrance || is_final) && vib.enabled,
             vibrance: vib.vibrance,
             saturation: vib.saturation,
             cool_boost: vib.cool_boost,
             warm_boost: vib.warm_boost,
             protect_shadows: vib.protect_shadows,
-            scnr_enabled: step == PipelineStep::ColourNeutralization && scnr.enabled,
+            scnr_enabled: (step == PipelineStep::ColourNeutralization || is_final) && scnr.enabled,
             scnr_amount: scnr.amount,
             scnr_channel: scnr.channel.as_u32(),
             scnr_method: scnr.method.as_u32(),
             scnr_shadow_only: scnr.shadow_only,
             preserve_lightness: scnr.preserve_lightness,
-            final_enabled: step == PipelineStep::FinalAdjustment && fa.enabled,
+            final_enabled: is_final && fa.enabled,
             black_clip: fa.black_clip,
             white_clip: fa.white_clip,
             gamma: fa.gamma,
@@ -79,11 +105,101 @@ impl AstroStudioApp {
         DagPipelineCache::should_apply_stf_view(self.effective_eval_step(), &self.params)
     }
 
+    /// Zero-cost GPU-only STF parameter update: recomputes STF curves from cached stats
+    /// without re-interleaving textures, uploading to GPU, or invalidating thumbnails.
+    pub fn refresh_stf_only(&mut self) {
+        let eval_step = self.effective_eval_step();
+        let stf_cfg = DagPipelineCache::effective_stf_config(eval_step, &self.params);
+        if let Some(stats) = &self.active_stats {
+            self.active_stf_params = compute_auto_stf(stats, &stf_cfg);
+        }
+        if self.before_is_original {
+            if let Some(src_stats) = &self.source_stats_cache {
+                self.before_stf_params = compute_auto_stf(src_stats, &self.params.stf);
+            }
+            self.before_stf_enabled = self.params.stf.enabled;
+        } else if let Some(dag) = &self.proxy_dag
+            && eval_step.is_processing_stage()
+        {
+            let prev_step = self.params.previous_enabled_step(eval_step);
+            let prev_img = dag.image_before_step_with_params(eval_step, &self.params);
+            let prev_stats = compute_stats(prev_img);
+            let prev_stf_cfg = DagPipelineCache::effective_stf_config(prev_step, &self.params);
+            self.before_stf_params = compute_auto_stf(&prev_stats, &prev_stf_cfg);
+            self.before_stf_enabled = if prev_step == PipelineStep::SingleExposure {
+                self.params.stf.enabled
+            } else {
+                DagPipelineCache::should_apply_stf_view(prev_step, &self.params)
+            };
+        }
+    }
+
+    pub fn mark_thumbnails_dirty_from(&mut self, min_step: u8) {
+        if min_step == 255 {
+            return;
+        }
+        self.dirty_thumbnails_from_step = Some(
+            self.dirty_thumbnails_from_step
+                .map_or(min_step, |prev| prev.min(min_step)),
+        );
+        self.thumbnails_dirty = true;
+    }
+
+    /// Evaluates synchronously if clean/cached, or schedules a non-blocking `PipelineJob`
+    /// with a loader when one or more DAG stages are dirty.
+    pub fn enqueue_or_sync_active_stage(
+        &mut self,
+        mark_thumbnails_dirty: bool,
+        dirty_from_step: u8,
+    ) {
+        let eval_step = self.effective_eval_step();
+        if self.proxy_dag.is_none() {
+            return;
+        }
+        let dirty = self
+            .proxy_dag
+            .as_ref()
+            .map(|d| d.dirty_steps_up_to(&self.params, eval_step))
+            .unwrap_or_default();
+        if dirty.is_empty() && !(eval_step.is_non_linear() && self.params.ghs.enabled && self.pending_auto_ghs) {
+            self.sync_active_stage_from_cache(mark_thumbnails_dirty, dirty_from_step);
+            return;
+        }
+        let first = dirty.first().copied().unwrap_or(eval_step);
+        let label = format!("Applying Step {}: {}…", first.number(), first.short_name());
+        self.pipeline_job = Some(PipelineJob::new(
+            PipelineJobKind::Refresh {
+                target_step: eval_step,
+                dirty_from_step,
+                mark_thumbnails_dirty,
+            },
+            dirty.len().max(1),
+            label,
+        ));
+    }
+
+    /// Synchronous refresh used by image load and export fallback paths.
     pub fn refresh_active_stage(&mut self, mark_thumbnails_dirty: bool) {
         let eval_step = self.effective_eval_step();
         if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();
         }
+        if let Some(dag) = &mut self.proxy_dag {
+            dag.ensure_up_to(&self.params, eval_step);
+        } else {
+            return;
+        }
+        self.sync_active_stage_from_cache(mark_thumbnails_dirty, if mark_thumbnails_dirty { 1 } else { 255 });
+    }
+
+    /// Updates active/before GPU caches and stats strictly from already-cached DAG outputs,
+    /// skipping RGBA interleaving and stats computation whenever generation tokens match.
+    pub fn sync_active_stage_from_cache(
+        &mut self,
+        mark_thumbnails_dirty: bool,
+        dirty_from_step: u8,
+    ) {
+        let eval_step = self.effective_eval_step();
         let Some(dag) = &mut self.proxy_dag else {
             return;
         };
@@ -99,84 +215,129 @@ impl AstroStudioApp {
         let live_finishing = !gpu_stf
             && crop_identity
             && match eval_step {
-                PipelineStep::ColourNeutralization | PipelineStep::FinalAdjustment => true,
-                PipelineStep::Vibrance => !has_pollution_vib,
+                PipelineStep::ColourNeutralization => true,
+                PipelineStep::Vibrance | PipelineStep::FinalAdjustment => !has_pollution_vib,
                 _ => false,
             };
+
+        // Ensure cached source stats exist once per loaded image.
+        if self.source_stats_cache.is_none() {
+            self.source_stats_cache = Some(compute_stats(dag.source()));
+        }
 
         // Update Before-reference texture/STF for Split Wipe and Blink comparisons.
         match self.compare_ref {
             CompareReference::PreviousStep if eval_step.is_processing_stage() => {
                 let prev_step = self.params.previous_enabled_step(eval_step);
+                let prev_gen = dag.stage_output_gen(prev_step, &self.params);
                 let prev_img = dag.image_before_step_with_params(eval_step, &self.params);
-                let prev_stats = compute_stats(prev_img);
-                let prev_stf_cfg = DagPipelineCache::effective_stf_config(prev_step, &self.params);
-                self.before_stf_params = compute_auto_stf(&prev_stats, &prev_stf_cfg);
+                let need_upload = self.before_is_original || self.before_cached_gen != prev_gen;
+                if need_upload {
+                    let prev_stats = compute_stats(prev_img);
+                    let prev_stf_cfg =
+                        DagPipelineCache::effective_stf_config(prev_step, &self.params);
+                    self.before_stf_params = compute_auto_stf(&prev_stats, &prev_stf_cfg);
+                    self.before_dims = [prev_img.width, prev_img.height];
+                    self.before_rgba_cache = Some(Arc::new(prev_img.to_rgba32f_interleaved()));
+                    self.before_upload_gen = self.before_upload_gen.saturating_add(1);
+                    self.before_cached_gen = prev_gen;
+                    self.before_is_original = false;
+                }
                 self.before_stf_enabled = if prev_step == PipelineStep::SingleExposure {
                     self.params.stf.enabled
                 } else {
                     DagPipelineCache::should_apply_stf_view(prev_step, &self.params)
                 };
-                self.before_dims = [prev_img.width, prev_img.height];
-                self.before_rgba_cache = Some(Arc::new(prev_img.to_rgba32f_interleaved()));
-                self.before_upload_gen = self.before_upload_gen.saturating_add(1);
-                self.before_is_original = false;
             }
             _ => {
-                let src = dag.source();
-                if !self.before_is_original {
+                let src_gen = dag.stage_output_gen(PipelineStep::SingleExposure, &self.params);
+                if !self.before_is_original || self.before_cached_gen != src_gen {
+                    let src = dag.source();
                     self.before_dims = [src.width, src.height];
                     self.before_rgba_cache = Some(Arc::new(src.to_rgba32f_interleaved()));
                     self.before_upload_gen = self.before_upload_gen.saturating_add(1);
+                    self.before_cached_gen = src_gen;
                     self.before_is_original = true;
                 }
-                let src_stats = compute_stats(src);
-                self.before_stf_params = compute_auto_stf(&src_stats, &self.params.stf);
+                if let Some(src_stats) = &self.source_stats_cache {
+                    self.before_stf_params = compute_auto_stf(src_stats, &self.params.stf);
+                }
                 self.before_stf_enabled = self.params.stf.enabled;
             }
         }
 
-        let tex_img = if live_finishing {
-            match eval_step {
-                PipelineStep::ColourNeutralization => {
-                    dag.stage_output_for_step(PipelineStep::StarRecomposition)
+        let (tex_gen, tex_img) = if live_finishing {
+            let base_step = match eval_step {
+                PipelineStep::ColourNeutralization | PipelineStep::FinalAdjustment => {
+                    PipelineStep::StarRecomposition
                 }
-                PipelineStep::Vibrance => {
-                    dag.stage_output_for_step(PipelineStep::ColourNeutralization)
-                }
-                _ => dag.stage_output_for_step(PipelineStep::Vibrance),
-            }
+                _ => PipelineStep::ColourNeutralization,
+            };
+            (
+                dag.stage_output_gen(base_step, &self.params),
+                dag.stage_output_for_step(base_step),
+            )
         } else {
-            dag.image_for_step_with_params(eval_step, &self.params)
+            (
+                dag.stage_output_gen(eval_step, &self.params),
+                dag.image_for_step_with_params(eval_step, &self.params),
+            )
         };
-        self.active_dims = [tex_img.width, tex_img.height];
-        self.active_rgba_cache = Some(Arc::new(tex_img.to_rgba32f_interleaved()));
-        self.active_upload_gen = self.active_upload_gen.saturating_add(1);
+
+        if self.active_cached_gen != tex_gen || self.active_rgba_cache.is_none() {
+            self.active_dims = [tex_img.width, tex_img.height];
+            self.active_rgba_cache = Some(Arc::new(tex_img.to_rgba32f_interleaved()));
+            self.active_upload_gen = self.active_upload_gen.saturating_add(1);
+            self.active_cached_gen = tex_gen;
+        }
         self.active_live_finishing = live_finishing;
         self.active_stats = Some(stats_clone);
         self.active_stf_params = stf_params;
         if mark_thumbnails_dirty {
-            self.thumbnails_dirty = true;
+            self.mark_thumbnails_dirty_from(dirty_from_step);
         }
     }
 
-    /// Incrementally warms up OPFS checkpoints and step thumbnails after initial paint
-    /// so mobile devices render the canvas immediately instead of blocking during startup.
+    /// Incrementally warms up OPFS checkpoints and visible step thumbnails after initial paint.
+    /// Pauses while user interacts or while a `PipelineJob` / pending commit is active, and skips
+    /// thumbnail rendering altogether when both the filmstrip and Journey Grid are hidden.
     pub fn step_background_warmup(&mut self, ctx: &egui::Context, is_compact: bool) {
         if self.full_image.is_none() || self.proxy_dag.is_none() || self.upload_job.is_some() {
             return;
         }
-        if self.thumbnails_dirty {
-            let mut queue = PipelineStep::ACTIVE_CURRENT.to_vec();
+        if self.pipeline_job.is_some() || self.pending_commit.is_some() {
+            return;
+        }
+
+        let thumbs_visible = !self.filmstrip_collapsed
+            || self.workspace_mode == WorkspaceMode::JourneyGrid
+            || (is_compact && self.mobile_tab == MobileTab::Journey);
+
+        if self.thumbnails_dirty && thumbs_visible {
+            let min_step = self.dirty_thumbnails_from_step.unwrap_or(1);
+            let mut queue: Vec<PipelineStep> = PipelineStep::ACTIVE_CURRENT
+                .iter()
+                .copied()
+                .filter(|s| {
+                    let n = s.number();
+                    if min_step <= 3 {
+                        true
+                    } else {
+                        n >= min_step
+                    }
+                })
+                .collect();
             queue.reverse();
             self.warmup_total_steps = queue.len();
             self.warmup_started_sec = Some(now_sec());
             self.pending_thumbnails = queue;
             self.thumbnails_dirty = false;
+            self.dirty_thumbnails_from_step = None;
         }
 
         self.warmup_frames_seen = self.warmup_frames_seen.saturating_add(1);
-        let work_left = !self.pending_thumbnails.is_empty() || self.pending_opfs_checkpoint;
+        let work_left =
+            (thumbs_visible && !self.pending_thumbnails.is_empty()) || self.pending_opfs_checkpoint;
         if !work_left {
             if !self.ready_notified {
                 self.ready_notified = true;
@@ -212,6 +373,10 @@ impl AstroStudioApp {
             }
         }
 
+        if !thumbs_visible {
+            return;
+        }
+
         let thumb_edge = if is_compact { 220 } else { 300 };
         if let Some(step) = self.pending_thumbnails.pop() {
             if step.is_non_linear() && self.params.ghs.enabled {
@@ -240,8 +405,9 @@ impl AstroStudioApp {
         }
 
         if self.pending_thumbnails.is_empty() {
-            if let Some(dag) = &mut self.proxy_dag {
-                self.stage_metrics = dag.stage_metrics(&self.params);
+            if let Some(dag) = &self.proxy_dag {
+                self.stage_metrics =
+                    dag.stage_metrics_cached(&self.params, self.source_stats_cache.as_ref());
             }
             if !self.pending_opfs_checkpoint && !self.ready_notified {
                 self.ready_notified = true;

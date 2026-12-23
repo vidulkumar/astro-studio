@@ -83,21 +83,24 @@ impl AstroStudioApp {
                 cycle_theme = true;
             }
         });
-        if do_undo {
-            self.undo();
-        } else if do_redo {
-            self.redo();
+        if !self.is_pipeline_busy() {
+            if do_undo {
+                self.undo();
+            } else if do_redo {
+                self.redo();
+            }
         }
         if cycle_theme {
             self.set_theme(self.theme_preset.next(), ctx);
         }
         if refresh {
-            self.refresh_active_stage(true);
+            self.refresh_stf_only();
+            self.mark_thumbnails_dirty_from(1);
         }
     }
 
     fn advance_tour(&mut self, ctx: &egui::Context) {
-        if !self.tour_playing {
+        if !self.tour_playing || self.is_pipeline_busy() {
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -161,6 +164,8 @@ impl eframe::App for AstroStudioApp {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         let ctx = ui.ctx().clone();
         self.poll_async_events(&ctx);
+        self.flush_pending_commit_if_ready(&ctx);
+        self.tick_pipeline_job(&ctx);
         self.flush_pending_downstream_resync(&ctx);
         self.flush_autosave_and_continuous_history(&ctx);
         self.frame_pre_edit_snapshot = (!self.history.has_pending_continuous())
@@ -190,10 +195,15 @@ impl eframe::App for AstroStudioApp {
 
         if is_compact {
             render_mobile_studio(self, ui);
+            self.flush_pending_commit_if_ready(&ctx);
             self.flush_pending_downstream_resync(&ctx);
             self.flush_autosave_and_continuous_history(&ctx);
             crate::ui_probe::UiProbe::publish_app(self, is_compact);
-            if self.pending_downstream_resync_after.is_some() || self.recipe_autosave_dirty {
+            if self.pipeline_job.is_some()
+                || self.pending_commit.is_some()
+                || self.pending_downstream_resync_after.is_some()
+                || self.recipe_autosave_dirty
+            {
                 ctx.request_repaint();
             }
             return;
@@ -221,10 +231,15 @@ impl eframe::App for AstroStudioApp {
                 render_journey_grid(self, ui);
             }
         }
+        self.flush_pending_commit_if_ready(&ctx);
         self.flush_pending_downstream_resync(&ctx);
         self.flush_autosave_and_continuous_history(&ctx);
         crate::ui_probe::UiProbe::publish_app(self, is_compact);
-        if self.pending_downstream_resync_after.is_some() || self.recipe_autosave_dirty {
+        if self.pipeline_job.is_some()
+            || self.pending_commit.is_some()
+            || self.pending_downstream_resync_after.is_some()
+            || self.recipe_autosave_dirty
+        {
             ctx.request_repaint();
         }
     }

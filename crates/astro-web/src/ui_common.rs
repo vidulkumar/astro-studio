@@ -442,6 +442,7 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 if !is_compact {
+                    let busy = app.is_pipeline_busy();
                     let preset_lbl = if app.editor_mode == EditorExperience::Beginner {
                         "Recipe:"
                     } else {
@@ -453,35 +454,37 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
                             .strong()
                             .color(theme.text_secondary),
                     );
-                    render_preset_combo(app, ui, "chain_preset_combo", 136.0, "preset_picker");
-                    let match_tip = app
-                        .recommended_preset
-                        .as_ref()
-                        .map(|r| {
-                            format!(
-                                "Recommended: {} — {}",
-                                preset_info(r.preset).name,
-                                r.reason
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            "Auto-pick the best preset and auto-tune all its active steps"
-                                .to_owned()
-                        });
-                    let am_btn = egui::Button::new(
-                        RichText::new("★ Auto Match")
-                            .small()
-                            .strong()
-                            .color(theme.info_amber),
-                    )
-                    .fill(theme.bg_card)
-                    .stroke(Stroke::new(1.0, theme.border_copper));
-                    let am_resp = ui.add(am_btn).on_hover_text(match_tip);
-                    app.ui_probe
-                        .record_rect("auto_match_preset_btn", am_resp.rect);
-                    if am_resp.clicked() {
-                        apply_auto_match = true;
-                    }
+                    ui.add_enabled_ui(!busy, |ui| {
+                        render_preset_combo(app, ui, "chain_preset_combo", 136.0, "preset_picker");
+                        let match_tip = app
+                            .recommended_preset
+                            .as_ref()
+                            .map(|r| {
+                                format!(
+                                    "Recommended: {} — {}",
+                                    preset_info(r.preset).name,
+                                    r.reason
+                                )
+                            })
+                            .unwrap_or_else(|| {
+                                "Auto-pick the best preset and auto-tune all its active steps"
+                                    .to_owned()
+                            });
+                        let am_btn = egui::Button::new(
+                            RichText::new("★ Auto Match")
+                                .small()
+                                .strong()
+                                .color(theme.info_amber),
+                        )
+                        .fill(theme.bg_card)
+                        .stroke(Stroke::new(1.0, theme.border_copper));
+                        let am_resp = ui.add(am_btn).on_hover_text(match_tip);
+                        app.ui_probe
+                            .record_rect("auto_match_preset_btn", am_resp.rect);
+                        if am_resp.clicked() {
+                            apply_auto_match = true;
+                        }
+                    });
                     ui.separator();
                 }
 
@@ -607,7 +610,7 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
     } else if let Some(step) = jump_to {
         app.select_step(step);
     } else if refresh {
-        app.refresh_active_stage(false);
+        app.enqueue_or_sync_active_stage(false, 255);
     }
 }
 

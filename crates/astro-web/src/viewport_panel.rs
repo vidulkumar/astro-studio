@@ -330,6 +330,9 @@ fn handle_background_sample_clicks(
     canvas_px: [f32; 2],
     tex_dims: [u32; 2],
 ) {
+    if app.is_pipeline_busy() {
+        return;
+    }
     let left_click = response.clicked();
     let right_click = response.secondary_clicked();
     if !left_click && !right_click {
@@ -351,7 +354,7 @@ fn handle_background_sample_clicks(
     if left_click {
         app.params.background.manual_samples.push([nx, ny]);
         app.mark_step_edited(PipelineStep::BackgroundExtraction);
-        app.refresh_active_stage(true);
+        app.schedule_debounced_commit(PipelineStep::BackgroundExtraction, 0.0, true);
         app.status_message = format!("Added manual sky sample at ({nx:.2}, {ny:.2})");
     } else if right_click {
         if let Some((idx, _)) = app
@@ -374,7 +377,7 @@ fn handle_background_sample_clicks(
             app.params.background.removed_auto_points.push([nx, ny]);
         }
         app.mark_step_edited(PipelineStep::BackgroundExtraction);
-        app.refresh_active_stage(true);
+        app.schedule_debounced_commit(PipelineStep::BackgroundExtraction, 0.0, true);
     }
 }
 

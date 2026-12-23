@@ -1,13 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use astro_core::{
     AstroImage, BayerPattern, CurveChannel, DagPipelineCache, EditHistory, HistoryEntry,
     ImageDiagnostic, ImageStats, PipelineParams, PipelineStep, PresetId, PresetRecommendation,
-    StfParams, apply_preset_adaptive, auto_tune_all_enabled, auto_tune_step_with_preset,
-    build_combined_curve_lut_rgba, build_preset_params, compute_stats, preset_info,
-    recommend_preset, resync_auto_steps,
+    StfParams, build_combined_curve_lut_rgba, build_preset_params, compute_stats,
+    detect_black_borders, preset_info, recommend_preset, resync_auto_steps,
 };
 use astro_gpu::{CompareOverlayConfig, ViewportState};
 
@@ -18,9 +17,10 @@ use crate::async_events::{
 };
 use crate::file_dialog::trigger_sample_fetch;
 use crate::opfs::{OpfsEvent, OpfsStatus, is_opfs_available};
+use crate::pipeline_job::{PendingControlCommit, PipelineJob, PipelineJobKind};
 use crate::samples::StudioSample;
 use crate::theme::{ThemePreset, ThemeTokens};
-use crate::upload_job::{ExportJob, UploadError, UploadJob, UploadProgressSnapshot};
+use crate::upload_job::{ExportJob, UploadError, UploadJob, UploadProgressSnapshot, now_sec};
 
 #[derive(Debug, Clone, Copy)]
 pub struct PendingUrlSampleSetup {
@@ -168,13 +168,16 @@ pub struct AstroStudioApp {
     pub active_rgba_cache: Option<Arc<Vec<f32>>>,
     pub active_dims: [u32; 2],
     pub active_upload_gen: u64,
+    pub active_cached_gen: u64,
 
     pub before_rgba_cache: Option<Arc<Vec<f32>>>,
     pub before_dims: [u32; 2],
     pub before_upload_gen: u64,
+    pub before_cached_gen: u64,
     pub before_stf_params: StfParams,
     pub before_stf_enabled: bool,
     pub before_is_original: bool,
+    pub source_stats_cache: Option<ImageStats>,
 
     pub curve_lut_rgba: Arc<Vec<f32>>,
     pub curve_lut_gen: u64,
@@ -201,12 +204,15 @@ pub struct AstroStudioApp {
 
     pub thumbnails: HashMap<PipelineStep, StepThumbnail>,
     pub thumbnails_dirty: bool,
+    pub dirty_thumbnails_from_step: Option<u8>,
     pub pending_thumbnails: Vec<PipelineStep>,
     pub warmup_total_steps: usize,
     pub warmup_started_sec: Option<f64>,
     pub pending_auto_ghs: bool,
     pub ghs_initialized: bool,
     pub active_live_finishing: bool,
+    pub pipeline_job: Option<PipelineJob>,
+    pub pending_commit: Option<PendingControlCommit>,
     pub frame_counter: u64,
     pub pending_opfs_checkpoint: bool,
     pub warmup_frames_seen: u32,
@@ -279,12 +285,15 @@ impl AstroStudioApp {
             active_rgba_cache: None,
             active_dims: [1, 1],
             active_upload_gen: 0,
+            active_cached_gen: 0,
             before_rgba_cache: None,
             before_dims: [1, 1],
             before_upload_gen: 0,
+            before_cached_gen: 0,
             before_stf_params: StfParams::default(),
             before_stf_enabled: true,
             before_is_original: true,
+            source_stats_cache: None,
             curve_lut_rgba,
             curve_lut_gen: 1,
             active_curve_channel: CurveChannel::Master,
@@ -305,12 +314,15 @@ impl AstroStudioApp {
             tour_last_tick: 0.0,
             thumbnails: HashMap::new(),
             thumbnails_dirty: false,
+            dirty_thumbnails_from_step: None,
             pending_thumbnails: Vec::new(),
             warmup_total_steps: 0,
             warmup_started_sec: None,
             pending_auto_ghs: false,
             ghs_initialized: false,
             active_live_finishing: false,
+            pipeline_job: None,
+            pending_commit: None,
             frame_counter: 0,
             pending_opfs_checkpoint: false,
             warmup_frames_seen: 0,
@@ -361,11 +373,116 @@ impl AstroStudioApp {
         ThemeTokens::from_preset(self.theme_preset)
     }
 
+    pub fn is_pipeline_busy(&self) -> bool {
+        self.pipeline_job.is_some()
+    }
+
+    pub fn schedule_debounced_commit(
+        &mut self,
+        step: PipelineStep,
+        debounce_sec: f64,
+        mark_thumbnails_dirty: bool,
+    ) {
+        self.schedule_debounced_commit_with_ghs_init(
+            step,
+            debounce_sec,
+            mark_thumbnails_dirty,
+            false,
+            None,
+            None,
+        );
+    }
+
+    pub fn schedule_debounced_commit_with_ghs_init(
+        &mut self,
+        step: PipelineStep,
+        debounce_sec: f64,
+        mark_thumbnails_dirty: bool,
+        needs_ghs_init: bool,
+        user_d: Option<f32>,
+        user_hp: Option<f32>,
+    ) {
+        let now = now_sec();
+        let num = step.number();
+        if let Some(existing) = &mut self.pending_commit {
+            existing.edited_from_step = existing.edited_from_step.min(num);
+            existing.last_edit_sec = now;
+            existing.debounce_sec = existing.debounce_sec.min(debounce_sec);
+            existing.mark_thumbnails_dirty |= mark_thumbnails_dirty;
+            if needs_ghs_init {
+                existing.needs_ghs_init = true;
+            }
+            if user_d.is_some() {
+                existing.ghs_user_d = user_d;
+            }
+            if user_hp.is_some() {
+                existing.ghs_user_hp = user_hp;
+            }
+        } else {
+            self.pending_commit = Some(PendingControlCommit {
+                edited_from_step: num,
+                last_edit_sec: now,
+                debounce_sec,
+                mark_thumbnails_dirty,
+                needs_ghs_init,
+                ghs_user_d: user_d,
+                ghs_user_hp: user_hp,
+            });
+        }
+    }
+
+    /// Launches a `PipelineJob` for any debounced slider edit once pointer drag ends and the debounce window elapses.
+    pub fn flush_pending_commit_if_ready(&mut self, ctx: &egui::Context) {
+        if self.pipeline_job.is_some() {
+            return;
+        }
+        let Some(commit) = self.pending_commit.as_ref() else {
+            return;
+        };
+        if ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let elapsed = now_sec() - commit.last_edit_sec;
+        if elapsed < commit.debounce_sec {
+            let wait_ms = ((commit.debounce_sec - elapsed) * 1000.0).ceil().clamp(16.0, 250.0) as u64;
+            ctx.request_repaint_after(std::time::Duration::from_millis(wait_ms));
+            return;
+        }
+        let commit = self.pending_commit.take().expect("checked");
+        let eval_step = self.effective_eval_step();
+        if commit.needs_ghs_init && self.proxy_dag.is_some() {
+            let dirty_len = self
+                .proxy_dag
+                .as_ref()
+                .map(|d| d.dirty_steps_up_to(&self.params, eval_step).len())
+                .unwrap_or(1)
+                .max(1);
+            self.pipeline_job = Some(PipelineJob::new(
+                PipelineJobKind::GhsInitAndRefresh {
+                    user_d: commit.ghs_user_d,
+                    user_hp: commit.ghs_user_hp,
+                    target_step: eval_step,
+                    dirty_from_step: commit.edited_from_step,
+                    mark_thumbnails_dirty: commit.mark_thumbnails_dirty,
+                    ghs_tuned: false,
+                },
+                dirty_len + 1,
+                "Preparing Stretch…",
+            ));
+            ctx.request_repaint();
+            return;
+        }
+        self.enqueue_or_sync_active_stage(commit.mark_thumbnails_dirty, commit.edited_from_step);
+        if self.pipeline_job.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
     pub fn set_editor_mode(&mut self, mode: EditorExperience, persist: bool) {
         if self.editor_mode != mode {
             self.editor_mode = mode;
             self.filmstrip_collapsed = matches!(mode, EditorExperience::Beginner);
-            self.refresh_active_stage(false);
+            self.enqueue_or_sync_active_stage(false, 255);
             self.status_message = match mode {
                 EditorExperience::Beginner => {
                     "Switched to Beginner Mode — guided darkroom & smart presets".to_owned()
@@ -402,20 +519,41 @@ impl AstroStudioApp {
         self.auto_synced_steps = entry.auto_synced_steps;
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
+        self.pending_commit = None;
         self.pending_auto_ghs = false;
         self.ghs_initialized = self.params.ghs.enabled;
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
-        self.mark_recipe_dirty();
-        self.status_message = if label.is_empty() {
-            prefix.to_owned()
+        let eval_step = self.effective_eval_step();
+        let dirty = self
+            .proxy_dag
+            .as_ref()
+            .map(|d| d.dirty_steps_up_to(&self.params, eval_step))
+            .unwrap_or_default();
+        if dirty.is_empty() {
+            self.sync_active_stage_from_cache(true, 1);
+            self.mark_recipe_dirty();
+            self.status_message = if label.is_empty() {
+                prefix.to_owned()
+            } else {
+                format!("{prefix}: {label}")
+            };
         } else {
-            format!("{prefix}: {label}")
-        };
+            self.pipeline_job = Some(PipelineJob::new(
+                PipelineJobKind::RestoreHistory {
+                    label,
+                    prefix: prefix.to_owned(),
+                },
+                dirty.len(),
+                format!("Restoring Step {}…", dirty[0].number()),
+            ));
+        }
     }
 
     pub fn undo(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let cur = self.snapshot_entry("Current");
         if let Some(prev) = self.history.undo(cur) {
             self.apply_history_entry(prev, "Undid");
@@ -423,6 +561,9 @@ impl AstroStudioApp {
     }
 
     pub fn redo(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let cur = self.snapshot_entry("Current");
         if let Some(next) = self.history.redo(cur) {
             self.apply_history_entry(next, "Redid");
@@ -430,6 +571,9 @@ impl AstroStudioApp {
     }
 
     pub fn jump_to_history(&mut self, idx: usize) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let cur = self.snapshot_entry("Current");
         if let Some(target) = self.history.jump_to_undo_index(idx, cur) {
             self.apply_history_entry(target, "Reverted before");
@@ -451,7 +595,7 @@ impl AstroStudioApp {
     }
 
     pub fn flush_autosave_and_continuous_history(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.pointer.any_down()) {
+        if ctx.input(|i| i.pointer.any_down()) || self.is_pipeline_busy() {
             return;
         }
         if self.history.has_pending_continuous() {
@@ -485,6 +629,9 @@ impl AstroStudioApp {
     }
 
     pub fn restore_saved_recipe(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let Some(recipe) = self.available_saved_recipe.take() else {
             return;
         };
@@ -495,10 +642,11 @@ impl AstroStudioApp {
         self.auto_synced_steps = recipe.auto_synced_steps;
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
+        self.pending_commit = None;
         self.ghs_initialized = self.params.ghs.enabled;
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
+        self.enqueue_or_sync_active_stage(true, 1);
         self.history.record_discrete(before, &self.params);
         self.recipe_autosave_dirty = false;
         self.recipe_saved_label = Some("Saved".to_owned());
@@ -506,45 +654,70 @@ impl AstroStudioApp {
     }
 
     pub fn reset_active_step(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let step = self.active_step;
         let before = self.snapshot_entry(format!("Reset Step {}", step.number()));
         self.params.reset_step_defaults(step);
         self.auto_synced_steps[step.number() as usize] = false;
         self.step_auto_notes.remove(&step);
+        self.pending_commit = None;
         if step == PipelineStep::StretchGhs {
             self.ghs_initialized = false;
         }
-        let guiding_preset = self.active_preset.filter(|&p| p != PresetId::CleanStart);
-        let resynced = if step.is_processing_stage()
-            && let Some(dag) = &mut self.proxy_dag
-        {
-            resync_auto_steps(
-                dag,
-                &mut self.params,
-                guiding_preset,
-                &self.auto_synced_steps,
-                step.number(),
-            )
+        let eval_num = self.effective_eval_step().number();
+        let resync_queue: VecDeque<PipelineStep> = if step.is_processing_stage() {
+            PipelineStep::ACTIVE_CURRENT
+                .iter()
+                .copied()
+                .filter(|&s| {
+                    let n = s.number();
+                    n > step.number() && n <= eval_num && self.is_step_auto_synced(s)
+                })
+                .collect()
         } else {
-            Vec::new()
+            VecDeque::new()
         };
-        let resync_count = resynced.len();
-        self.apply_step_notes(resynced, true);
+        if step.is_processing_stage() && self.has_auto_steps_after(eval_num) {
+            self.pending_downstream_resync_after = Some(eval_num);
+        } else {
+            self.pending_downstream_resync_after = None;
+        }
+        let status_base = format!("Reset Step {}: {}", step.number(), step.name());
+        if self.proxy_dag.is_some() {
+            let dirty_len = self
+                .proxy_dag
+                .as_ref()
+                .map(|d| d.dirty_steps_up_to(&self.params, self.effective_eval_step()).len())
+                .unwrap_or(0);
+            let total = (resync_queue.len() + dirty_len).max(1);
+            if total > 0 && (dirty_len > 0 || !resync_queue.is_empty()) {
+                self.pipeline_job = Some(PipelineJob::new(
+                    PipelineJobKind::ToggleOrReset {
+                        step,
+                        resync_queue,
+                        notes: Vec::new(),
+                        status_base,
+                        before_snapshot: before,
+                        is_toggle: false,
+                        next_enabled: false,
+                        ghs_needs_init: false,
+                        ghs_tuned: false,
+                    },
+                    total,
+                    format!("Resetting Step {}: {}…", step.number(), step.short_name()),
+                ));
+                return;
+            }
+        }
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
         }
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
-        self.status_message = if resync_count > 0 {
-            format!(
-                "Reset Step {}: {} (re-synced {resync_count} downstream Auto steps)",
-                step.number(),
-                step.name()
-            )
-        } else {
-            format!("Reset Step {}: {}", step.number(), step.name())
-        };
+        self.sync_active_stage_from_cache(true, step.number());
+        self.status_message = status_base;
     }
 
     pub fn restore_original(&mut self) {
@@ -622,6 +795,16 @@ impl AstroStudioApp {
         self.params.is_step_enabled(step) && self.auto_synced_steps[step.number() as usize]
     }
 
+    pub fn has_auto_steps_after(&self, step_num: u8) -> bool {
+        PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .any(|&s| s.number() > step_num && self.is_step_auto_synced(s))
+    }
+
+    pub fn apply_step_notes_pub(&mut self, notes: Vec<(PipelineStep, String)>, mark_synced: bool) {
+        self.apply_step_notes(notes, mark_synced);
+    }
+
     fn apply_step_notes(&mut self, notes: Vec<(PipelineStep, String)>, mark_synced: bool) {
         for (s, note) in notes {
             if mark_synced && self.params.is_step_enabled(s) {
@@ -631,7 +814,7 @@ impl AstroStudioApp {
         }
     }
 
-    fn recompute_preset_customized(&mut self) {
+    pub fn recompute_preset_customized(&mut self) {
         self.preset_customized = match self.active_preset {
             None | Some(PresetId::CleanStart) => false,
             Some(id) => {
@@ -655,6 +838,18 @@ impl AstroStudioApp {
     }
 
     pub fn apply_preset_with_step_jump(&mut self, preset_id: PresetId, jump_if_early: bool) {
+        self.apply_preset_internal(preset_id, jump_if_early, None);
+    }
+
+    fn apply_preset_internal(
+        &mut self,
+        preset_id: PresetId,
+        jump_if_early: bool,
+        status_override: Option<String>,
+    ) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let info = preset_info(preset_id);
         let before = self.snapshot_entry(format!("Preset: {}", info.short_label));
         self.active_preset = Some(preset_id);
@@ -662,66 +857,106 @@ impl AstroStudioApp {
         self.auto_synced_steps = [false; 18];
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
-        let mut auto_trimmed = false;
+        self.pending_commit = None;
 
-        if let Some(dag) = &mut self.proxy_dag {
-            let (params, report) =
-                apply_preset_adaptive(dag, preset_id, self.is_source_linear_dark);
-            self.params = params;
-            auto_trimmed = report.auto_trimmed_borders;
-            self.apply_step_notes(report.step_notes, true);
-            if preset_id == PresetId::PreStretchedPhoto {
-                self.auto_synced_steps[PipelineStep::AutoStretch.number() as usize] = false;
-            }
+        if preset_id == PresetId::CleanStart {
+            self.params = PipelineParams::clean_start(self.is_source_linear_dark);
             self.pending_auto_ghs = false;
-            self.ghs_initialized = preset_id != PresetId::CleanStart;
-        } else {
-            self.params = build_preset_params(preset_id, None, self.is_source_linear_dark);
-            self.pending_auto_ghs =
-                self.params.ghs.enabled && preset_id != PresetId::PreStretchedPhoto;
-            self.ghs_initialized = self.params.ghs.enabled;
+            self.ghs_initialized = false;
+            self.recompute_preset_customized();
+            self.rebuild_curve_lut();
+            self.enqueue_or_sync_active_stage(true, 1);
+            if self.history.record_discrete(before, &self.params) {
+                self.mark_recipe_dirty();
+            }
+            self.status_message = status_override
+                .unwrap_or_else(|| format!("Applied {} — all editing steps OFF", info.name));
+            return;
         }
 
+        if let Some(dag) = &self.proxy_dag {
+            let mut params = build_preset_params(preset_id, None, self.is_source_linear_dark);
+            let border_det = detect_black_borders(dag.source());
+            let mut auto_trimmed = false;
+            let mut notes = Vec::new();
+            if border_det.enabled {
+                let lp = (border_det.left * 100.0).round();
+                let tp = (border_det.top * 100.0).round();
+                let rp = ((1.0 - border_det.right) * 100.0).round();
+                let bp = ((1.0 - border_det.bottom) * 100.0).round();
+                params.linear_crop = border_det;
+                auto_trimmed = true;
+                notes.push((
+                    PipelineStep::LinearCrop,
+                    format!(
+                        "Auto-trimmed dark stacking borders (L {lp:.0}% T {tp:.0}% R {rp:.0}% B {bp:.0}%)."
+                    ),
+                ));
+            }
+            self.params = params;
+            let enabled = self.params.enabled_processing_steps();
+            if jump_if_early
+                && self.active_step.number() <= 3
+                && let Some(&last_step) = enabled.last()
+            {
+                self.active_step = last_step;
+            }
+            let mut pending_tune_steps = VecDeque::new();
+            pending_tune_steps.push_back(PipelineStep::AutoStretch);
+            for step in PipelineStep::ACTIVE_CURRENT {
+                if step.number() >= 5 && self.params.is_step_enabled(step) {
+                    pending_tune_steps.push_back(step);
+                }
+            }
+            let total = (pending_tune_steps.len() + 1).max(1);
+            self.pipeline_job = Some(PipelineJob::new(
+                PipelineJobKind::Preset {
+                    preset_id,
+                    jump_if_early,
+                    auto_trimmed,
+                    pending_tune_steps,
+                    notes,
+                    before_snapshot: before,
+                    status_override,
+                },
+                total,
+                format!("Applying {}…", info.short_label),
+            ));
+            return;
+        }
+
+        self.params = build_preset_params(preset_id, None, self.is_source_linear_dark);
+        self.pending_auto_ghs =
+            self.params.ghs.enabled && preset_id != PresetId::PreStretchedPhoto;
+        self.ghs_initialized = self.params.ghs.enabled;
         let enabled = self.params.enabled_processing_steps();
         if jump_if_early
-            && preset_id != PresetId::CleanStart
             && self.active_step.number() <= 3
             && let Some(&last_step) = enabled.last()
         {
             self.active_step = last_step;
         }
-
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
         }
-
-        self.status_message = if enabled.is_empty() {
-            format!("Applied {} — all editing steps OFF", info.name)
-        } else {
-            let nums: Vec<String> = enabled.iter().map(|s| format!("{:02}", s.number())).collect();
-            let trim_note = if auto_trimmed {
-                " + Auto-trimmed borders"
-            } else {
-                ""
-            };
-            format!(
-                "Applied {} (Auto-synced Steps {}{})",
-                info.name,
-                nums.join(", "),
-                trim_note
-            )
-        };
+        self.status_message = status_override.unwrap_or_else(|| format!("Applied {}", info.name));
     }
 
     pub fn apply_recommended_preset(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let rec = if let Some(existing) = self.recommended_preset.clone() {
             existing
         } else if let Some(dag) = &self.proxy_dag {
             let src = dag.source();
-            let r = recommend_preset(src, &compute_stats(src));
+            let stats = self
+                .source_stats_cache
+                .clone()
+                .unwrap_or_else(|| compute_stats(src));
+            let r = recommend_preset(src, &stats);
             self.recommended_preset = Some(r.clone());
             r
         } else {
@@ -729,42 +964,45 @@ impl AstroStudioApp {
             return;
         };
         let pid = rec.preset;
-        self.apply_preset(pid);
-        self.status_message =
-            format!("★ Auto Match ({}): {}", preset_info(pid).short_label, rec.reason);
+        let msg = format!(
+            "★ Auto Match ({}): {}",
+            preset_info(pid).short_label,
+            rec.reason
+        );
+        self.apply_preset_internal(pid, true, Some(msg));
     }
 
     pub fn auto_tune_all_enabled_steps(&mut self) {
-        let before = self.snapshot_entry("Auto-Tune All Active");
-        let notes = {
-            let Some(dag) = &mut self.proxy_dag else {
-                self.status_message = "Load an image first to Auto-tune active steps.".to_owned();
-                return;
-            };
-            auto_tune_all_enabled(dag, &mut self.params, self.active_preset)
-        };
-        self.auto_synced_steps = [false; 18];
-        self.step_auto_notes.clear();
-        self.apply_step_notes(notes, true);
-        self.pending_auto_ghs = false;
-        self.ghs_initialized = self.params.ghs.enabled;
-        self.pending_downstream_resync_after = None;
-        self.recompute_preset_customized();
-        self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
-        if self.history.record_discrete(before, &self.params) {
-            self.mark_recipe_dirty();
+        if self.is_pipeline_busy() {
+            return;
         }
-        let cnt = self
-            .params
-            .enabled_processing_steps()
+        let before = self.snapshot_entry("Auto-Tune All Active");
+        if self.proxy_dag.is_none() {
+            self.status_message = "Load an image first to Auto-tune active steps.".to_owned();
+            return;
+        }
+        self.pending_commit = None;
+        let pending_tune_steps: VecDeque<PipelineStep> = PipelineStep::ACTIVE_CURRENT
             .iter()
-            .filter(|s| self.is_step_auto_synced(**s))
-            .count();
-        self.status_message = format!("Auto-synced all {cnt} enabled editing steps.");
+            .copied()
+            .filter(|&s| s.number() >= 3 && self.params.is_step_enabled(s))
+            .collect();
+        let total = (pending_tune_steps.len() + 1).max(1);
+        self.pipeline_job = Some(PipelineJob::new(
+            PipelineJobKind::AutoTuneAll {
+                pending_tune_steps,
+                notes: Vec::new(),
+                before_snapshot: before,
+            },
+            total,
+            "Auto-tuning active steps…",
+        ));
     }
 
     pub fn toggle_step_enabled(&mut self, step: PipelineStep) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let Some(cur_enabled) = self.params.step_enabled_mut(step).map(|b| *b) else {
             return;
         };
@@ -774,53 +1012,92 @@ impl AstroStudioApp {
         if let Some(slot) = self.params.step_enabled_mut(step) {
             *slot = next;
         }
+        self.pending_commit = None;
+
+        // Fast GPU-only path for Step 3 Auto-STF toggle.
+        if step == PipelineStep::AutoStretch {
+            self.auto_synced_steps[step.number() as usize] = false;
+            self.step_auto_notes.remove(&step);
+            self.recompute_preset_customized();
+            self.refresh_stf_only();
+            self.mark_thumbnails_dirty_from(1);
+            if self.history.record_discrete(before, &self.params) {
+                self.mark_recipe_dirty();
+            }
+            self.status_message = if next {
+                "Enabled Auto-STF preview".to_owned()
+            } else {
+                "Disabled Auto-STF preview".to_owned()
+            };
+            return;
+        }
+
         if self.active_preset == Some(PresetId::CleanStart) && next && step.is_processing_stage()
         {
             self.active_preset = None;
         }
         self.auto_synced_steps[step.number() as usize] = false;
         self.step_auto_notes.remove(&step);
-        if step == PipelineStep::StretchGhs && next {
-            if !self.ghs_initialized {
-                self.pending_auto_ghs = true;
-                self.ensure_auto_ghs_computed();
-                self.params.ghs.enabled = true;
-                self.ghs_initialized = true;
-            } else {
-                self.pending_auto_ghs = false;
+
+        let ghs_needs_init = step == PipelineStep::StretchGhs && next && !self.ghs_initialized;
+        if step == PipelineStep::StretchGhs && next && self.ghs_initialized {
+            self.pending_auto_ghs = false;
+        }
+
+        let eval_num = self.effective_eval_step().number();
+        let resync_queue: VecDeque<PipelineStep> = if step.is_processing_stage() {
+            PipelineStep::ACTIVE_CURRENT
+                .iter()
+                .copied()
+                .filter(|&s| {
+                    let n = s.number();
+                    n > step.number() && n <= eval_num && self.is_step_auto_synced(s)
+                })
+                .collect()
+        } else {
+            VecDeque::new()
+        };
+        if step.is_processing_stage() && self.has_auto_steps_after(eval_num) {
+            self.pending_downstream_resync_after = Some(eval_num);
+        } else {
+            self.pending_downstream_resync_after = None;
+        }
+
+        if self.proxy_dag.is_some() {
+            let dirty_len = self
+                .proxy_dag
+                .as_ref()
+                .map(|d| d.dirty_steps_up_to(&self.params, self.effective_eval_step()).len())
+                .unwrap_or(0);
+            if ghs_needs_init || !resync_queue.is_empty() || dirty_len > 0 {
+                let total = (resync_queue.len() + dirty_len + usize::from(ghs_needs_init)).max(1);
+                self.pipeline_job = Some(PipelineJob::new(
+                    PipelineJobKind::ToggleOrReset {
+                        step,
+                        resync_queue,
+                        notes: Vec::new(),
+                        status_base: String::new(),
+                        before_snapshot: before,
+                        is_toggle: true,
+                        next_enabled: next,
+                        ghs_needs_init,
+                        ghs_tuned: false,
+                    },
+                    total,
+                    format!("{action_verb} Step {}: {}…", step.number(), step.short_name()),
+                ));
+                return;
             }
         }
 
-        let guiding_preset = self.active_preset.filter(|&p| p != PresetId::CleanStart);
-        let resynced = if step.is_processing_stage()
-            && let Some(dag) = &mut self.proxy_dag
-        {
-            resync_auto_steps(
-                dag,
-                &mut self.params,
-                guiding_preset,
-                &self.auto_synced_steps,
-                step.number(),
-            )
-        } else {
-            Vec::new()
-        };
-        let resync_count = resynced.len();
-        self.apply_step_notes(resynced, true);
         self.recompute_preset_customized();
         self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
+        self.sync_active_stage_from_cache(true, step.number());
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
         }
         self.status_message = if next {
             format!("Enabled Step {}: {}", step.number(), step.name())
-        } else if resync_count > 0 {
-            format!(
-                "Disabled Step {}: {} (re-synced {resync_count} downstream Auto steps)",
-                step.number(),
-                step.name()
-            )
         } else {
             format!("Disabled Step {}: {} (skipped)", step.number(), step.name())
         };
@@ -831,7 +1108,11 @@ impl AstroStudioApp {
     pub fn mark_step_edited(&mut self, step: PipelineStep) {
         if let Some(pre) = self.frame_pre_edit_snapshot.clone() {
             self.history.begin_continuous(pre);
-            self.pending_edit_label = Some(format!("Adjust Step {} ({})", step.number(), step.short_name()));
+            self.pending_edit_label = Some(format!(
+                "Adjust Step {} ({})",
+                step.number(),
+                step.short_name()
+            ));
         }
         if !step.is_processing_stage() {
             self.mark_recipe_dirty();
@@ -853,10 +1134,7 @@ impl AstroStudioApp {
         let num = step.number();
         self.auto_synced_steps[num as usize] = false;
         self.step_auto_notes.remove(&step);
-        if PipelineStep::ACTIVE_CURRENT
-            .iter()
-            .any(|&s| s.number() > num && self.is_step_auto_synced(s))
-        {
+        if self.has_auto_steps_after(num) {
             self.pending_downstream_resync_after = Some(
                 self.pending_downstream_resync_after
                     .map_or(num, |prev| prev.min(num)),
@@ -865,15 +1143,62 @@ impl AstroStudioApp {
         self.recompute_preset_customized();
     }
 
-    /// Flushes queued downstream Auto re-sync once the user releases any active slider/canvas drag.
+    /// Lazily enqueues downstream Auto re-sync ONLY for Auto steps up through the currently
+    /// viewed step (`effective_eval_step`). Later Auto steps stay deferred until visited or exported.
     pub fn flush_pending_downstream_resync(&mut self, ctx: &egui::Context) {
         let Some(after_step) = self.pending_downstream_resync_after else {
             return;
         };
-        if ctx.input(|i| i.pointer.any_down()) {
+        if self.pipeline_job.is_some()
+            || self.pending_commit.is_some()
+            || ctx.input(|i| i.pointer.any_down())
+        {
             return;
         }
-        self.pending_downstream_resync_after = None;
+        let eval_step = self.effective_eval_step();
+        let eval_num = eval_step.number();
+        let queue: VecDeque<PipelineStep> = PipelineStep::ACTIVE_CURRENT
+            .iter()
+            .copied()
+            .filter(|&s| {
+                let n = s.number();
+                n > after_step && n <= eval_num && self.is_step_auto_synced(s)
+            })
+            .collect();
+        if queue.is_empty() {
+            // Keep deferred flag if Auto steps still exist beyond the currently viewed step.
+            if !self.has_auto_steps_after(eval_num) {
+                self.pending_downstream_resync_after = None;
+            }
+            return;
+        }
+        if self.has_auto_steps_after(eval_num) {
+            self.pending_downstream_resync_after = Some(eval_num);
+        } else {
+            self.pending_downstream_resync_after = None;
+        }
+        if self.proxy_dag.is_some() {
+            let total = (queue.len() + 1).max(1);
+            let first = queue[0];
+            self.pipeline_job = Some(PipelineJob::new(
+                PipelineJobKind::ResyncDownstream {
+                    after_step,
+                    queue,
+                    notes: Vec::new(),
+                    target_step: eval_step,
+                },
+                total,
+                format!("Syncing Step {}: {}…", first.number(), first.short_name()),
+            ));
+            ctx.request_repaint();
+        }
+    }
+
+    /// Synchronously flushes ALL deferred downstream Auto steps (used before full-res export).
+    pub fn flush_pending_downstream_resync_full_sync(&mut self) {
+        let Some(after_step) = self.pending_downstream_resync_after.take() else {
+            return;
+        };
         let guiding_preset = self.active_preset.filter(|&p| p != PresetId::CleanStart);
         let resynced = if let Some(dag) = &mut self.proxy_dag {
             resync_auto_steps(
@@ -890,7 +1215,7 @@ impl AstroStudioApp {
             self.apply_step_notes(resynced, true);
             self.recompute_preset_customized();
             self.rebuild_curve_lut();
-            self.refresh_active_stage(true);
+            self.sync_active_stage_from_cache(true, after_step);
             self.mark_recipe_dirty();
         }
     }
@@ -903,86 +1228,55 @@ impl AstroStudioApp {
 
     /// Runs deterministic image-driven Auto tuning for `step` without disturbing `self.active_step`.
     pub fn auto_tune_step_target(&mut self, step: PipelineStep) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let before = self.snapshot_entry(format!("Auto Step {}", step.number()));
+        if self.proxy_dag.is_none() {
+            self.status_message = "Load an image first to Auto-tune this step.".to_owned();
+            return;
+        }
+        self.pending_commit = None;
         if self.active_preset == Some(PresetId::CleanStart) && step.is_processing_stage() {
             self.active_preset = None;
         }
-        let guiding_preset = self.active_preset.filter(|&p| p != PresetId::CleanStart);
-        let prev_num = step.number().saturating_sub(1);
-        let upstream_step = PipelineStep::ACTIVE_CURRENT
-            .iter()
-            .rev()
-            .copied()
-            .find(|&s| s.number() <= prev_num)
-            .unwrap_or(PipelineStep::SingleExposure);
-
-        let (summary, resynced) = {
-            let Some(dag) = &mut self.proxy_dag else {
-                self.status_message = "Load an image first to Auto-tune this step.".to_owned();
-                return;
-            };
-            let ensure_target = if step == PipelineStep::StarRecomposition {
-                PipelineStep::LocalContrast
-            } else {
-                upstream_step
-            };
-            dag.ensure_up_to(&self.params, ensure_target);
-            let summary = {
-                let upstream = dag.stage_output_for_step(upstream_step);
-                let stars_only = dag.star_removal_result().map(|r| &r.stars_only);
-                let mask = dag.active_pollution_mask(&self.params);
-                auto_tune_step_with_preset(
-                    step,
-                    guiding_preset,
-                    upstream,
-                    stars_only,
-                    mask,
-                    &mut self.params,
-                )
-            };
-            self.auto_synced_steps[step.number() as usize] = self.params.is_step_enabled(step);
-            let resynced = if step.is_processing_stage() {
-                resync_auto_steps(
-                    dag,
-                    &mut self.params,
-                    guiding_preset,
-                    &self.auto_synced_steps,
-                    step.number(),
-                )
-            } else {
-                Vec::new()
-            };
-            (summary, resynced)
-        };
-
-        if self.params.is_step_enabled(step) {
-            self.step_auto_notes.insert(step, summary.clone());
+        let eval_num = self.effective_eval_step().number();
+        let resync_queue: VecDeque<PipelineStep> = if step.is_processing_stage() {
+            PipelineStep::ACTIVE_CURRENT
+                .iter()
+                .copied()
+                .filter(|&s| {
+                    let n = s.number();
+                    n > step.number() && n <= eval_num && self.is_step_auto_synced(s)
+                })
+                .collect()
         } else {
-            self.step_auto_notes.remove(&step);
-        }
-        let resync_n = resynced.len();
-        self.apply_step_notes(resynced, true);
-        if step == PipelineStep::StretchGhs {
-            self.pending_auto_ghs = false;
-            if self.params.is_step_enabled(step) {
-                self.ghs_initialized = true;
-            }
-        }
-        self.pending_downstream_resync_after = None;
-        self.recompute_preset_customized();
-        self.rebuild_curve_lut();
-        self.refresh_active_stage(true);
-        if self.history.record_discrete(before, &self.params) {
-            self.mark_recipe_dirty();
-        }
-        self.status_message = if resync_n > 0 {
-            format!("{summary} (+{resync_n} downstream synced)")
-        } else {
-            summary
+            VecDeque::new()
         };
+        if step.is_processing_stage() && self.has_auto_steps_after(eval_num) {
+            self.pending_downstream_resync_after = Some(eval_num);
+        } else {
+            self.pending_downstream_resync_after = None;
+        }
+        let total = (resync_queue.len() + 2).max(1);
+        self.pipeline_job = Some(PipelineJob::new(
+            PipelineJobKind::AutoTuneStep {
+                step,
+                tuned_primary: false,
+                primary_summary: String::new(),
+                resync_queue,
+                notes: Vec::new(),
+                before_snapshot: before,
+            },
+            total,
+            format!("Auto-tuning Step {}: {}…", step.number(), step.short_name()),
+        ));
     }
 
     pub fn enable_all_steps(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let before = self.snapshot_entry("Enable All Steps");
         for step in PipelineStep::ACTIVE_CURRENT {
             if step.number() >= 3 {
@@ -994,10 +1288,24 @@ impl AstroStudioApp {
         self.auto_synced_steps = [false; 18];
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
-        self.pending_auto_ghs = true;
-        self.ensure_auto_ghs_computed();
+        self.pending_commit = None;
+        if self.proxy_dag.is_some() {
+            let dirty_len = self
+                .proxy_dag
+                .as_ref()
+                .map(|d| d.dirty_steps_up_to(&self.params, self.effective_eval_step()).len())
+                .unwrap_or(1);
+            self.pipeline_job = Some(PipelineJob::new(
+                PipelineJobKind::EnableAll {
+                    before_snapshot: before,
+                    ghs_tuned: false,
+                },
+                dirty_len + 1,
+                "Enabling all steps…",
+            ));
+            return;
+        }
         self.ghs_initialized = true;
-        self.refresh_active_stage(true);
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
         }
@@ -1009,6 +1317,9 @@ impl AstroStudioApp {
     }
 
     pub fn solo_active_step(&mut self) {
+        if self.is_pipeline_busy() {
+            return;
+        }
         let step = self.active_step;
         let before = self.snapshot_entry(format!("Solo Step {}", step.number()));
         for s in PipelineStep::ACTIVE_CURRENT {
@@ -1022,13 +1333,25 @@ impl AstroStudioApp {
         self.auto_synced_steps = [false; 18];
         self.step_auto_notes.clear();
         self.pending_downstream_resync_after = None;
-        if step == PipelineStep::StretchGhs {
-            self.pending_auto_ghs = true;
-            self.ensure_auto_ghs_computed();
-            self.params.ghs.enabled = true;
-            self.ghs_initialized = true;
+        self.pending_commit = None;
+        if self.proxy_dag.is_some() {
+            let dirty_len = self
+                .proxy_dag
+                .as_ref()
+                .map(|d| d.dirty_steps_up_to(&self.params, self.effective_eval_step()).len())
+                .unwrap_or(1)
+                .max(1);
+            self.pipeline_job = Some(PipelineJob::new(
+                PipelineJobKind::SoloStep {
+                    step,
+                    before_snapshot: before,
+                    ghs_tuned: false,
+                },
+                dirty_len + usize::from(step == PipelineStep::StretchGhs),
+                format!("Solo Step {}: {}…", step.number(), step.short_name()),
+            ));
+            return;
         }
-        self.refresh_active_stage(true);
         if self.history.record_discrete(before, &self.params) {
             self.mark_recipe_dirty();
         }
@@ -1037,8 +1360,11 @@ impl AstroStudioApp {
 
     pub fn select_step(&mut self, step: PipelineStep) {
         if self.active_step != step {
+            if self.is_pipeline_busy() {
+                return;
+            }
             self.active_step = step;
-            self.refresh_active_stage(false);
+            self.enqueue_or_sync_active_stage(false, 255);
         }
     }
 }

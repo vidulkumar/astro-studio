@@ -371,7 +371,7 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                                             PipelineViewMode::UpToSelected => PipelineViewMode::FinalOutput,
                                             PipelineViewMode::FinalOutput => PipelineViewMode::UpToSelected,
                                         };
-                                        app.refresh_active_stage(false);
+                                        app.enqueue_or_sync_active_stage(false, 255);
                                     }
                                 });
                             });
@@ -390,54 +390,57 @@ fn render_mobile_drawer(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 
 fn render_mobile_presets_strip(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
+    let busy = app.is_pipeline_busy();
     let mut picked = None;
     let mut apply_auto_match = false;
     let mut resync_all = false;
     let rec_id = app.recommended_preset.as_ref().map(|r| r.preset);
     let has_active_edits = !app.params.enabled_processing_steps().is_empty();
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::Vec2::new(4.0, 4.0);
-        ui.label(RichText::new("Presets:").small().color(theme.text_secondary));
+    ui.add_enabled_ui(!busy, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::new(4.0, 4.0);
+            ui.label(RichText::new("Presets:").small().color(theme.text_secondary));
 
-        let am_btn = egui::Button::new(
-            RichText::new("★ Auto Match")
-                .small()
-                .strong()
-                .color(theme.accent),
-        )
-        .fill(theme.bg_card)
-        .stroke(egui::Stroke::new(1.0, theme.border_active));
-        let am_resp = ui.add(am_btn);
-        app.ui_probe
-            .record_rect("mobile_preset_auto_match", am_resp.rect);
-        if am_resp.clicked() {
-            apply_auto_match = true;
-        }
-
-        for p in astro_core::PRESETS {
-            let selected = app.active_preset == Some(p.id);
-            let lbl = if rec_id == Some(p.id) {
-                format!("{} ★", p.short_label)
-            } else {
-                p.short_label.to_owned()
-            };
-            let resp = ui.selectable_label(selected, RichText::new(lbl).small());
+            let am_btn = egui::Button::new(
+                RichText::new("★ Auto Match")
+                    .small()
+                    .strong()
+                    .color(theme.accent),
+            )
+            .fill(theme.bg_card)
+            .stroke(egui::Stroke::new(1.0, theme.border_active));
+            let am_resp = ui.add(am_btn);
             app.ui_probe
-                .record_rect(format!("mobile_preset_{}", p.slug), resp.rect);
-            if resp.clicked() {
-                picked = Some(p.id);
+                .record_rect("mobile_preset_auto_match", am_resp.rect);
+            if am_resp.clicked() {
+                apply_auto_match = true;
             }
-        }
 
-        if has_active_edits {
-            let all_resp = ui.small_button("↻ Auto All");
-            app.ui_probe
-                .record_rect("mobile_resync_auto", all_resp.rect);
-            if all_resp.clicked() {
-                resync_all = true;
+            for p in astro_core::PRESETS {
+                let selected = app.active_preset == Some(p.id);
+                let lbl = if rec_id == Some(p.id) {
+                    format!("{} ★", p.short_label)
+                } else {
+                    p.short_label.to_owned()
+                };
+                let resp = ui.selectable_label(selected, RichText::new(lbl).small());
+                app.ui_probe
+                    .record_rect(format!("mobile_preset_{}", p.slug), resp.rect);
+                if resp.clicked() {
+                    picked = Some(p.id);
+                }
             }
-        }
+
+            if has_active_edits {
+                let all_resp = ui.small_button("↻ Auto All");
+                app.ui_probe
+                    .record_rect("mobile_resync_auto", all_resp.rect);
+                if all_resp.clicked() {
+                    resync_all = true;
+                }
+            }
+        });
     });
 
     if apply_auto_match {
@@ -455,17 +458,19 @@ fn render_mobile_compare_drawer(
     ctx: &egui::Context,
 ) {
     let theme = app.theme();
+    let busy = app.is_pipeline_busy();
     let mut refresh = false;
+    let mut stf_only = false;
 
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(app.history.can_undo(), egui::Button::new("↺ Undo"))
+            .add_enabled(!busy && app.history.can_undo(), egui::Button::new("↺ Undo"))
             .clicked()
         {
             app.undo();
         }
         if ui
-            .add_enabled(app.history.can_redo(), egui::Button::new("↻ Redo"))
+            .add_enabled(!busy && app.history.can_redo(), egui::Button::new("↻ Redo"))
             .clicked()
         {
             app.redo();
@@ -492,7 +497,7 @@ fn render_mobile_compare_drawer(
             .clicked()
         {
             app.params.stf.linked = !app.params.stf.linked;
-            refresh = true;
+            stf_only = true;
         }
         if ui
             .selectable_label(app.compare.blink_before, "Original")
@@ -567,7 +572,11 @@ fn render_mobile_compare_drawer(
         }
     });
 
+    if stf_only {
+        app.refresh_stf_only();
+        app.mark_thumbnails_dirty_from(1);
+    }
     if refresh {
-        app.refresh_active_stage(true);
+        app.enqueue_or_sync_active_stage(false, 255);
     }
 }

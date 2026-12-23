@@ -63,8 +63,9 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 let mut jump_idx = None;
                 let mut do_restore = false;
 
+                let busy = app.is_pipeline_busy();
                 let undo_resp = ui
-                    .add_enabled(app.history.can_undo(), egui::Button::new("↺ Undo").small())
+                    .add_enabled(!busy && app.history.can_undo(), egui::Button::new("↺ Undo").small())
                     .on_hover_text("Undo last edit (Ctrl+Z)");
                 app.ui_probe.record_rect("top_undo_btn", undo_resp.rect);
                 if undo_resp.clicked() {
@@ -72,49 +73,51 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 }
 
                 let redo_resp = ui
-                    .add_enabled(app.history.can_redo(), egui::Button::new("↻ Redo").small())
+                    .add_enabled(!busy && app.history.can_redo(), egui::Button::new("↻ Redo").small())
                     .on_hover_text("Redo undone edit (Ctrl+Shift+Z)");
                 app.ui_probe.record_rect("top_redo_btn", redo_resp.rect);
                 if redo_resp.clicked() {
                     do_redo = true;
                 }
 
-                ui.menu_button("History ▾", |ui| {
-                    ui.set_min_width(210.0);
-                    ui.label(
-                        RichText::new(format!("History ({} steps)", app.history.undo_len()))
-                            .small()
-                            .strong()
-                            .color(theme.info_amber),
-                    );
-                    ui.separator();
-                    let entries: Vec<(usize, String)> = app
-                        .history
-                        .undo_entries()
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .map(|(i, e)| (i, e.label.clone()))
-                        .collect();
-                    if entries.is_empty() {
+                ui.add_enabled_ui(!busy, |ui| {
+                    ui.menu_button("History ▾", |ui| {
+                        ui.set_min_width(210.0);
                         ui.label(
-                            RichText::new("No edits recorded yet.")
+                            RichText::new(format!("History ({} steps)", app.history.undo_len()))
                                 .small()
-                                .color(theme.text_muted),
+                                .strong()
+                                .color(theme.info_amber),
                         );
-                    } else {
-                        for (idx, lbl) in entries.into_iter().take(12) {
-                            if ui.button(format!("Revert: {lbl}")).clicked() {
-                                jump_idx = Some(idx);
+                        ui.separator();
+                        let entries: Vec<(usize, String)> = app
+                            .history
+                            .undo_entries()
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .map(|(i, e)| (i, e.label.clone()))
+                            .collect();
+                        if entries.is_empty() {
+                            ui.label(
+                                RichText::new("No edits recorded yet.")
+                                    .small()
+                                    .color(theme.text_muted),
+                            );
+                        } else {
+                            for (idx, lbl) in entries.into_iter().take(12) {
+                                if ui.button(format!("Revert: {lbl}")).clicked() {
+                                    jump_idx = Some(idx);
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Restore Original (Clean Start)").clicked() {
+                                do_restore = true;
                                 ui.close();
                             }
                         }
-                        ui.separator();
-                        if ui.button("Restore Original (Clean Start)").clicked() {
-                            do_restore = true;
-                            ui.close();
-                        }
-                    }
+                    });
                 });
 
                 if do_undo {
@@ -163,7 +166,8 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         .clicked()
                     {
                         app.params.stf.enabled = !app.params.stf.enabled;
-                        app.refresh_active_stage(true);
+                        app.refresh_stf_only();
+                        app.mark_thumbnails_dirty_from(1);
                         ui.close();
                     }
                     if app.editor_mode == EditorExperience::Advanced {

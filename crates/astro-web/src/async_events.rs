@@ -80,16 +80,20 @@ impl AstroStudioApp {
         if let Some(cfg) = setup {
             if let Some(preset) = cfg.preset {
                 self.apply_preset_with_step_jump(preset, false);
+                self.finish_pipeline_job_sync();
                 self.available_saved_recipe = None;
             }
             if let Some(step) = cfg.step {
                 self.select_step(step);
+                self.finish_pipeline_job_sync();
                 if cfg.enable_step
                     && step.is_processing_stage()
                     && !self.params.is_step_enabled(step)
                 {
                     self.toggle_step_enabled(step);
+                    self.finish_pipeline_job_sync();
                     self.auto_tune_active_step();
+                    self.finish_pipeline_job_sync();
                 }
             }
             self.history.clear();
@@ -192,11 +196,20 @@ impl AstroStudioApp {
         self.before_dims = [proxy.width, proxy.height];
         self.before_rgba_cache = Some(before_rgba);
         self.before_upload_gen = self.before_upload_gen.saturating_add(1);
+        self.source_stats_cache = Some(before_stats);
+        self.active_cached_gen = 0;
+        self.before_cached_gen = 0;
+        self.pipeline_job = None;
+        self.pending_commit = None;
 
         if let Some(dag) = &mut self.proxy_dag {
             dag.set_source(proxy, self.proxy_source_gen);
         } else {
             self.proxy_dag = Some(DagPipelineCache::new(proxy, self.proxy_source_gen));
+        }
+        if let Some(dag) = &self.proxy_dag {
+            self.before_cached_gen =
+                dag.stage_output_gen(PipelineStep::SingleExposure, &self.params);
         }
 
         self.pending_auto_ghs = false;
@@ -206,6 +219,7 @@ impl AstroStudioApp {
         // Keep auto-OPFS checkpoints within ~32 MB so large 24MP+ DSLR uploads never risk browser OOM.
         self.pending_opfs_checkpoint = self.opfs.available && image.pixel_count() <= 4_000_000;
         self.warmup_frames_seen = 0;
+        self.dirty_thumbnails_from_step = Some(1);
         self.ready_notified = false;
         set_body_ready_flag(false);
 
@@ -218,7 +232,9 @@ impl AstroStudioApp {
     }
 
     pub fn export_current_full_res(&mut self, format: ExportFormat, ctx: &egui::Context) {
-        self.flush_pending_downstream_resync(ctx);
+        self.pending_commit = None;
+        self.finish_pipeline_job_sync();
+        self.flush_pending_downstream_resync_full_sync();
         let eval_step = self.effective_eval_step();
         if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();

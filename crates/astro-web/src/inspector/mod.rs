@@ -65,19 +65,52 @@ pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
 pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     let theme = app.theme();
     let step = app.active_step;
+    let busy = app.is_pipeline_busy();
+
+    if let Some(job) = &app.pipeline_job {
+        let (_frac, lbl, _elapsed) = job.progress_info();
+        egui::Frame::NONE
+            .fill(theme.bg_card)
+            .stroke(Stroke::new(1.0, theme.border_active))
+            .corner_radius(egui::CornerRadius::same(5))
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(lbl).small().strong().color(theme.info_amber));
+                });
+            });
+        ui.add_space(4.0);
+    } else if app.pending_commit.is_some() {
+        let msg = if ctx.input(|i| i.pointer.any_down()) {
+            "Release slider to apply changes…"
+        } else {
+            "Pending update…"
+        };
+        ui.label(RichText::new(msg).small().color(theme.info_amber));
+        ui.add_space(2.0);
+    }
 
     if !step.is_active_current() {
         render_upcoming_step_card(app, ui);
         ui.separator();
-        if linear::render_stf(
-            app,
-            ui,
-            TipContext {
-                show: app.show_control_tips,
-                theme,
-            },
-        ) {
-            app.refresh_active_stage(true);
+        let stf_changed = ui
+            .add_enabled_ui(!busy, |ui| {
+                linear::render_stf(
+                    app,
+                    ui,
+                    TipContext {
+                        show: app.show_control_tips,
+                        theme,
+                    },
+                )
+            })
+            .inner;
+        if stf_changed {
+            app.refresh_stf_only();
+            if !ctx.input(|i| i.pointer.any_down()) {
+                app.mark_thumbnails_dirty_from(1);
+            }
         }
         return;
     }
@@ -85,74 +118,76 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     let mut auto_clicked = false;
     let mut reset_clicked = false;
     let mut toggled = false;
-    ui.horizontal(|ui| {
-        if step.number() >= 3 {
-            let mut enabled = app.params.is_step_enabled(step);
-            let label = format!("Apply Step {}", step.number());
-            let chk = ui.checkbox(&mut enabled, label);
-            app.ui_probe.record_rect("step_enable_chk", chk.rect);
-            toggled = chk.changed();
-        } else {
-            ui.label(
-                RichText::new("Step 1 Source")
-                    .small()
-                    .strong()
-                    .color(theme.text_secondary),
-            );
-        }
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            let tips_btn = ui
-                .selectable_label(app.show_control_tips, RichText::new("Tips").small())
-                .on_hover_text("Show plain-English notes directly beneath every control");
-            app.ui_probe.record_rect("control_tips_toggle", tips_btn.rect);
-            if tips_btn.clicked() {
-                app.show_control_tips = !app.show_control_tips;
-            }
-
+    ui.add_enabled_ui(!busy, |ui| {
+        ui.horizontal(|ui| {
             if step.number() >= 3 {
-                let reset_resp = ui
-                    .small_button("Reset")
-                    .on_hover_text("Reset parameters for this step back to defaults");
-                app.ui_probe.record_rect("step_reset_btn", reset_resp.rect);
-                if reset_resp.clicked() {
-                    reset_clicked = true;
-                }
-
-                let is_synced = app.is_step_auto_synced(step);
-                let auto_lbl = if is_synced { "Auto ✓" } else { "Auto" };
-                let mut auto_btn_widget = egui::Button::new(
-                    RichText::new(auto_lbl)
+                let mut enabled = app.params.is_step_enabled(step);
+                let label = format!("Apply Step {}", step.number());
+                let chk = ui.checkbox(&mut enabled, label);
+                app.ui_probe.record_rect("step_enable_chk", chk.rect);
+                toggled = chk.changed();
+            } else {
+                ui.label(
+                    RichText::new("Step 1 Source")
                         .small()
                         .strong()
-                        .color(if is_synced {
-                            theme.text_primary
-                        } else {
-                            theme.info_amber
-                        }),
-                )
-                .min_size(egui::Vec2::new(46.0, 20.0));
-                if is_synced {
-                    auto_btn_widget = auto_btn_widget
-                        .fill(theme.accent_fill)
-                        .stroke(Stroke::new(1.0, theme.border_active));
-                }
-                let hover_tip = match app.active_preset.filter(|&p| p != PresetId::CleanStart) {
-                    Some(pid) => format!(
-                        "Measure upstream image & auto-tune using '{}' preset (and sync downstream Auto steps)",
-                        preset_info(pid).short_label
-                    ),
-                    None => {
-                        "Measure this frame and apply recommended settings for this step".to_owned()
-                    }
-                };
-                let auto_btn = ui.add(auto_btn_widget).on_hover_text(hover_tip);
-                app.ui_probe.record_rect("step_auto_btn", auto_btn.rect);
-                if auto_btn.clicked() {
-                    auto_clicked = true;
-                }
+                        .color(theme.text_secondary),
+                );
             }
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let tips_btn = ui
+                    .selectable_label(app.show_control_tips, RichText::new("Tips").small())
+                    .on_hover_text("Show plain-English notes directly beneath every control");
+                app.ui_probe.record_rect("control_tips_toggle", tips_btn.rect);
+                if tips_btn.clicked() {
+                    app.show_control_tips = !app.show_control_tips;
+                }
+
+                if step.number() >= 3 {
+                    let reset_resp = ui
+                        .small_button("Reset")
+                        .on_hover_text("Reset parameters for this step back to defaults");
+                    app.ui_probe.record_rect("step_reset_btn", reset_resp.rect);
+                    if reset_resp.clicked() {
+                        reset_clicked = true;
+                    }
+
+                    let is_synced = app.is_step_auto_synced(step);
+                    let auto_lbl = if is_synced { "Auto ✓" } else { "Auto" };
+                    let mut auto_btn_widget = egui::Button::new(
+                        RichText::new(auto_lbl)
+                            .small()
+                            .strong()
+                            .color(if is_synced {
+                                theme.text_primary
+                            } else {
+                                theme.info_amber
+                            }),
+                    )
+                    .min_size(egui::Vec2::new(46.0, 20.0));
+                    if is_synced {
+                        auto_btn_widget = auto_btn_widget
+                            .fill(theme.accent_fill)
+                            .stroke(Stroke::new(1.0, theme.border_active));
+                    }
+                    let hover_tip = match app.active_preset.filter(|&p| p != PresetId::CleanStart) {
+                        Some(pid) => format!(
+                            "Measure upstream image & auto-tune using '{}' preset (and sync downstream Auto steps)",
+                            preset_info(pid).short_label
+                        ),
+                        None => {
+                            "Measure this frame and apply recommended settings for this step".to_owned()
+                        }
+                    };
+                    let auto_btn = ui.add(auto_btn_widget).on_hover_text(hover_tip);
+                    app.ui_probe.record_rect("step_auto_btn", auto_btn.rect);
+                    if auto_btn.clicked() {
+                        auto_clicked = true;
+                    }
+                }
+            });
         });
     });
 
@@ -180,24 +215,46 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
         theme,
     };
 
-    let dirty = match step {
-        PipelineStep::SingleExposure => ControlChange::from(linear::render_single_exposure(app, ui, ctx, tips)),
-        PipelineStep::LinearCrop => ControlChange::from(linear::render_linear_crop(app, ui, tips)),
-        PipelineStep::BackgroundExtraction => linear::render_background(app, ui, tips),
-        PipelineStep::StarCorrection => ControlChange::from(linear::render_star_correction(app, ui, tips)),
-        PipelineStep::ColourCalibration => ControlChange::from(linear::render_color_cal(app, ui, tips)),
-        PipelineStep::StarRemoval => ai_steps::render_star_removal(app, ui, ctx, tips),
-        PipelineStep::Deconvolution => ControlChange::from(linear::render_deconvolution(app, ui, tips)),
-        PipelineStep::Denoise => ControlChange::from(ai_steps::render_denoise(app, ui, ctx, tips)),
-        PipelineStep::StretchGhs => ControlChange::from(stretch::render_ghs(app, ui, tips)),
-        PipelineStep::ChromaCleanup => ControlChange::from(ai_steps::render_chroma_cleanup(app, ui, tips)),
-        PipelineStep::LocalContrast => ControlChange::from(stretch::render_local_contrast(app, ui, tips)),
-        PipelineStep::StarRecomposition => ai_steps::render_star_recompose(app, ui, tips),
-        PipelineStep::ColourNeutralization => ControlChange::from(finishing::render_scnr(app, ui, tips)),
-        PipelineStep::Vibrance => ControlChange::from(finishing::render_vibrance(app, ui, tips)),
-        PipelineStep::FinalAdjustment => ControlChange::from(finishing::render_final_adjust(app, ui, ctx, tips)),
-        _ => ControlChange::from(linear::render_stf(app, ui, tips)),
-    };
+    let dirty = ui
+        .add_enabled_ui(!busy, |ui| match step {
+            PipelineStep::SingleExposure => {
+                ControlChange::from(linear::render_single_exposure(app, ui, ctx, tips))
+            }
+            PipelineStep::LinearCrop => {
+                ControlChange::from(linear::render_linear_crop(app, ui, tips))
+            }
+            PipelineStep::BackgroundExtraction => linear::render_background(app, ui, tips),
+            PipelineStep::StarCorrection => {
+                ControlChange::from(linear::render_star_correction(app, ui, tips))
+            }
+            PipelineStep::ColourCalibration => {
+                ControlChange::from(linear::render_color_cal(app, ui, tips))
+            }
+            PipelineStep::StarRemoval => ai_steps::render_star_removal(app, ui, ctx, tips),
+            PipelineStep::Deconvolution => {
+                ControlChange::from(linear::render_deconvolution(app, ui, tips))
+            }
+            PipelineStep::Denoise => {
+                ControlChange::from(ai_steps::render_denoise(app, ui, ctx, tips))
+            }
+            PipelineStep::StretchGhs => ControlChange::from(stretch::render_ghs(app, ui, tips)),
+            PipelineStep::ChromaCleanup => {
+                ControlChange::from(ai_steps::render_chroma_cleanup(app, ui, tips))
+            }
+            PipelineStep::LocalContrast => {
+                ControlChange::from(stretch::render_local_contrast(app, ui, tips))
+            }
+            PipelineStep::StarRecomposition => ai_steps::render_star_recompose(app, ui, tips),
+            PipelineStep::ColourNeutralization => {
+                ControlChange::from(finishing::render_scnr(app, ui, tips))
+            }
+            PipelineStep::Vibrance => ControlChange::from(finishing::render_vibrance(app, ui, tips)),
+            PipelineStep::FinalAdjustment => {
+                ControlChange::from(finishing::render_final_adjust(app, ui, ctx, tips))
+            }
+            _ => ControlChange::from(linear::render_stf(app, ui, tips)),
+        })
+        .inner;
 
     if let Some(note) = app.step_auto_notes.get(&step) {
         ui.add_space(4.0);
@@ -217,11 +274,29 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
         match dirty {
             ControlChange::None => {}
             ControlChange::ViewOnly => {
-                app.refresh_active_stage(false);
+                app.enqueue_or_sync_active_stage(false, 255);
             }
             ControlChange::ParamsEdited => {
-                app.mark_step_edited(step);
-                app.refresh_active_stage(true);
+                if step == PipelineStep::AutoStretch || step == PipelineStep::SingleExposure {
+                    app.refresh_stf_only();
+                    if !ctx.input(|i| i.pointer.any_down()) {
+                        app.mark_thumbnails_dirty_from(1);
+                    }
+                } else {
+                    app.mark_step_edited(step);
+                    let debounce = if matches!(
+                        step,
+                        PipelineStep::ColourNeutralization
+                            | PipelineStep::Vibrance
+                            | PipelineStep::FinalAdjustment
+                    ) && app.live_finishing_enabled_for_current_view()
+                    {
+                        0.0
+                    } else {
+                        0.15
+                    };
+                    app.schedule_debounced_commit(step, debounce, true);
+                }
             }
         }
     }

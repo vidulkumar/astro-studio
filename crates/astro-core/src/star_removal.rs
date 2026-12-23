@@ -98,6 +98,211 @@ struct DetectedStar {
     feather: f32,
 }
 
+/// Multi-frame resumable state machine for tiled Hann-feathered star removal.
+pub struct IncrementalStarRemoval {
+    img: Option<AstroImage>,
+    cfg: StarRemovalConfig,
+    measured_fwhm: Option<f32>,
+    tiles: Vec<(u32, u32)>,
+    cursor: usize,
+    tw: usize,
+    th: usize,
+    win: Vec<f32>,
+    acc_r: Vec<f32>,
+    acc_g: Vec<f32>,
+    acc_b: Vec<f32>,
+    weights: Vec<f32>,
+    mask_votes: Vec<f32>,
+    early_result: Option<StarRemovalResult>,
+}
+
+impl IncrementalStarRemoval {
+    pub fn start(img: AstroImage, cfg: StarRemovalConfig) -> Self {
+        Self::start_with_psf(img, cfg, None)
+    }
+
+    pub fn start_with_psf(
+        img: AstroImage,
+        cfg: StarRemovalConfig,
+        measured_fwhm: Option<f32>,
+    ) -> Self {
+        let w = img.width as usize;
+        let h = img.height as usize;
+        let n = img.pixel_count();
+
+        if !cfg.enabled || w < 8 || h < 8 {
+            let stars_only = AstroImage::from_planes(
+                img.width,
+                img.height,
+                vec![0.0; n],
+                vec![0.0; n],
+                vec![0.0; n],
+                img.color_space,
+                img.metadata.clone(),
+            )
+            .expect("empty stars_only valid");
+            let early = StarRemovalResult {
+                starless: img,
+                stars_only,
+                star_pixel_ratio: 0.0,
+                tiles_processed: 0,
+            };
+            return Self {
+                img: None,
+                cfg,
+                measured_fwhm,
+                tiles: Vec::new(),
+                cursor: 0,
+                tw: 0,
+                th: 0,
+                win: Vec::new(),
+                acc_r: Vec::new(),
+                acc_g: Vec::new(),
+                acc_b: Vec::new(),
+                weights: Vec::new(),
+                mask_votes: Vec::new(),
+                early_result: Some(early),
+            };
+        }
+
+        let tile_size = 512_u32;
+        let overlap = cfg.tile_overlap.clamp(16, 128);
+        let tw = tile_size.min(img.width) as usize;
+        let th = tile_size.min(img.height) as usize;
+        let xs = axis_starts(img.width, tw as u32, overlap.min((tw as u32).saturating_sub(1)));
+        let ys = axis_starts(img.height, th as u32, overlap.min((th as u32).saturating_sub(1)));
+        let mut tiles = Vec::with_capacity(xs.len() * ys.len());
+        for &ty0 in &ys {
+            for &tx0 in &xs {
+                tiles.push((tx0, ty0));
+            }
+        }
+
+        Self {
+            img: Some(img),
+            cfg,
+            measured_fwhm,
+            tiles,
+            cursor: 0,
+            tw,
+            th,
+            win: hann_window_2d(tw, th),
+            acc_r: vec![0.0_f32; n],
+            acc_g: vec![0.0_f32; n],
+            acc_b: vec![0.0_f32; n],
+            weights: vec![0.0_f32; n],
+            mask_votes: vec![0.0_f32; n],
+            early_result: None,
+        }
+    }
+
+    pub fn progress(&self) -> (usize, usize) {
+        (self.cursor, self.tiles.len())
+    }
+
+    /// Processes up to `max_tiles` overlapping tiles, returning `true` while tiles remain.
+    pub fn step_tiles(&mut self, max_tiles: usize) -> bool {
+        if self.early_result.is_some() || self.cursor >= self.tiles.len() {
+            return false;
+        }
+        let budget = max_tiles.max(1);
+        let img = self.img.as_ref().expect("image present while running");
+        let w = img.width as usize;
+        let tw = self.tw;
+        let th = self.th;
+        let mut ran = 0_usize;
+
+        while ran < budget && self.cursor < self.tiles.len() {
+            let (tx0, ty0) = self.tiles[self.cursor];
+            let (sr, sg, sb, tile_mask) = process_tile(
+                img,
+                tx0 as usize,
+                ty0 as usize,
+                tw,
+                th,
+                &self.cfg,
+                self.measured_fwhm,
+            );
+            for ly in 0..th {
+                let dst_row = (ty0 as usize + ly) * w + tx0 as usize;
+                let src_row = ly * tw;
+                for lx in 0..tw {
+                    let si = src_row + lx;
+                    let di = dst_row + lx;
+                    let hw = self.win[si];
+                    self.acc_r[di] += sr[si] * hw;
+                    self.acc_g[di] += sg[si] * hw;
+                    self.acc_b[di] += sb[si] * hw;
+                    self.weights[di] += hw;
+                    self.mask_votes[di] = self.mask_votes[di].max(tile_mask[si]);
+                }
+            }
+            self.cursor += 1;
+            ran += 1;
+        }
+
+        self.cursor < self.tiles.len()
+    }
+
+    pub fn finish(mut self) -> StarRemovalResult {
+        if let Some(early) = self.early_result {
+            return early;
+        }
+        while self.step_tiles(usize::MAX) {}
+
+        let img = self.img.take().expect("image present at finish");
+        let n = img.pixel_count();
+        let mut star_r = Vec::with_capacity(n);
+        let mut star_g = Vec::with_capacity(n);
+        let mut star_b = Vec::with_capacity(n);
+        let mut masked_px = 0_usize;
+
+        for i in 0..n {
+            let inv = 1.0 / self.weights[i].max(1e-12);
+            let sl_r = (self.acc_r[i] * inv).clamp(0.0, img.r[i]);
+            let sl_g = (self.acc_g[i] * inv).clamp(0.0, img.g[i]);
+            let sl_b = (self.acc_b[i] * inv).clamp(0.0, img.b[i]);
+            self.acc_r[i] = sl_r;
+            self.acc_g[i] = sl_g;
+            self.acc_b[i] = sl_b;
+            star_r.push((img.r[i] - sl_r).clamp(0.0, 1.0));
+            star_g.push((img.g[i] - sl_g).clamp(0.0, 1.0));
+            star_b.push((img.b[i] - sl_b).clamp(0.0, 1.0));
+            if self.mask_votes[i] > 0.15 {
+                masked_px += 1;
+            }
+        }
+
+        let starless = AstroImage::from_planes(
+            img.width,
+            img.height,
+            self.acc_r,
+            self.acc_g,
+            self.acc_b,
+            img.color_space,
+            img.metadata.clone(),
+        )
+        .expect("starless dimensions valid");
+        let stars_only = AstroImage::from_planes(
+            img.width,
+            img.height,
+            star_r,
+            star_g,
+            star_b,
+            img.color_space,
+            img.metadata,
+        )
+        .expect("stars_only dimensions valid");
+
+        StarRemovalResult {
+            starless,
+            stars_only,
+            star_pixel_ratio: masked_px as f32 / n.max(1) as f32,
+            tiles_processed: self.cursor,
+        }
+    }
+}
+
 /// Forks the linear image into `starless` and `stars_only = Orig - Starless` across
 /// overlapping `512x512` Hann-feathered tiles so tile boundaries remain invisible.
 pub fn remove_stars(img: &AstroImage, cfg: &StarRemovalConfig) -> StarRemovalResult {
@@ -111,115 +316,9 @@ pub fn remove_stars_with_psf(
     cfg: &StarRemovalConfig,
     measured_fwhm: Option<f32>,
 ) -> StarRemovalResult {
-    let w = img.width as usize;
-    let h = img.height as usize;
-    let n = img.pixel_count();
-
-    if !cfg.enabled || w < 8 || h < 8 {
-        let stars_only = AstroImage::from_planes(
-            img.width,
-            img.height,
-            vec![0.0; n],
-            vec![0.0; n],
-            vec![0.0; n],
-            img.color_space,
-            img.metadata.clone(),
-        )
-        .expect("empty stars_only valid");
-        return StarRemovalResult {
-            starless: img.clone(),
-            stars_only,
-            star_pixel_ratio: 0.0,
-            tiles_processed: 0,
-        };
-    }
-
-    let tile_size = 512_u32;
-    let overlap = cfg.tile_overlap.clamp(16, 128);
-    let tw = tile_size.min(img.width) as usize;
-    let th = tile_size.min(img.height) as usize;
-    let xs = axis_starts(img.width, tw as u32, overlap.min((tw as u32).saturating_sub(1)));
-    let ys = axis_starts(img.height, th as u32, overlap.min((th as u32).saturating_sub(1)));
-
-    let mut acc_r = vec![0.0_f32; n];
-    let mut acc_g = vec![0.0_f32; n];
-    let mut acc_b = vec![0.0_f32; n];
-    let mut weights = vec![0.0_f32; n];
-    let mut mask_votes = vec![0.0_f32; n];
-
-    let win = hann_window_2d(tw, th);
-    let mut tiles_processed = 0_usize;
-
-    for &ty0 in &ys {
-        for &tx0 in &xs {
-            tiles_processed += 1;
-            let (sr, sg, sb, tile_mask) =
-                process_tile(img, tx0 as usize, ty0 as usize, tw, th, cfg, measured_fwhm);
-            for ly in 0..th {
-                let dst_row = (ty0 as usize + ly) * w + tx0 as usize;
-                let src_row = ly * tw;
-                for lx in 0..tw {
-                    let si = src_row + lx;
-                    let di = dst_row + lx;
-                    let hw = win[si];
-                    acc_r[di] += sr[si] * hw;
-                    acc_g[di] += sg[si] * hw;
-                    acc_b[di] += sb[si] * hw;
-                    weights[di] += hw;
-                    mask_votes[di] = mask_votes[di].max(tile_mask[si]);
-                }
-            }
-        }
-    }
-
-    let mut star_r = Vec::with_capacity(n);
-    let mut star_g = Vec::with_capacity(n);
-    let mut star_b = Vec::with_capacity(n);
-    let mut masked_px = 0_usize;
-
-    for i in 0..n {
-        let inv = 1.0 / weights[i].max(1e-12);
-        let sl_r = (acc_r[i] * inv).clamp(0.0, img.r[i]);
-        let sl_g = (acc_g[i] * inv).clamp(0.0, img.g[i]);
-        let sl_b = (acc_b[i] * inv).clamp(0.0, img.b[i]);
-        acc_r[i] = sl_r;
-        acc_g[i] = sl_g;
-        acc_b[i] = sl_b;
-        star_r.push((img.r[i] - sl_r).clamp(0.0, 1.0));
-        star_g.push((img.g[i] - sl_g).clamp(0.0, 1.0));
-        star_b.push((img.b[i] - sl_b).clamp(0.0, 1.0));
-        if mask_votes[i] > 0.15 {
-            masked_px += 1;
-        }
-    }
-
-    let starless = AstroImage::from_planes(
-        img.width,
-        img.height,
-        acc_r,
-        acc_g,
-        acc_b,
-        img.color_space,
-        img.metadata.clone(),
-    )
-    .expect("starless dimensions valid");
-    let stars_only = AstroImage::from_planes(
-        img.width,
-        img.height,
-        star_r,
-        star_g,
-        star_b,
-        img.color_space,
-        img.metadata.clone(),
-    )
-    .expect("stars_only dimensions valid");
-
-    StarRemovalResult {
-        starless,
-        stars_only,
-        star_pixel_ratio: masked_px as f32 / n.max(1) as f32,
-        tiles_processed,
-    }
+    let mut job = IncrementalStarRemoval::start_with_psf(img.clone(), cfg.clone(), measured_fwhm);
+    while job.step_tiles(usize::MAX) {}
+    job.finish()
 }
 
 fn process_tile(
@@ -1129,5 +1228,29 @@ mod tests {
             fil_less > fil_orig * 0.85,
             "filament center eroded: orig={fil_orig:.4} starless={fil_less:.4}"
         );
+    }
+
+    #[test]
+    fn incremental_star_removal_matches_full_run() {
+        let img = crate::sample::generate_sample_target(crate::sample::SampleTarget::RhoOphiuchi, 600, 96);
+        let cfg = StarRemovalConfig {
+            tile_overlap: 48,
+            ..Default::default()
+        };
+        let full = remove_stars(&img, &cfg);
+        let mut inc = IncrementalStarRemoval::start(img, cfg);
+        let mut calls = 0_usize;
+        while inc.step_tiles(1) {
+            calls += 1;
+            let (done, total) = inc.progress();
+            assert!(done < total && total > 1);
+        }
+        assert!(calls >= 1, "expected multi-tile chunking");
+        let chunked = inc.finish();
+        assert_eq!(chunked.starless.r, full.starless.r);
+        assert_eq!(chunked.starless.g, full.starless.g);
+        assert_eq!(chunked.starless.b, full.starless.b);
+        assert_eq!(chunked.stars_only.r, full.stars_only.r);
+        assert_eq!(chunked.tiles_processed, full.tiles_processed);
     }
 }

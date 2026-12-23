@@ -23,6 +23,7 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 .iter()
                 .filter(|s| s.is_processing_stage())
                 .count();
+            let busy = app.is_pipeline_busy();
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("PIPELINE ({enabled_n}/{total_n})"))
@@ -31,22 +32,24 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                         .color(theme.text_secondary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    let off_resp = ui.small_button("Off");
-                    app.ui_probe.record_rect("all_off", off_resp.rect);
-                    if off_resp.clicked() {
-                        action = Some(2);
-                    }
-                    let all_resp = ui.small_button("All");
-                    app.ui_probe.record_rect("all_on", all_resp.rect);
-                    if all_resp.clicked() {
-                        action = Some(1);
-                    }
-                    let solo_resp = ui.small_button("Solo");
-                    app.ui_probe.record_rect("solo", solo_resp.rect);
-                    if solo_resp.clicked() {
-                        action = Some(0);
-                    }
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ui.spacing_mut().item_spacing.x = 3.0;
+                        let off_resp = ui.small_button("Off");
+                        app.ui_probe.record_rect("all_off", off_resp.rect);
+                        if off_resp.clicked() {
+                            action = Some(2);
+                        }
+                        let all_resp = ui.small_button("All");
+                        app.ui_probe.record_rect("all_on", all_resp.rect);
+                        if all_resp.clicked() {
+                            action = Some(1);
+                        }
+                        let solo_resp = ui.small_button("Solo");
+                        app.ui_probe.record_rect("solo", solo_resp.rect);
+                        if solo_resp.clicked() {
+                            action = Some(0);
+                        }
+                    });
                 });
             });
 
@@ -61,7 +64,9 @@ pub fn render_pipeline_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    render_step_list_rows(app, ui, false);
+                    ui.add_enabled_ui(!busy, |ui| {
+                        render_step_list_rows(app, ui, false);
+                    });
                 });
 
             match action {

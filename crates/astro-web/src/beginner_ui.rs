@@ -1,7 +1,7 @@
 //! Beginner Darkroom Mode UI: guided 4-step workflow backed directly by `PipelineParams`
 //! and synced Auto-tuning so switching to Advanced preserves every adjustment losslessly.
 
-use astro_core::{PipelineStep, PresetId, auto_tune_step_with_preset, preset_info};
+use astro_core::{PipelineStep, PresetId, preset_info};
 use egui::{RichText, Stroke, Vec2};
 
 use crate::export::render_export_buttons;
@@ -45,6 +45,8 @@ const BEGINNER_SCENES: [(PresetId, &str, &str); 6] = [
 
 pub fn render_beginner_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
+    let theme = app.theme();
+    let busy = app.is_pipeline_busy();
     egui::Panel::left("beginner_sidebar")
         .resizable(true)
         .default_size(256.0)
@@ -55,14 +57,40 @@ pub fn render_beginner_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             render_mode_segmented_toggle(app, ui, "");
             ui.separator();
 
+            if let Some(job) = &app.pipeline_job {
+                let (_frac, lbl, _elapsed) = job.progress_info();
+                egui::Frame::NONE
+                    .fill(theme.bg_card)
+                    .stroke(Stroke::new(1.0, theme.border_active))
+                    .corner_radius(egui::CornerRadius::same(5))
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new(lbl).small().strong().color(theme.info_amber));
+                        });
+                    });
+                ui.add_space(4.0);
+            } else if app.pending_commit.is_some() {
+                let msg = if ctx.input(|i| i.pointer.any_down()) {
+                    "Release slider to apply…"
+                } else {
+                    "Pending update…"
+                };
+                ui.label(RichText::new(msg).small().color(theme.info_amber));
+                ui.add_space(2.0);
+            }
+
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    render_beginner_scene_section(app, ui);
-                    ui.add_space(8.0);
-                    render_beginner_cleanup_section(app, ui);
-                    ui.add_space(8.0);
-                    render_beginner_sliders(app, ui, false);
+                    ui.add_enabled_ui(!busy, |ui| {
+                        render_beginner_scene_section(app, ui);
+                        ui.add_space(8.0);
+                        render_beginner_cleanup_section(app, ui);
+                        ui.add_space(8.0);
+                        render_beginner_sliders(app, ui, false);
+                    });
                     ui.add_space(8.0);
                     render_beginner_compare_export(app, ui, &ctx);
                 });
@@ -317,11 +345,12 @@ fn render_beginner_cleanup_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) 
     } else if let Some(step) = auto_step {
         app.auto_tune_step_target(step);
     } else if dirty_map {
-        app.refresh_active_stage(false);
+        app.enqueue_or_sync_active_stage(false, 255);
     }
 }
 
 fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobile: bool) {
+    let ctx = ui.ctx().clone();
     let theme = app.theme();
     ui.label(
         RichText::new(if is_mobile {
@@ -337,8 +366,9 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
 
     let mut edited_steps: Vec<PipelineStep> = Vec::new();
     let mut needs_ghs_init = false;
-    let mut user_d_edited = false;
+    let mut user_d: Option<f32> = None;
     let mut user_hp: Option<f32> = None;
+    let mut vib_live_only = false;
 
     // 1. Sky Brightness (GHS Stretch D)
     let orig_sky_d = app.params.ghs.stretch_factor;
@@ -349,11 +379,11 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
         .changed()
         && (sky_d - orig_sky_d).abs() > 1e-4
     {
-        if !app.params.ghs.enabled {
+        if !app.params.ghs.enabled && !app.ghs_initialized {
             needs_ghs_init = true;
         }
         app.params.ghs.stretch_factor = sky_d;
-        user_d_edited = true;
+        user_d = Some(sky_d);
         edited_steps.push(PipelineStep::StretchGhs);
     }
 
@@ -368,7 +398,7 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     app.ui_probe
         .record_rect("beginner_protect_cores", protect_resp.rect);
     if protect_resp.changed() && (protect - orig_protect).abs() > 1e-4 {
-        if !app.params.ghs.enabled {
+        if !app.params.ghs.enabled && !app.ghs_initialized {
             needs_ghs_init = true;
         }
         let hp = (1.0 - protect.min(max_protect)).clamp(min_hp, 1.0);
@@ -418,51 +448,52 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
         edited_steps.push(PipelineStep::StarRecomposition);
     }
 
-    // 6. Color Vibrance (Adaptive Vibrance)
+    // 6. Color Vibrance (Adaptive Vibrance — GPU-live when possible!)
+    let can_live_vib = app.can_live_preview_vibrance();
     let orig_vib = app.params.vibrance.vibrance;
     let mut vib = orig_vib;
-    if ui
+    let vib_resp = ui
         .add(egui::Slider::new(&mut vib, -0.15..=0.85).text("Color Vibrance").fixed_decimals(2))
-        .on_hover_text("Brings out blue reflection dust and hydrogen reds without oversaturating empty sky")
-        .changed()
-        && (vib - orig_vib).abs() > 1e-4
-    {
+        .on_hover_text("Brings out blue reflection dust and hydrogen reds without oversaturating empty sky");
+    if vib_resp.changed() && (vib - orig_vib).abs() > 1e-4 {
         app.params.vibrance.vibrance = vib;
+        if can_live_vib {
+            app.mark_step_edited(PipelineStep::Vibrance);
+            vib_live_only = !vib_resp.drag_stopped() && ctx.input(|i| i.pointer.any_down());
+            if !vib_live_only {
+                edited_steps.push(PipelineStep::Vibrance);
+            }
+        } else {
+            edited_steps.push(PipelineStep::Vibrance);
+        }
+    } else if vib_resp.drag_stopped() && can_live_vib {
+        app.mark_step_edited(PipelineStep::Vibrance);
         edited_steps.push(PipelineStep::Vibrance);
     }
 
-    if needs_ghs_init {
-        let user_d = app.params.ghs.stretch_factor;
-        let guiding = app
-            .active_preset
-            .filter(|&p| p != PresetId::CleanStart);
-        if let Some(dag) = &mut app.proxy_dag {
-            dag.ensure_up_to(&app.params, PipelineStep::Denoise);
-            let dn = dag.stage_output_for_step(PipelineStep::Denoise);
-            let mask = dag.active_pollution_mask(&app.params);
-            let _ = auto_tune_step_with_preset(
-                PipelineStep::StretchGhs,
-                guiding,
-                dn,
-                None,
-                mask,
-                &mut app.params,
-            );
-            if user_d_edited {
-                app.params.ghs.stretch_factor = user_d.max(0.2);
-            }
-            if let Some(hp) = user_hp {
-                let floor = (app.params.ghs.symmetry_point + 0.02).clamp(0.05, 0.99);
-                app.params.ghs.highlight_protection = hp.max(floor);
-            }
-        }
-    }
-
     if !edited_steps.is_empty() {
+        let mut min_step = PipelineStep::FinalAdjustment;
         for s in edited_steps {
+            if s.number() < min_step.number() {
+                min_step = s;
+            }
             app.mark_step_edited(s);
         }
-        app.refresh_active_stage(true);
+        let debounce = if !needs_ghs_init && min_step == PipelineStep::Vibrance && can_live_vib {
+            0.0
+        } else {
+            0.15
+        };
+        app.schedule_debounced_commit_with_ghs_init(
+            min_step,
+            debounce,
+            true,
+            needs_ghs_init,
+            user_d,
+            user_hp,
+        );
+    } else if vib_live_only {
+        ctx.request_repaint();
     }
 }
 
@@ -499,7 +530,10 @@ fn render_beginner_compare_export(
         {
             app.compare.blink_before = !app.compare.blink_before;
         }
-        if ui.button("Reset All").clicked() {
+        if ui
+            .add_enabled(!app.is_pipeline_busy(), egui::Button::new("Reset All"))
+            .clicked()
+        {
             app.restore_original();
         }
     });

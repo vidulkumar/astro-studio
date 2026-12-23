@@ -33,6 +33,7 @@ pub mod vibrance;
 pub use auto_tune::{
     PresetApplyReport, apply_preset_adaptive, auto_tune_all_enabled, auto_tune_step,
     auto_tune_step_with_preset, measure_effective_patch_noise, resync_auto_steps,
+    tune_step_from_cached_dag, upstream_ensure_target,
 };
 pub use background::{
     BackgroundConfig, BackgroundMode, BackgroundResult, BgSample, PollutionMask, SurfaceModel,
@@ -41,11 +42,13 @@ pub use background::{
 pub use chroma_cleanup::{ChromaCleanupConfig, ChromaCleanupResult, apply_chroma_cleanup};
 pub use color_cal::{ColorCalConfig, ColorCalResult, calibrate_colors};
 pub use dag::{
-    DagPipelineCache, PipelineParams, StageMetric, StreamingPipelineExport, process_pipeline,
+    DagPipelineCache, DagStepProgress, PipelineParams, StageMetric, StreamingPipelineExport,
+    process_pipeline,
 };
 pub use debayer::{debayer_bilinear, debayer_bilinear_rows, debayer_superpixel_2x2_rows};
 pub use deconvolution::{
-    DeconvolutionConfig, DeconvolutionResult, deconvolve_rl, deconvolve_rl_with_psf,
+    DeconvolutionConfig, DeconvolutionResult, IncrementalDeconvolution, deconvolve_rl,
+    deconvolve_rl_with_psf,
 };
 pub use denoise::{
     DenoiseConfig, DenoiseEngine, DenoiseResult, denoise_wavelets, denoise_wavelets_with_mask,
@@ -85,8 +88,8 @@ pub use star_recompose::{
     recompose_stars_matched, unscreen_images,
 };
 pub use star_removal::{
-    StarRemovalConfig, StarRemovalEngine, StarRemovalPreview, StarRemovalResult, remove_stars,
-    remove_stars_with_psf,
+    IncrementalStarRemoval, StarRemovalConfig, StarRemovalEngine, StarRemovalPreview,
+    StarRemovalResult, remove_stars, remove_stars_with_psf,
 };
 pub use stats::{
     ChannelStats, ImageStats, compute_stats, median_in_place, strided_mad, strided_median,

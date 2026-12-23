@@ -52,6 +52,298 @@ pub struct DeconvolutionResult {
     pub iterations_run: u32,
 }
 
+/// Multi-frame resumable state machine for TV-regularized Richardson-Lucy deconvolution.
+pub struct IncrementalDeconvolution {
+    img: Option<AstroImage>,
+    lum: Vec<f32>,
+    cfg: DeconvolutionConfig,
+    w: usize,
+    h: usize,
+    sky_med: f32,
+    sky_sigma: f32,
+    sharpness_before: f32,
+    kernel: Vec<f32>,
+    radius: usize,
+    mask: Vec<f32>,
+    orig: Vec<f32>,
+    est: Vec<f32>,
+    conv: Vec<f32>,
+    ratio: Vec<f32>,
+    corr: Vec<f32>,
+    nx: Vec<f32>,
+    ny: Vec<f32>,
+    plane_idx: usize,
+    plane_count: usize,
+    iter_in_plane: u32,
+    iters_per_plane: u32,
+    total_iters: u32,
+    done_iters: u32,
+    luminance_only: bool,
+    finished_planes: Vec<Vec<f32>>,
+    early_result: Option<DeconvolutionResult>,
+}
+
+impl IncrementalDeconvolution {
+    pub fn start(
+        img: AstroImage,
+        cfg: DeconvolutionConfig,
+        measured_fwhm: Option<f32>,
+    ) -> Self {
+        let w = img.width as usize;
+        let h = img.height as usize;
+        let n = img.pixel_count();
+        let lum: Vec<f32> = (0..n)
+            .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
+            .collect();
+
+        let sky_med = strided_median(&lum, 32_768);
+        let sky_sigma = if w >= 8 && h >= 8 {
+            (strided_mad(&detail_scale0(&lum, w, h), 16_384) / 0.890_796).max(1e-6)
+        } else {
+            strided_mad(&lum, 16_384).max(1e-6)
+        };
+
+        let sharpness_before = measure_sharpness(&lum, w, h, sky_med + sky_sigma);
+
+        if !cfg.enabled || cfg.amount <= 1e-4 || cfg.iterations == 0 || w < 8 || h < 8 {
+            let early = DeconvolutionResult {
+                image: img,
+                sharpness_before,
+                sharpness_after: sharpness_before,
+                iterations_run: 0,
+            };
+            return Self {
+                img: None,
+                lum: Vec::new(),
+                cfg,
+                w,
+                h,
+                sky_med,
+                sky_sigma,
+                sharpness_before,
+                kernel: Vec::new(),
+                radius: 0,
+                mask: Vec::new(),
+                orig: Vec::new(),
+                est: Vec::new(),
+                conv: Vec::new(),
+                ratio: Vec::new(),
+                corr: Vec::new(),
+                nx: Vec::new(),
+                ny: Vec::new(),
+                plane_idx: 0,
+                plane_count: 0,
+                iter_in_plane: 0,
+                iters_per_plane: 0,
+                total_iters: 0,
+                done_iters: 0,
+                luminance_only: true,
+                finished_planes: Vec::new(),
+                early_result: Some(early),
+            };
+        }
+
+        let effective_psf_sigma = if cfg.auto_psf {
+            if let Some(fwhm) = measured_fwhm.filter(|&f| f > 0.5) {
+                (fwhm / 2.3548).clamp(0.5, 4.0)
+            } else {
+                let (stars, fwhm, _) = measure_star_psf(&img, 5.5);
+                if stars >= 3 && fwhm > 0.5 {
+                    (fwhm / 2.3548).clamp(0.5, 4.0)
+                } else {
+                    cfg.psf_sigma
+                }
+            }
+        } else {
+            cfg.psf_sigma
+        };
+
+        let (kernel, radius) = build_moffat_2d_kernel(effective_psf_sigma, cfg.moffat_beta);
+        let mask = build_dering_mask(&lum, w, h, sky_med, sky_sigma, cfg.dering_threshold, radius);
+        let iters_per_plane = cfg.iterations.clamp(1, 30);
+        let luminance_only = cfg.luminance_only;
+        let plane_count = if luminance_only { 1 } else { 3 };
+        let orig = if luminance_only {
+            lum.clone()
+        } else {
+            img.r.clone()
+        };
+        let est = orig.clone();
+
+        Self {
+            img: Some(img),
+            lum,
+            cfg,
+            w,
+            h,
+            sky_med,
+            sky_sigma,
+            sharpness_before,
+            kernel,
+            radius,
+            mask,
+            orig,
+            est,
+            conv: vec![0.0_f32; n],
+            ratio: vec![0.0_f32; n],
+            corr: vec![0.0_f32; n],
+            nx: vec![0.0_f32; n],
+            ny: vec![0.0_f32; n],
+            plane_idx: 0,
+            plane_count,
+            iter_in_plane: 0,
+            iters_per_plane,
+            total_iters: iters_per_plane * plane_count as u32,
+            done_iters: 0,
+            luminance_only,
+            finished_planes: Vec::with_capacity(plane_count),
+            early_result: None,
+        }
+    }
+
+    pub fn progress(&self) -> (u32, u32) {
+        (self.done_iters, self.total_iters)
+    }
+
+    /// Runs up to `max_iters` Richardson-Lucy iterations, returning `true` while work remains.
+    pub fn step_iterations(&mut self, max_iters: u32) -> bool {
+        if self.early_result.is_some() || self.plane_idx >= self.plane_count {
+            return false;
+        }
+        let budget = max_iters.max(1);
+        let mut ran = 0_u32;
+        let w = self.w;
+        let h = self.h;
+        let n = self.orig.len();
+        let lambda_tv = self.cfg.regularization.clamp(0.0, 0.9) * 0.08;
+        let eps = (self.sky_sigma * 0.75).max(1e-5);
+        let eps2 = eps * eps;
+        let amount = self.cfg.amount.clamp(0.0, 1.0);
+
+        while ran < budget && self.plane_idx < self.plane_count {
+            convolve_2d(&self.est, &mut self.conv, w, h, &self.kernel, self.radius);
+            for i in 0..n {
+                let raw_ratio = (self.orig[i] / self.conv[i].max(1e-4)).clamp(0.25, 4.0);
+                self.ratio[i] = 1.0 + self.mask[i] * (raw_ratio - 1.0);
+            }
+            convolve_2d(&self.ratio, &mut self.corr, w, h, &self.kernel, self.radius);
+
+            if lambda_tv > 1e-6 {
+                for y in 0..h {
+                    let row = y * w;
+                    let yd = (y + 1).min(h - 1) * w;
+                    for x in 0..w {
+                        let i = row + x;
+                        let xr = (x + 1).min(w - 1);
+                        let gx = self.est[row + xr] - self.est[i];
+                        let gy = self.est[yd + x] - self.est[i];
+                        let inv_norm = 1.0 / (gx * gx + gy * gy + eps2).sqrt();
+                        self.nx[i] = gx * inv_norm;
+                        self.ny[i] = gy * inv_norm;
+                    }
+                }
+                for y in 0..h {
+                    let row = y * w;
+                    for x in 0..w {
+                        let i = row + x;
+                        let dx_n = if x > 0 { self.nx[i] - self.nx[i - 1] } else { self.nx[i] };
+                        let dy_n = if y > 0 { self.ny[i] - self.ny[i - w] } else { self.ny[i] };
+                        let div_u = (dx_n + dy_n).clamp(-4.0, 4.0);
+                        let tv_denom = (1.0 - lambda_tv * div_u).clamp(0.65, 1.45);
+                        let est_rltv = (self.est[i] * self.corr[i] / tv_denom).clamp(0.0, 1.0);
+                        self.est[i] += self.mask[i] * (est_rltv - self.est[i]);
+                    }
+                }
+            } else {
+                for i in 0..n {
+                    let est_next = (self.est[i] * self.corr[i]).clamp(0.0, 1.0);
+                    self.est[i] += self.mask[i] * (est_next - self.est[i]);
+                }
+            }
+
+            self.iter_in_plane += 1;
+            self.done_iters += 1;
+            ran += 1;
+
+            if self.iter_in_plane >= self.iters_per_plane {
+                if amount < 0.999 {
+                    for i in 0..n {
+                        self.est[i] = self.orig[i] + amount * (self.est[i] - self.orig[i]);
+                    }
+                }
+                self.finished_planes.push(std::mem::take(&mut self.est));
+                self.plane_idx += 1;
+                self.iter_in_plane = 0;
+
+                if self.plane_idx < self.plane_count {
+                    let img = self.img.as_ref().expect("image present while running");
+                    self.orig = match self.plane_idx {
+                        1 => img.g.clone(),
+                        _ => img.b.clone(),
+                    };
+                    self.est = self.orig.clone();
+                }
+            }
+        }
+
+        self.plane_idx < self.plane_count
+    }
+
+    pub fn finish(mut self) -> DeconvolutionResult {
+        if let Some(early) = self.early_result {
+            return early;
+        }
+        while self.step_iterations(u32::MAX) {}
+
+        let img = self.img.take().expect("image present at finish");
+        let w = self.w;
+        let h = self.h;
+        let out = if self.luminance_only {
+            let deconv_lum = self
+                .finished_planes
+                .pop()
+                .expect("luminance plane finished");
+            let mut out_img = img;
+            for i in 0..out_img.pixel_count() {
+                let l0 = self.lum[i];
+                if l0 > 1e-6 {
+                    let scale = (deconv_lum[i] / l0).clamp(0.4, 2.2);
+                    out_img.r[i] = (out_img.r[i] * scale).clamp(0.0, 1.0);
+                    out_img.g[i] = (out_img.g[i] * scale).clamp(0.0, 1.0);
+                    out_img.b[i] = (out_img.b[i] * scale).clamp(0.0, 1.0);
+                }
+            }
+            out_img
+        } else {
+            let b_out = self.finished_planes.pop().expect("B plane finished");
+            let g_out = self.finished_planes.pop().expect("G plane finished");
+            let r_out = self.finished_planes.pop().expect("R plane finished");
+            AstroImage::from_planes(
+                img.width,
+                img.height,
+                r_out,
+                g_out,
+                b_out,
+                img.color_space,
+                img.metadata,
+            )
+            .expect("deconvolved dimensions unchanged")
+        };
+
+        let out_lum: Vec<f32> = (0..out.pixel_count())
+            .map(|i| rec709_luma([out.r[i], out.g[i], out.b[i]]))
+            .collect();
+        let sharpness_after = measure_sharpness(&out_lum, w, h, self.sky_med + self.sky_sigma);
+
+        DeconvolutionResult {
+            image: out,
+            sharpness_before: self.sharpness_before,
+            sharpness_after,
+            iterations_run: self.iters_per_plane,
+        }
+    }
+}
+
 /// Applies TV-regularized Richardson-Lucy deconvolution with noise-protected deringing.
 pub fn deconvolve_rl(img: &AstroImage, cfg: &DeconvolutionConfig) -> DeconvolutionResult {
     deconvolve_rl_with_psf(img, cfg, None)
@@ -63,89 +355,9 @@ pub fn deconvolve_rl_with_psf(
     cfg: &DeconvolutionConfig,
     measured_fwhm: Option<f32>,
 ) -> DeconvolutionResult {
-    let w = img.width as usize;
-    let h = img.height as usize;
-    let lum: Vec<f32> = (0..img.pixel_count())
-        .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
-        .collect();
-
-    let sky_med = strided_median(&lum, 32_768);
-    let sky_sigma = if w >= 8 && h >= 8 {
-        (strided_mad(&detail_scale0(&lum, w, h), 16_384) / 0.890_796).max(1e-6)
-    } else {
-        strided_mad(&lum, 16_384).max(1e-6)
-    };
-
-    let sharpness_before = measure_sharpness(&lum, w, h, sky_med + sky_sigma);
-
-    if !cfg.enabled || cfg.amount <= 1e-4 || cfg.iterations == 0 || w < 8 || h < 8 {
-        return DeconvolutionResult {
-            image: img.clone(),
-            sharpness_before,
-            sharpness_after: sharpness_before,
-            iterations_run: 0,
-        };
-    }
-
-    let effective_psf_sigma = if cfg.auto_psf {
-        if let Some(fwhm) = measured_fwhm.filter(|&f| f > 0.5) {
-            (fwhm / 2.3548).clamp(0.5, 4.0)
-        } else {
-            let (stars, fwhm, _) = measure_star_psf(img, 5.5);
-            if stars >= 3 && fwhm > 0.5 {
-                (fwhm / 2.3548).clamp(0.5, 4.0)
-            } else {
-                cfg.psf_sigma
-            }
-        }
-    } else {
-        cfg.psf_sigma
-    };
-
-    let (kernel, radius) = build_moffat_2d_kernel(effective_psf_sigma, cfg.moffat_beta);
-    let mask = build_dering_mask(&lum, w, h, sky_med, sky_sigma, cfg.dering_threshold, radius);
-    let iters = cfg.iterations.clamp(1, 30);
-
-    let out = if cfg.luminance_only {
-        let deconv_lum = rl_plane(&lum, w, h, &kernel, radius, &mask, iters, sky_sigma, cfg);
-        let mut out_img = img.clone();
-        for i in 0..out_img.pixel_count() {
-            let l0 = lum[i];
-            if l0 > 1e-6 {
-                let scale = (deconv_lum[i] / l0).clamp(0.4, 2.2);
-                out_img.r[i] = (out_img.r[i] * scale).clamp(0.0, 1.0);
-                out_img.g[i] = (out_img.g[i] * scale).clamp(0.0, 1.0);
-                out_img.b[i] = (out_img.b[i] * scale).clamp(0.0, 1.0);
-            }
-        }
-        out_img
-    } else {
-        let r_out = rl_plane(&img.r, w, h, &kernel, radius, &mask, iters, sky_sigma, cfg);
-        let g_out = rl_plane(&img.g, w, h, &kernel, radius, &mask, iters, sky_sigma, cfg);
-        let b_out = rl_plane(&img.b, w, h, &kernel, radius, &mask, iters, sky_sigma, cfg);
-        AstroImage::from_planes(
-            img.width,
-            img.height,
-            r_out,
-            g_out,
-            b_out,
-            img.color_space,
-            img.metadata.clone(),
-        )
-        .expect("deconvolved dimensions unchanged")
-    };
-
-    let out_lum: Vec<f32> = (0..out.pixel_count())
-        .map(|i| rec709_luma([out.r[i], out.g[i], out.b[i]]))
-        .collect();
-    let sharpness_after = measure_sharpness(&out_lum, w, h, sky_med + sky_sigma);
-
-    DeconvolutionResult {
-        image: out,
-        sharpness_before,
-        sharpness_after,
-        iterations_run: iters,
-    }
+    let mut job = IncrementalDeconvolution::start(img.clone(), cfg.clone(), measured_fwhm);
+    while job.step_iterations(u32::MAX) {}
+    job.finish()
 }
 
 fn build_moffat_2d_kernel(psf_sigma: f32, beta: f32) -> (Vec<f32>, usize) {
@@ -311,81 +523,6 @@ fn separable_sliding_max(src: &[f32], w: usize, h: usize, radius: usize) -> Vec<
     }
 
     sq_max
-}
-
-#[allow(clippy::too_many_arguments)]
-fn rl_plane(
-    orig: &[f32],
-    w: usize,
-    h: usize,
-    kernel: &[f32],
-    radius: usize,
-    mask: &[f32],
-    iters: u32,
-    sky_sigma: f32,
-    cfg: &DeconvolutionConfig,
-) -> Vec<f32> {
-    let n = orig.len();
-    let mut est = orig.to_vec();
-    let mut conv = vec![0.0_f32; n];
-    let mut ratio = vec![0.0_f32; n];
-    let mut corr = vec![0.0_f32; n];
-    let mut nx = vec![0.0_f32; n];
-    let mut ny = vec![0.0_f32; n];
-
-    let lambda_tv = cfg.regularization.clamp(0.0, 0.9) * 0.08;
-    let eps = (sky_sigma * 0.75).max(1e-5);
-    let eps2 = eps * eps;
-    let amount = cfg.amount.clamp(0.0, 1.0);
-
-    for _ in 0..iters {
-        convolve_2d(&est, &mut conv, w, h, kernel, radius);
-        for i in 0..n {
-            let raw_ratio = (orig[i] / conv[i].max(1e-4)).clamp(0.25, 4.0);
-            ratio[i] = 1.0 + mask[i] * (raw_ratio - 1.0);
-        }
-        convolve_2d(&ratio, &mut corr, w, h, kernel, radius);
-
-        if lambda_tv > 1e-6 {
-            for y in 0..h {
-                let row = y * w;
-                let yd = (y + 1).min(h - 1) * w;
-                for x in 0..w {
-                    let i = row + x;
-                    let xr = (x + 1).min(w - 1);
-                    let gx = est[row + xr] - est[i];
-                    let gy = est[yd + x] - est[i];
-                    let inv_norm = 1.0 / (gx * gx + gy * gy + eps2).sqrt();
-                    nx[i] = gx * inv_norm;
-                    ny[i] = gy * inv_norm;
-                }
-            }
-            for y in 0..h {
-                let row = y * w;
-                for x in 0..w {
-                    let i = row + x;
-                    let dx_n = if x > 0 { nx[i] - nx[i - 1] } else { nx[i] };
-                    let dy_n = if y > 0 { ny[i] - ny[i - w] } else { ny[i] };
-                    let div_u = (dx_n + dy_n).clamp(-4.0, 4.0);
-                    let tv_denom = (1.0 - lambda_tv * div_u).clamp(0.65, 1.45);
-                    let est_rltv = (est[i] * corr[i] / tv_denom).clamp(0.0, 1.0);
-                    est[i] += mask[i] * (est_rltv - est[i]);
-                }
-            }
-        } else {
-            for i in 0..n {
-                let est_next = (est[i] * corr[i]).clamp(0.0, 1.0);
-                est[i] += mask[i] * (est_next - est[i]);
-            }
-        }
-    }
-
-    if amount < 0.999 {
-        for i in 0..n {
-            est[i] = orig[i] + amount * (est[i] - orig[i]);
-        }
-    }
-    est
 }
 
 fn convolve_2d(src: &[f32], dst: &mut [f32], w: usize, h: usize, kernel: &[f32], radius: usize) {
@@ -575,6 +712,35 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn incremental_deconvolution_matches_full_run() {
+        let rho = crate::sample::generate_sample_target(crate::sample::SampleTarget::RhoOphiuchi, 64, 48);
+        for lum_only in [true, false] {
+            let cfg = DeconvolutionConfig {
+                auto_psf: false,
+                psf_sigma: 1.3,
+                iterations: 5,
+                amount: 0.75,
+                luminance_only: lum_only,
+                ..Default::default()
+            };
+            let full = deconvolve_rl_with_psf(&rho, &cfg, None);
+            let mut inc = IncrementalDeconvolution::start(rho.clone(), cfg, None);
+            let mut steps = 0_u32;
+            while inc.step_iterations(2) {
+                steps += 1;
+                let (done, total) = inc.progress();
+                assert!(done <= total && total > 0);
+            }
+            assert!(steps >= 2, "expected chunked iterations for lum_only={lum_only}");
+            let chunked = inc.finish();
+            assert_eq!(chunked.image.r, full.image.r);
+            assert_eq!(chunked.image.g, full.image.g);
+            assert_eq!(chunked.image.b, full.image.b);
+            assert_eq!(chunked.iterations_run, full.iterations_run);
         }
     }
 }
