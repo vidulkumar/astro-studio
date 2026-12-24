@@ -213,7 +213,7 @@ pub fn generate_synthetic_nebula(width: u32, height: u32) -> AstroImage {
         bayer: BayerPattern::None,
         fits_headers: vec![
             ("OBJECT".to_owned(), "Rho Ophiuchi Complex (Sample)".to_owned()),
-            ("INSTRUME".to_owned(), "Astro Studio Synthetic 16-bit".to_owned()),
+            ("INSTRUME".to_owned(), "Astrophoto Studio Synthetic 16-bit".to_owned()),
             ("EXPTIME".to_owned(), "180.0".to_owned()),
         ],
         is_mono_source: false,
@@ -308,7 +308,7 @@ fn generate_orion_m42(width: u32, height: u32) -> AstroImage {
         bayer: BayerPattern::None,
         fits_headers: vec![
             ("OBJECT".to_owned(), "M42 Great Orion Nebula (Sample)".to_owned()),
-            ("INSTRUME".to_owned(), "Astro Studio Synthetic HDR".to_owned()),
+            ("INSTRUME".to_owned(), "Astrophoto Studio Synthetic HDR".to_owned()),
             ("EXPTIME".to_owned(), "240.0".to_owned()),
         ],
         is_mono_source: false,
@@ -391,7 +391,7 @@ fn generate_andromeda_m31(width: u32, height: u32) -> AstroImage {
         bayer: BayerPattern::None,
         fits_headers: vec![
             ("OBJECT".to_owned(), "M31 Andromeda Galaxy (Sample)".to_owned()),
-            ("INSTRUME".to_owned(), "Astro Studio Synthetic Widefield".to_owned()),
+            ("INSTRUME".to_owned(), "Astrophoto Studio Synthetic Widefield".to_owned()),
             ("EXPTIME".to_owned(), "120.0".to_owned()),
         ],
         is_mono_source: false,

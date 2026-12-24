@@ -1,4 +1,4 @@
-//! Regression tests covering all Astro Studio Pipeline Audit findings on realistic
+//! Regression tests covering all Astrophoto Studio Pipeline Audit findings on realistic
 //! faint stacked linear data (sky ≈ 0.004, σ ≈ 0.0006).
 
 use astro_core::background::{BackgroundConfig, SurfaceModel, extract_background};

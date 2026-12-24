@@ -48,7 +48,8 @@ async function main() {
 
   const llms = await fetchCheck("/llms.txt");
   const llmsText = await llms.text();
-  assert(llmsText.includes("# Astro Studio"), "llms.txt missing title");
+  assert(llmsText.includes("# Astrophoto Studio"), "llms.txt missing title");
+  assert(llmsText.includes("Learn astrophotography editing"), "llms.txt missing learning intent");
   assert(llmsText.includes("Not astrology"), "llms.txt missing astrology disambiguation");
   assert(llmsText.includes("Not Astro.build"), "llms.txt missing Astro.build disambiguation");
   assert(llmsText.includes("m51"), "llms.txt missing M51 dataset");
@@ -99,6 +100,10 @@ async function main() {
   const graph = homeLd[0]["@graph"] || [];
   assert(graph.some((n) => n["@type"] === "WebSite"), "homepage JSON-LD missing WebSite");
   assert(graph.some((n) => n["@type"] === "WebApplication"), "homepage JSON-LD missing WebApplication");
+  assert(graph.some((n) => n["@type"] === "FAQPage"), "homepage JSON-LD missing FAQPage");
+  assert(homeHtml.includes("Learn astrophotography editing"), "homepage missing learning heading");
+  assert(homeHtml.includes("Astrophoto Studio"), "homepage missing Astrophoto Studio brand");
+  assert(!homeHtml.includes("<title>Astro Studio"), "homepage still uses old Astro Studio title");
   assert(!homeHtml.includes("aggregateRating"), "unexpected fabricated aggregateRating on /");
   assert(homeHtml.includes("target_credit") && homeHtml.includes("Hubble Heritage"), "homepage missing visible HST credit");
   assert(homeHtml.includes("Right out of a camera or telescope"), "homepage missing static Step 00 copy");
@@ -112,6 +117,9 @@ async function main() {
   assert(lGraph.some((n) => n["@type"] === "BreadcrumbList"), "/learn JSON-LD missing BreadcrumbList");
   const termSet = lGraph.find((n) => n["@type"] === "DefinedTermSet");
   assert(termSet && Array.isArray(termSet.hasDefinedTerm) && termSet.hasDefinedTerm.length === 12, "/learn JSON-LD expected 12 DefinedTerm entries");
+  assert(lGraph.some((n) => n["@type"] === "LearningResource"), "/learn JSON-LD missing LearningResource");
+  assert(lGraph.some((n) => n["@type"] === "FAQPage"), "/learn JSON-LD missing FAQPage");
+  assert(learnHtml.includes("Learn astrophotography editing"), "/learn missing learning heading");
   assert(learnHtml.includes("<search class=\"glossary-toolbar\""), "/learn missing <search> landmark");
 
   console.log("ALL SEO, LLM, AND REAL SAMPLE DISCOVERY CHECKS PASSED");

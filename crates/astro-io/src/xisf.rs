@@ -149,7 +149,7 @@ pub fn encode_xisf_f32(image: &AstroImage) -> Vec<u8> {
          <xisf version=\"1.0\" xmlns=\"http://www.pixinsight.com/xisf\">\n\
          <Image geometry=\"{}:{}:{channels}\" sampleFormat=\"Float32\" bounds=\"0:1\" \
          colorSpace=\"{color_space}\" location=\"attachment:{ATTACHMENT_ALIGN}:{data_len}\">\n\
-         <FITSKeyword name=\"SWCREATE\" value=\"'Astro Studio'\" comment=\"\"/>\n\
+         <FITSKeyword name=\"SWCREATE\" value=\"'Astrophoto Studio'\" comment=\"\"/>\n\
          </Image>\n</xisf>",
         image.width, image.height
     );

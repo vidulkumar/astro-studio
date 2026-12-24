@@ -1,6 +1,6 @@
 # Home Page Overrides — `web/index.html`
 
-> **PROJECT:** Astro Studio
+> **PROJECT:** Astrophoto Studio
 > **Page Type:** Ultra-Lean Cinema Darkroom Showcase (Option B)
 > **Overrides:** `design-system/astro-studio/MASTER.md`
 

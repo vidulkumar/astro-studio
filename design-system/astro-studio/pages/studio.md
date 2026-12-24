@@ -1,6 +1,6 @@
 # Studio Page Overrides — `web/studio.html` & `crates/astro-web/src/theme.rs`
 
-> **PROJECT:** Astro Studio
+> **PROJECT:** Astrophoto Studio
 > **Page Type:** Full-Viewport Darkroom Workspace & WASM Loading Shell
 > **Overrides:** `design-system/astro-studio/MASTER.md`
 
@@ -10,7 +10,7 @@
 
 - **Synced 3-Way Theme Bootstrap:** Inline `<head>` script reads `astro_studio_theme_v1` from `localStorage` and sets `document.documentElement.dataset.theme` (`neutral` default, `copper`, `night`) and `meta[name="theme-color"]` (`#080809` / `#090909` / `#0c0405`) before first paint so `#loading_overlay` matches `egui` seamlessly.
 - **Neutral Default Parity:** Default CSS tokens match `ThemePreset::HighContrastSlate` (`#080809` bg, `#131417` panel, `#26282e` border, `#f4f4f5` primary bar, `#ffb36b` optical spinner/focus accent). Night Vision Red applies a monochrome-red filter to `#load_preview_img`.
-- **Top Shell Chrome:** `44px` `.shell-top` with `← Home` (`/`) and `Guides` (`/learn`) links on the left and mono `ASTRO STUDIO` label on the right; `min-height: 44px` tap targets on mobile (`<= 680px`).
+- **Top Shell Chrome:** `44px` `.shell-top` with `← Home` (`/`) and `Guides` (`/learn`) links on the left and mono `ASTROPHOTO STUDIO` label on the right; `min-height: 44px` tap targets on mobile (`<= 680px`).
 - **Accessible Loading Feedback:**
   - `.load-track` carries `role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="8"`, updated dynamically in `window.__astroSetLoadStage`.
   - `#load_status` carries `role="status" aria-live="polite"`.

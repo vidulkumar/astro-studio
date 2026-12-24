@@ -1,6 +1,6 @@
-# Astro Studio — 5-Phase Master Architecture & Implementation Plan
+# Astrophoto Studio — 5-Phase Master Architecture & Implementation Plan
 
-Astro Studio is a high-dynamic-range, non-destructive astrophotography processing studio built in Rust as a unified **Cargo Workspace**. The exact same codebase compiles both to a **zero-install WebAssembly (WASM) + WebGPU/WebGL2 web application** and a **native desktop binary** for 60MP+ cameras.
+Astrophoto Studio is a high-dynamic-range, non-destructive astrophotography processing studio built in Rust as a unified **Cargo Workspace**. The exact same codebase compiles both to a **zero-install WebAssembly (WASM) + WebGPU/WebGL2 web application** and a **native desktop binary** for 60MP+ cameras.
 
 ---
 

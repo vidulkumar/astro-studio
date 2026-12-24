@@ -1,4 +1,6 @@
-# Astro Studio
+# Astrophoto Studio — Learn Astrophotography Editing & Edit Deep-Sky Photos Free in Your Browser
+
+> **Learn astrophotography editing and astrophotography concepts, then practise free in your browser.** Plain-English tutorials, a searchable concepts glossary, troubleshooting guides and free Hubble practice files at [astro.orosant.com/learn](https://astro.orosant.com/learn) — every lesson links into the editor. Formerly called Astro Studio.
 
 **Live Web App:** [https://astro.orosant.com](https://astro.orosant.com)  
 **GitHub Repository:** [https://github.com/vidulkumar/astro-studio](https://github.com/vidulkumar/astro-studio)

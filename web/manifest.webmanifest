@@ -1,8 +1,8 @@
 {
   "id": "/studio",
-  "name": "Astro Studio — Astrophotography Darkroom",
-  "short_name": "Astro Studio",
-  "description": "Local browser astrophotography raw image processing darkroom for FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG with 32-bit float precision and zero uploads.",
+  "name": "Astrophoto Studio — Astrophotography Darkroom",
+  "short_name": "Astrophoto Studio",
+  "description": "Learn astrophotography editing and edit deep-sky photos free in your browser. FITS, XISF, DNG, camera RAW, TIFF, PNG and JPEG editor with tutorials, glossary and zero uploads.",
   "start_url": "/studio?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -45,8 +45,8 @@
       "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Beginner Guide",
-      "short_name": "Guide",
+      "name": "Learn Astrophotography Editing",
+      "short_name": "Learn",
       "url": "/learn",
       "icons": [{ "src": "/assets/icons/icon-192.png", "sizes": "192x192" }]
     }

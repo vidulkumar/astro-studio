@@ -1,13 +1,13 @@
-# Astro Studio
+# Astrophoto Studio
 
-> Astro Studio is a free, open-source, client-side web application for processing deep-sky astrophotography raw images directly in the browser using Rust/WebAssembly and WebGPU/WebGL2, with 32-bit planar floating-point precision and zero uploads.
+> Learn astrophotography editing and astrophotography concepts, then edit deep-sky photos free in your browser. Astrophoto Studio (formerly Astro Studio) is a free, open-source, client-side web application for learning and processing deep-sky astrophotography raw images directly in the browser using Rust/WebAssembly and WebGPU/WebGL2, with 32-bit planar floating-point precision and zero uploads. Start learning at https://astro.orosant.com/learn
 
 Canonical URL: https://astro.orosant.com/
 Source repository: https://github.com/vidulkumar/astro-studio
 License: MIT OR Apache-2.0
 Current version: 0.8.0
 
-## What Astro Studio Does
+## What Astrophoto Studio Does
 
 - Processes single exposures and pre-stacked linear deep-sky master frames locally in your browser (all pixels remain on the user's device; nothing is uploaded to a server).
 - Supports FITS / FITS.GZ, XISF (UInt8/16/32 and Float32/64 with zlib/lz4), Camera RAW (DNG, CR2, NEF, ARW, ORF, RW2, RAF, PEF), TIFF (8/16/32-bit integer and 16/32/64-bit float), PNG, JPEG, and WebP.
@@ -15,11 +15,11 @@ Current version: 0.8.0
 - Exports 16-bit TIFF, 16-bit PNG, 32-bit Float XISF, and 8-bit 95% JPEG.
 - Ships as an installable offline-capable Progressive Web App (PWA) with Neutral, Copper, and Night Vision Red themes.
 
-## What Astro Studio Is NOT
+## What Astrophoto Studio Is NOT
 
-- **Not astrology**: Astro Studio has nothing to do with horoscopes, zodiac signs, or birth charts.
+- **Not astrology**: Astrophoto Studio has nothing to do with horoscopes, zodiac signs, or birth charts.
 - **Not Astro.build**: Unrelated to the Astro web framework, Astro JS, or Astro DB.
-- **Not a multi-frame stacker (yet)**: Step 02 (Calibration & Stacking) is planned and not currently implemented. Use Siril, DeepSkyStacker, or ASTAP to calibrate and stack sub-exposures into a linear master frame first, then process the master in Astro Studio.
+- **Not a multi-frame stacker (yet)**: Step 02 (Calibration & Stacking) is planned and not currently implemented. Use Siril, DeepSkyStacker, or ASTAP to calibrate and stack sub-exposures into a linear master frame first, then process the master in Astrophoto Studio.
 - **Not capture, guiding, or mount control software**: Does not control telescopes, cameras, or autoguiders (pair with N.I.N.A. or PHD2).
 - **Not a plate solver or planetarium**: Does not solve star coordinates or draw sky maps (pair with ASTAP, Astrometry.net, or Stellarium).
 - **Not a planetary video stacker**: Does not stack `.ser` or `.avi` lucky-imaging planetary videos.
@@ -35,7 +35,7 @@ Current version: 0.8.0
 
 ## Built-In Real Observatory Sample Datasets
 
-All showcase images and `/studio` sample files are genuine Public Domain linear science datasets from NASA/STScI MAST processed locally by Astro Studio's own Rust pipeline:
+All showcase images and `/studio` sample files are genuine Public Domain linear science datasets from NASA/STScI MAST processed locally by Astrophoto Studio's own Rust pipeline:
 
 - **Whirlpool Galaxy (M51 / NGC 5194)** (`?target=m51`): HST ACS/WFC (`F435W`, `F555W`, `F814W`, `F658N`), NASA/ESA Hubble Heritage Team (Beckwith/Mutchler 2005). Source: https://archive.stsci.edu/pub/hlsp/m51/version1/
 - **Veil Nebula (NGC 6960)** (`?target=veil`): HST WFC3/UVIS Dual-Band HOO (`F657N`, `F502N`), NASA/ESA Hubble Heritage Team (Levay/Mack 2015). Source: https://archive.stsci.edu/pub/hlsp/heritage/veil/

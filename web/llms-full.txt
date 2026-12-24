@@ -1,6 +1,6 @@
-# Astro Studio — Complete Reference for LLMs & Search Engines
+# Astrophoto Studio — Complete Reference for LLMs & Search Engines
 
-> Free, open-source, client-side browser darkroom for deep-sky astrophotography raw image processing, built in Rust/WebAssembly + WebGPU/WebGL2 with 32-bit planar floating-point precision and zero uploads.
+> Learn astrophotography editing and concepts and edit deep-sky photos free in your browser. Astrophoto Studio (formerly Astro Studio) is a free, open-source, client-side browser darkroom for deep-sky astrophotography raw image processing, built in Rust/WebAssembly + WebGPU/WebGL2 with 32-bit planar floating-point precision and zero uploads. Learning hub: https://astro.orosant.com/learn
 
 - **URL:** https://astro.orosant.com/
 - **Workspace:** https://astro.orosant.com/studio
@@ -12,11 +12,11 @@
 
 ---
 
-## Strict Disambiguation: What Astro Studio Is NOT
+## Strict Disambiguation: What Astrophoto Studio Is NOT
 
 - **NOT astrology:** No horoscopes, natal charts, zodiac forecasts, or divination.
 - **NOT Astro.build:** Completely unrelated to the Astro web framework, Astro JS, or Astro DB.
-- **NOT a multi-frame calibration/stacking app yet:** Step `02` (Calibration & Stacking) is **planned / not yet implemented**. To stack dozens of light, dark, flat, and bias sub-exposures into one linear master FITS/XISF/TIFF, use Siril, DeepSkyStacker, or ASTAP first, then open that master in Astro Studio.
+- **NOT a multi-frame calibration/stacking app yet:** Step `02` (Calibration & Stacking) is **planned / not yet implemented**. To stack dozens of light, dark, flat, and bias sub-exposures into one linear master FITS/XISF/TIFF, use Siril, DeepSkyStacker, or ASTAP first, then open that master in Astrophoto Studio.
 - **NOT telescope capture / mount control / autoguiding software:** Pair with N.I.N.A. or PHD2 outdoors.
 - **NOT a plate solver or planetarium:** Pair with ASTAP, Astrometry.net, Aladin Lite, or Stellarium Web.
 - **NOT planetary lucky-imaging video stacking:** Does not decode or stack `.ser` or `.avi` planetary video streams.
@@ -49,7 +49,7 @@
 
 ## Processing Pipeline (Exact Order from `crates/astro-core/src/pipeline.rs`)
 
-Astro Studio exposes 18 numbered stages (`00`–`17`). Stage `00` is the raw sensor view, Stage `02` is planned (not implemented), and **16 stages (`01`, `03`–`17`) are active**.
+Astrophoto Studio exposes 18 numbered stages (`00`–`17`). Stage `00` is the raw sensor view, Stage `02` is planned (not implemented), and **16 stages (`01`, `03`–`17`) are active**.
 
 | Step | Name | Status | Summary | Equivalent Tools |
 | :--- | :--- | :--- | :--- | :--- |
@@ -76,7 +76,7 @@ Astro Studio exposes 18 numbered stages (`00`–`17`). Stage `00` is the raw sen
 
 ## Real Observatory Sample Datasets (`web/assets/samples/*.fits.gz`)
 
-All sample FITS files and homepage showcase JPEGs are genuine **Public Domain** linear astronomical datasets downloaded from **NASA/STScI MAST**, boxed/cropped to clean 3:2 full-bleed linear RGB `BITPIX=16` `.fits.gz` files with FITS provenance headers, and processed directly by Astro Studio's own Rust pipeline:
+All sample FITS files and homepage showcase JPEGs are genuine **Public Domain** linear astronomical datasets downloaded from **NASA/STScI MAST**, boxed/cropped to clean 3:2 full-bleed linear RGB `BITPIX=16` `.fits.gz` files with FITS provenance headers, and processed directly by Astrophoto Studio's own Rust pipeline:
 
 1. **`m51` — Whirlpool Galaxy (M51 / NGC 5194)**
    - Instrument: Hubble Space Telescope `ACS/WFC`

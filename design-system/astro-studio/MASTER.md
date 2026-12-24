@@ -1,4 +1,4 @@
-# Design System Master File — Astro Studio
+# Design System Master File — Astrophoto Studio
 
 > **LOGIC:** When building or restyling a specific page, first check `design-system/astro-studio/pages/[page-name].md`.
 > If that file exists, its rules **override** this Master file.
@@ -6,7 +6,7 @@
 
 ---
 
-**Project:** Astro Studio
+**Project:** Astrophoto Studio
 **Updated:** 2026-12-22
 **Category:** Photo Editor & Filters / Digital Astrophotography Darkroom
 **Architecture:** Vanilla CSS (`web/landing.css`) + Rust/WASM `egui` (`crates/astro-web/src/theme.rs`) — zero external CDN dependencies, offline/COEP-safe PWA.

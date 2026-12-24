@@ -6,27 +6,29 @@
     <meta name="theme-color" content="#080809" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Astro Studio" />
-    <title>Astro Studio — Browser Deep-Sky Astrophotography Raw Image Processor</title>
+    <meta name="apple-mobile-web-app-title" content="Astrophoto Studio" />
+    <title>Learn Astrophotography Editing Online | Astrophoto Studio — Free Browser Editor &amp; Tutorials</title>
     <meta
       name="description"
-      content="Process single exposures and pre-stacked linear FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG astrophotography locally in your browser with Rust/WASM, WebGPU, 32-bit float precision, and zero uploads."
+      content="Learn astrophotography editing and astrophotography concepts free in your browser. Edit FITS, XISF, DNG and camera RAW deep-sky photos with guided tutorials, a beginner editor, glossary and practice files — no install, no uploads."
     />
+    <meta name="keywords" content="learn astrophotography editing, astrophotography editing for beginners, how to edit astrophotography, astrophotography editing tutorial, astrophotography concepts, astrophotography glossary, deep sky image processing guide, free astrophotography editor online, edit FITS files online, astrophotography photo editor" />
+    <meta name="author" content="Astrophoto Studio" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <link rel="canonical" href="https://astro.orosant.com/" />
     <link rel="alternate" type="text/plain" title="LLMs summary" href="/llms.txt" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Astro Studio" />
-    <meta property="og:title" content="Astro Studio — Browser Deep-Sky Astrophotography Darkroom" />
-    <meta property="og:description" content="Client-side deep-sky astrophotography raw image processing in Rust/WASM and WebGPU/WebGL2. Zero uploads, 32-bit planar float, and real NASA/ESA Hubble Heritage FITS samples." />
+    <meta property="og:site_name" content="Astrophoto Studio" />
+    <meta property="og:title" content="Learn Astrophotography Editing Online — Astrophoto Studio" />
+    <meta property="og:description" content="Free astrophotography editing tutorials and a browser editor for beginners. Learn stretching, background extraction, star removal and colour concepts while editing real Hubble FITS files — zero uploads." />
     <meta property="og:url" content="https://astro.orosant.com/" />
     <meta property="og:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Whirlpool Galaxy (M51) HST ACS data processed locally in Astro Studio" />
+    <meta property="og:image:alt" content="Whirlpool Galaxy (M51) HST ACS data processed locally in Astrophoto Studio" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Astro Studio — Browser Deep-Sky Astrophotography Darkroom" />
-    <meta name="twitter:description" content="Stretch linear FITS, XISF, DNG, camera RAW, and TIFF deep-sky images locally in your browser with zero uploads." />
+    <meta name="twitter:title" content="Learn Astrophotography Editing Online — Astrophoto Studio" />
+    <meta name="twitter:description" content="Learn how to edit astrophotography step by step and practise free in your browser on FITS, RAW and deep-sky photos. No install, no uploads." />
     <meta name="twitter:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
     <script type="application/ld+json">
       {
@@ -36,13 +38,15 @@
             "@type": "WebSite",
             "@id": "https://astro.orosant.com/#website",
             "url": "https://astro.orosant.com/",
-            "name": "Astro Studio",
-            "description": "Free, open-source browser darkroom for deep-sky astrophotography raw image processing with zero uploads."
+            "name": "Astrophoto Studio",
+            "alternateName": "Astro Studio",
+            "description": "Learn astrophotography editing and concepts with a free, open-source browser editor for deep-sky astrophotography. Guided tutorials, glossary and practice files with zero uploads."
           },
           {
             "@type": "WebApplication",
             "@id": "https://astro.orosant.com/#app",
-            "name": "Astro Studio",
+            "name": "Astrophoto Studio",
+            "alternateName": "Astro Studio",
             "url": "https://astro.orosant.com/studio",
             "isPartOf": { "@id": "https://astro.orosant.com/#website" },
             "description": "Client-side deep-sky astrophotography raw image processing darkroom built in Rust/WASM and WebGPU/WebGL2 with 32-bit planar floating-point precision and zero uploads. Processes single exposures and pre-stacked linear masters; Step 02 multi-frame stacking is planned.",
@@ -63,7 +67,19 @@
               "Regularized Richardson-Lucy deconvolution before star separation",
               "Generalized Hyperbolic Stretch (GHS), CIELAB chroma wavelet cleanup, CLAHE local contrast, SCNR, and spline curves",
               "16-bit TIFF, 16-bit PNG, 32-bit float XISF, and 95% JPEG export",
-              "Offline-capable PWA with Neutral, Copper, and Night Vision Red themes"
+              "Offline-capable PWA with Neutral, Copper, and Night Vision Red themes",
+              "Learn astrophotography editing for beginners with step-by-step tutorials",
+              "Astrophotography concepts and glossary: linear data, stretching, background extraction, star removal"
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://astro.orosant.com/#faq",
+            "mainEntity": [
+              { "@type": "Question", "name": "How do I learn astrophotography editing as a beginner?", "acceptedAnswer": { "@type": "Answer", "text": "Start with the 4 core rules on the Astrophoto Studio learning hub, open a free Hubble practice file in Beginner Mode, and follow one target recipe step by step. Every concept links straight to the tool that uses it." } },
+              { "@type": "Question", "name": "How do I edit astrophotography photos online for free?", "acceptedAnswer": { "@type": "Answer", "text": "Open Astrophoto Studio in your browser, load a FITS, XISF, DNG, RAW, TIFF, PNG or JPEG file, and edit it locally. There is nothing to install, no account, and your photos are never uploaded." } },
+              { "@type": "Question", "name": "What are the key astrophotography concepts to learn first?", "acceptedAnswer": { "@type": "Answer", "text": "Linear vs non-linear data, screen stretching (STF and GHS), background extraction for light pollution, colour calibration, star removal and noise reduction." } },
+              { "@type": "Question", "name": "Why does my astrophotography photo look almost black?", "acceptedAnswer": { "@type": "Answer", "text": "That is normal. Cameras record faint starlight linearly, so the file looks dark until you stretch it. Use Auto-STF to preview safely, then stretch only after cleaning gradients and colour while linear." } }
             ]
           }
         ]
@@ -101,7 +117,7 @@
             <path class="brand-mark-accent" d="M18 10 A8 8 0 0 1 10 18" stroke-width="1.75" stroke-linecap="round" />
             <circle class="brand-mark-dot" cx="10" cy="10" r="2" />
           </svg>
-          <span>Astro Studio</span>
+          <span>Astrophoto Studio</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary navigation">
@@ -170,9 +186,9 @@
           <div class="hero-top">
             <div class="hero-copy">
               <div class="section-kicker">32-bit planar float &bull; WebGPU local &bull; Zero uploads</div>
-              <h1>A quiet darkroom for <em>faint starlight</em>.</h1>
+              <h1>Learn astrophotography editing, <em>right in your browser</em>.</h1>
               <p class="lead">
-                Stretch linear FITS, XISF, DNG, and camera RAW files locally right in your browser—with color-neutral chrome and synced Night Vision Red for field use.
+                A free astrophotography editor and learning studio for beginners: follow plain-English tutorials, master core concepts like linear data, stretching and background extraction, then edit FITS, XISF, DNG and camera RAW files locally — no install and zero uploads.
               </p>
             </div>
 
@@ -246,7 +262,7 @@
                   id="wipe_after_img"
                   class="wipe-img"
                   src="/assets/samples/m51_final.jpg"
-                  alt="Whirlpool Galaxy (M51) HST ACS data processed through Astro Studio"
+                  alt="Whirlpool Galaxy (M51) HST ACS data processed through Astrophoto Studio"
                   width="960"
                   height="640"
                   fetchpriority="high"
@@ -357,7 +373,7 @@
             </div>
           </div>
           <p class="scope-note">
-            Scope: Astro Studio processes single exposures and pre-stacked linear master frames locally in your browser (deep-sky astrophotography only &mdash; unrelated to astrology or Astro.build). Step 02 multi-frame stacking is planned; pair with Siril, DeepSkyStacker, or ASTAP to stack sub-exposures first, and convert Canon CR3 to DNG with <code>dnglab</code> before opening.
+            Scope: Astrophoto Studio is a deep-sky astrophotography editing and learning tool only &mdash; not astrology, horoscopes or the Astro web framework. It processes single exposures and pre-stacked linear master frames locally in your browser. Step 02 multi-frame stacking is planned; pair with Siril, DeepSkyStacker, or ASTAP to stack sub-exposures first, and convert Canon CR3 to DNG with <code>dnglab</code> before opening.
           </p>
         </div>
       </section>
@@ -528,7 +544,7 @@
                 <thead>
                   <tr>
                     <th>Step</th>
-                    <th>Astro Studio</th>
+                    <th>Astrophoto Studio</th>
                     <th>PixInsight</th>
                     <th>Siril</th>
                     <th>Further Reading</th>
@@ -600,6 +616,54 @@
         </div>
       </section>
 
+      <!-- Learn astrophotography editing & concepts -->
+      <section class="band" id="learn-editing">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">Start learning</div>
+            <h2>Learn astrophotography editing step by step</h2>
+            <p>New to editing night-sky photos? Learn the concepts first, then practise each one on real telescope data inside the editor. No experience or paid software needed.</p>
+          </div>
+          <div class="rules-grid">
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">TUTORIALS</span>
+              <strong><a href="/learn">Astrophotography editing tutorials for beginners</a></strong>
+              <p>Plain-English guides to stretching, removing light-pollution gradients, balancing colour, removing stars and finishing a deep-sky photo.</p>
+            </div>
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">CONCEPTS</span>
+              <strong><a href="/learn#glossary">Astrophotography concepts &amp; glossary</a></strong>
+              <p>What linear vs non-linear data, STF, debayering, deconvolution, GHS stretching and SCNR actually mean — in simple language.</p>
+            </div>
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">PRACTISE</span>
+              <strong><a href="/learn#datasets">Free practice files &amp; Hubble data</a></strong>
+              <p>Download free FITS and RAW practice datasets, open them in Beginner Mode, and follow the recipe for your target and sky.</p>
+            </div>
+            <div class="rule-item">
+              <span class="mono-tag" style="color:var(--accent)">TROUBLESHOOT</span>
+              <strong><a href="/learn#troubleshoot">Fix common astrophotography problems</a></strong>
+              <p>Green casts, orange gradients, vignetting, grainy skies, blown-out cores and bloated stars — diagnosed with a fix in the editor.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band band-alt" id="faq">
+        <div class="wrap section">
+          <div class="section-head">
+            <div class="section-kicker">FAQ</div>
+            <h2>Astrophotography editing questions, answered</h2>
+          </div>
+          <div class="rules-grid">
+            <div class="rule-item"><strong>How do I learn astrophotography editing as a beginner?</strong><p>Start with the 4 core rules on our <a href="/learn">learning hub</a>, open a free Hubble practice file in Beginner Mode, and follow one target recipe step by step. Every concept links straight to the tool that uses it.</p></div>
+            <div class="rule-item"><strong>How do I edit astrophotography photos online for free?</strong><p>Open Astrophoto Studio in your browser, load a FITS, XISF, DNG, RAW, TIFF, PNG or JPEG file, and edit it locally. There is nothing to install, no account, and your photos are never uploaded.</p></div>
+            <div class="rule-item"><strong>What are the key astrophotography concepts to learn first?</strong><p>Linear vs non-linear data, screen stretching (STF/GHS), background extraction for light pollution, colour calibration, star removal and noise reduction. Our <a href="/learn#glossary">glossary</a> explains each one in plain English.</p></div>
+            <div class="rule-item"><strong>Why does my astrophotography photo look almost black?</strong><p>That is normal. Cameras record faint starlight linearly, so the file looks dark until you stretch it. Use Auto-STF to preview safely, then stretch permanently only after cleaning gradients and colour while linear.</p></div>
+          </div>
+        </div>
+      </section>
+
       <!-- 5. Reference Hub Pointer Bar & Final CTA -->
       <section class="band">
         <div class="wrap section-tight">
@@ -650,7 +714,7 @@
 
     <footer class="site-footer">
       <div class="footer-inner">
-        <span><span class="footer-brand">Astro Studio</span> &bull; Private 32-bit astrophotography darkroom</span>
+        <span><span class="footer-brand">Astrophoto Studio</span> &bull; Private 32-bit astrophotography darkroom</span>
         <div class="footer-links">
           <a href="/learn">Learn &amp; Reference</a>
           <a href="/learn#datasets">Practice Files</a>
@@ -662,7 +726,7 @@
     <div class="install-modal" id="install_modal" hidden role="dialog" aria-modal="true" aria-labelledby="install_modal_title">
       <div class="install-modal-card">
         <div class="install-modal-head">
-          <h3 id="install_modal_title">Install Astro Studio as an App</h3>
+          <h3 id="install_modal_title">Install Astrophoto Studio as an App</h3>
           <button class="btn btn-ghost btn-sm" id="install_modal_close" type="button">Close &times;</button>
         </div>
         <ol class="install-steps">

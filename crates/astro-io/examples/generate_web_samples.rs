@@ -1,7 +1,7 @@
 //! Generates the web showcase sample JPEGs (`960x640`) across all 3 real Public Domain
 //! NASA/ESA Hubble Heritage targets (`m51`, `veil`, `m16`), the 00–17 stage progression
 //! strip (`480x320`) from `veil.fits.gz`, and the `1200x630` Open Graph image (`og-preview.jpg`)
-//! from `m51.fits.gz` — all processed directly through Astro Studio's own Rust pipeline.
+//! from `m51.fits.gz` — all processed directly through Astrophoto Studio's own Rust pipeline.
 
 use std::path::{Path, PathBuf};
 
@@ -168,7 +168,7 @@ fn main() {
         write_jpg(&out_root.join(format!("{slug}_final.jpg")), final_img, 90);
 
         if slug == "m51" {
-            // Render Open Graph preview directly from full 1200x800 M51 FITS.GZ processed by Astro Studio.
+            // Render Open Graph preview directly from full 1200x800 M51 FITS.GZ processed by Astrophoto Studio.
             let mut og_dag = DagPipelineCache::new(full_raw.clone(), 2);
             let (og_params, _) = apply_preset_adaptive(&mut og_dag, preset, true);
             og_dag.ensure_up_to(&og_params, PipelineStep::FinalAdjustment);

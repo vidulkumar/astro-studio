@@ -1,6 +1,6 @@
 # Learn Page Overrides — `web/learn.html`
 
-> **PROJECT:** Astro Studio
+> **PROJECT:** Astrophoto Studio
 > **Page Type:** Learning & Reference Hub (Option B, 0 WASM)
 > **Overrides:** `design-system/astro-studio/MASTER.md`
 

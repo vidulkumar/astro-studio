@@ -426,7 +426,7 @@ pub fn encode_fits_u16(image: &AstroImage) -> Vec<u8> {
     push_fits_card(&mut out, "BSCALE  =                  1.0 / Physical scale");
     push_fits_card(&mut out, "BZERO   =              32768.0 / Unsigned 16-bit offset");
     push_fits_card(&mut out, "ROWORDER= 'TOP-DOWN'           / Top-to-bottom row order");
-    push_fits_card(&mut out, "CREATOR = 'Astro Studio 0.1'   / Astro Studio FITS writer");
+    push_fits_card(&mut out, "CREATOR = 'Astrophoto Studio 0.1'   / Astrophoto Studio FITS writer");
     const ALLOWED_KEYS: &[&str] = &[
         "OBJECT", "TELESCOP", "INSTRUME", "FILTER", "ORIGIN", "CREDIT", "LICENSE", "RA", "DEC",
         "EXPTIME",

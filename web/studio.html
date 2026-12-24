@@ -9,26 +9,28 @@
     <meta name="theme-color" content="#080809" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Astro Studio" />
-    <title>Astro Studio — Browser Deep-Sky Astrophotography Darkroom</title>
+    <meta name="apple-mobile-web-app-title" content="Astrophoto Studio" />
+    <title>Edit Astrophotography Online Free | Astrophoto Studio — FITS, RAW &amp; Deep-Sky Editor</title>
     <meta
       name="description"
-      content="Interactive client-side deep-sky astrophotography raw image processor running locally in your browser with Rust/WASM and WebGPU/WebGL2. Open FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG with zero uploads."
+      content="Edit astrophotography online free in your browser: open FITS, XISF, DNG, camera RAW, TIFF, PNG and JPEG deep-sky photos, learn each editing step as you go, with zero uploads and no install."
     />
+    <meta name="keywords" content="edit astrophotography online, free astrophotography editor, astrophotography photo editor online, edit FITS files online, deep sky image editor, astrophotography editing for beginners" />
+    <meta name="author" content="Astrophoto Studio" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <link rel="canonical" href="https://astro.orosant.com/studio" />
     <link rel="alternate" type="text/plain" title="LLMs summary" href="/llms.txt" />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Astro Studio" />
-    <meta property="og:title" content="Astro Studio — Interactive Darkroom Workspace" />
+    <meta property="og:site_name" content="Astrophoto Studio" />
+    <meta property="og:title" content="Edit Astrophotography Online Free — Astrophoto Studio Editor" />
     <meta property="og:description" content="Process linear FITS, XISF, DNG, camera RAW, TIFF, PNG, and JPEG deep-sky photos locally in your browser with 32-bit float precision and zero uploads." />
     <meta property="og:url" content="https://astro.orosant.com/studio" />
     <meta property="og:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Whirlpool Galaxy (M51) HST ACS data processed in Astro Studio" />
+    <meta property="og:image:alt" content="Whirlpool Galaxy (M51) HST ACS data processed in Astrophoto Studio" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Astro Studio — Interactive Darkroom Workspace" />
+    <meta name="twitter:title" content="Edit Astrophotography Online Free — Astrophoto Studio Editor" />
     <meta name="twitter:description" content="Local Rust/WASM + WebGPU deep-sky astrophotography processor with zero uploads." />
     <meta name="twitter:image" content="https://astro.orosant.com/assets/og-preview.jpg" />
     <script type="application/ld+json">
@@ -36,7 +38,7 @@
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "@id": "https://astro.orosant.com/#app",
-        "name": "Astro Studio",
+        "name": "Astrophoto Studio",
         "url": "https://astro.orosant.com/studio",
         "description": "Free, open-source, client-side deep-sky astrophotography raw image processing darkroom in Rust/WASM and WebGPU/WebGL2 with zero uploads.",
         "applicationCategory": "MultimediaApplication",
@@ -334,7 +336,7 @@
           <a class="shell-back" href="/">&larr; Home</a>
           <a class="shell-back" href="/learn">Guides</a>
         </div>
-        <span class="shell-brand">ASTRO STUDIO</span>
+        <span class="shell-brand">ASTROPHOTO STUDIO</span>
       </div>
       <div class="shell-body">
         <div class="load-card">
@@ -348,14 +350,14 @@
           <div
             class="load-track"
             role="progressbar"
-            aria-label="Astro Engine loading progress"
+            aria-label="Astrophoto Engine loading progress"
             aria-valuemin="0"
             aria-valuemax="100"
             aria-valuenow="8"
           >
             <div id="load_bar"></div>
           </div>
-          <div id="load_status" role="status" aria-live="polite">Downloading Astro Engine (8%)...</div>
+          <div id="load_status" role="status" aria-live="polite">Downloading Astrophoto Engine (8%)...</div>
           <div class="load-hint" id="load_eta">
             Starting local darkroom in your browser. Cached offline for near-instant repeat visits.
           </div>
@@ -364,7 +366,7 @@
     </div>
     <noscript>
       <div class="err" style="margin:24px auto">
-        <strong>Astro Studio requires JavaScript and WebAssembly</strong> (with WebGPU or WebGL2) to process deep-sky astrophotography locally in your browser with zero uploads. Visit <a href="/" style="color:#ffb36b">Home</a> or <a href="/learn" style="color:#ffb36b">Learn &amp; Reference Hub</a> for static guides, supported formats, and observatory dataset credits.
+        <strong>Astrophoto Studio requires JavaScript and WebAssembly</strong> (with WebGPU or WebGL2) to process deep-sky astrophotography locally in your browser with zero uploads. Visit <a href="/" style="color:#ffb36b">Home</a> or <a href="/learn" style="color:#ffb36b">Learn &amp; Reference Hub</a> for static guides, supported formats, and observatory dataset credits.
       </div>
     </noscript>
     <script>
@@ -447,13 +449,13 @@
                       }
                       window.__astroSetLoadStage(
                         pct,
-                        "Downloading Astro Engine (" + Math.round(pct) + "% — " + mbL + " / " + mbT + " MB)...",
+                        "Downloading Astrophoto Engine (" + Math.round(pct) + "% — " + mbL + " / " + mbT + " MB)...",
                         etaMsg,
                       );
                     } else {
                       window.__astroSetLoadStage(
                         48,
-                        "Downloading Astro Engine (48% — " + (loaded / 1048576).toFixed(1) + " MB)...",
+                        "Downloading Astrophoto Engine (48% — " + (loaded / 1048576).toFixed(1) + " MB)...",
                       );
                     }
                     controller.enqueue(chunk.value);

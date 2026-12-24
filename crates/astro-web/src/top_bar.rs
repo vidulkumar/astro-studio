@@ -26,7 +26,7 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                 painter.circle_filled(mark_rect.center(), 2.2, theme.info_amber);
 
                 ui.label(
-                    RichText::new("ASTRO STUDIO")
+                    RichText::new("ASTROPHOTO STUDIO")
                         .strong()
                         .size(13.5)
                         .color(theme.text_primary),
