@@ -199,11 +199,7 @@ impl eframe::App for AstroStudioApp {
             self.flush_pending_downstream_resync(&ctx);
             self.flush_autosave_and_continuous_history(&ctx);
             crate::ui_probe::UiProbe::publish_app(self, is_compact);
-            if self.pipeline_job.is_some()
-                || self.pending_commit.is_some()
-                || self.pending_downstream_resync_after.is_some()
-                || self.recipe_autosave_dirty
-            {
+            if self.needs_continuous_repaint(&ctx) {
                 ctx.request_repaint();
             }
             return;
@@ -235,11 +231,7 @@ impl eframe::App for AstroStudioApp {
         self.flush_pending_downstream_resync(&ctx);
         self.flush_autosave_and_continuous_history(&ctx);
         crate::ui_probe::UiProbe::publish_app(self, is_compact);
-        if self.pipeline_job.is_some()
-            || self.pending_commit.is_some()
-            || self.pending_downstream_resync_after.is_some()
-            || self.recipe_autosave_dirty
-        {
+        if self.needs_continuous_repaint(&ctx) {
             ctx.request_repaint();
         }
     }

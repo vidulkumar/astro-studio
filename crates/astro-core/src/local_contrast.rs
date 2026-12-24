@@ -63,6 +63,14 @@ pub fn apply_local_contrast_masked(
 ) -> LocalContrastResult {
     let w = img.width as usize;
     let h = img.height as usize;
+    if !cfg.enabled || cfg.amount <= 1e-4 || w < 8 || h < 8 {
+        return LocalContrastResult {
+            image: img.clone(),
+            local_contrast_before: 0.0,
+            local_contrast_after: 0.0,
+        };
+    }
+
     let n = img.pixel_count();
     let is_linear = img.color_space == ColorSpace::Linear;
 
@@ -80,13 +88,6 @@ pub fn apply_local_contrast_masked(
     }
 
     let before_contrast = measure_midtone_contrast(&l_in, w, h);
-    if !cfg.enabled || cfg.amount <= 1e-4 || w < 8 || h < 8 {
-        return LocalContrastResult {
-            image: img.clone(),
-            local_contrast_before: before_contrast,
-            local_contrast_after: before_contrast,
-        };
-    }
 
     let coarse_tile = (cfg.kernel_radius * 2).clamp(32, 1024) as usize;
     let coarse = clahe_l_star(&l_in, w, h, coarse_tile, cfg.contrast_limit);
@@ -408,5 +409,16 @@ mod tests {
 
         let enhanced = apply_local_contrast(&img, &LocalContrastConfig::default());
         assert!(enhanced.local_contrast_after > enhanced.local_contrast_before * 1.15);
+
+        let disabled = apply_local_contrast(
+            &img,
+            &LocalContrastConfig {
+                enabled: false,
+                ..Default::default()
+            },
+        );
+        assert_eq!(disabled.local_contrast_before, 0.0);
+        assert_eq!(disabled.local_contrast_after, 0.0);
+        assert_eq!(disabled.image.r, img.r);
     }
 }

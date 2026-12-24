@@ -248,6 +248,27 @@ export async function waitForFrames(page, n = 2) {
   }
 }
 
+export async function waitForPipelineIdle(page, timeout = 30000) {
+  const hasProbe = await page.evaluate(() => Boolean(window.__astroUi));
+  if (!hasProbe) return;
+  const waitIdle = () =>
+    page.waitForFunction(
+      () =>
+        window.__astroUi?.pipelineBusy === false &&
+        window.__astroUi?.pendingCommit === false,
+      undefined,
+      { timeout },
+    );
+  await waitIdle();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await waitIdle();
+}
+
 export async function selectDesktopStep(page, stepNum) {
   const rect = await page.evaluate((s) => {
     const rects = window.__astroUi?.rects;
@@ -270,7 +291,7 @@ export async function selectDesktopStep(page, stepNum) {
     stepNum,
     { timeout: 8000 },
   );
-  await waitForFrames(page, 2);
+  await waitForPipelineIdle(page, 25000);
 }
 
 export function attachRuntimeTrackers(page) {

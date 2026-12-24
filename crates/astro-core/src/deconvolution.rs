@@ -91,25 +91,11 @@ impl IncrementalDeconvolution {
     ) -> Self {
         let w = img.width as usize;
         let h = img.height as usize;
-        let n = img.pixel_count();
-        let lum: Vec<f32> = (0..n)
-            .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
-            .collect();
-
-        let sky_med = strided_median(&lum, 32_768);
-        let sky_sigma = if w >= 8 && h >= 8 {
-            (strided_mad(&detail_scale0(&lum, w, h), 16_384) / 0.890_796).max(1e-6)
-        } else {
-            strided_mad(&lum, 16_384).max(1e-6)
-        };
-
-        let sharpness_before = measure_sharpness(&lum, w, h, sky_med + sky_sigma);
-
         if !cfg.enabled || cfg.amount <= 1e-4 || cfg.iterations == 0 || w < 8 || h < 8 {
             let early = DeconvolutionResult {
                 image: img,
-                sharpness_before,
-                sharpness_after: sharpness_before,
+                sharpness_before: 0.0,
+                sharpness_after: 0.0,
                 iterations_run: 0,
             };
             return Self {
@@ -118,9 +104,9 @@ impl IncrementalDeconvolution {
                 cfg,
                 w,
                 h,
-                sky_med,
-                sky_sigma,
-                sharpness_before,
+                sky_med: 0.0,
+                sky_sigma: 0.0,
+                sharpness_before: 0.0,
                 kernel: Vec::new(),
                 radius: 0,
                 mask: Vec::new(),
@@ -142,6 +128,20 @@ impl IncrementalDeconvolution {
                 early_result: Some(early),
             };
         }
+
+        let n = img.pixel_count();
+        let lum: Vec<f32> = (0..n)
+            .map(|i| rec709_luma([img.r[i], img.g[i], img.b[i]]))
+            .collect();
+
+        let sky_med = strided_median(&lum, 32_768);
+        let sky_sigma = if w >= 8 && h >= 8 {
+            (strided_mad(&detail_scale0(&lum, w, h), 16_384) / 0.890_796).max(1e-6)
+        } else {
+            strided_mad(&lum, 16_384).max(1e-6)
+        };
+
+        let sharpness_before = measure_sharpness(&lum, w, h, sky_med + sky_sigma);
 
         let effective_psf_sigma = if cfg.auto_psf {
             if let Some(fwhm) = measured_fwhm.filter(|&f| f > 0.5) {
@@ -742,5 +742,19 @@ mod tests {
             assert_eq!(chunked.image.b, full.image.b);
             assert_eq!(chunked.iterations_run, full.iterations_run);
         }
+    }
+
+    #[test]
+    fn disabled_deconvolution_returns_identity_with_zero_metrics() {
+        let rho = crate::sample::generate_sample_target(crate::sample::SampleTarget::RhoOphiuchi, 32, 24);
+        let cfg = DeconvolutionConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let res = IncrementalDeconvolution::start(rho.clone(), cfg, None).finish();
+        assert_eq!(res.sharpness_before, 0.0);
+        assert_eq!(res.sharpness_after, 0.0);
+        assert_eq!(res.iterations_run, 0);
+        assert_eq!(res.image.r, rho.r);
     }
 }

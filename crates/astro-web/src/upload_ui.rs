@@ -418,7 +418,7 @@ fn render_background_task_pill(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Re
             format_eta_secs(remaining),
             format_eta_secs(expected),
         );
-        Some((frac, format!("{label} ({pct:.0}%)"), Some(right), true))
+        Some((frac, format!("{label} ({pct:.0}%)"), Some(right), true, true))
     } else if let Some(job) = &app.pipeline_job {
         let (frac, label, elapsed) = job.progress_info();
         let right = if elapsed >= 0.4 {
@@ -426,19 +426,19 @@ fn render_background_task_pill(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Re
         } else {
             None
         };
-        Some((frac, label, right, true))
+        Some((frac, label, right, true, true))
     } else if app.pending_commit.is_some() {
         let label = if ctx.input(|i| i.pointer.any_down()) {
             "Release slider to apply changes…".to_owned()
         } else {
             "Applying changes…".to_owned()
         };
-        Some((0.0, label, None, false))
+        Some((0.0, label, None, false, false))
     } else {
         None
     };
 
-    let Some((frac, label, right_label, show_bar)) = pill_content else {
+    let Some((frac, label, right_label, show_bar, spin)) = pill_content else {
         return;
     };
 
@@ -463,7 +463,11 @@ fn render_background_task_pill(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Re
                 .show(ui, |ui| {
                     ui.set_width(bar_w);
                     ui.horizontal(|ui| {
-                        ui.spinner();
+                        if spin {
+                            ui.spinner();
+                        } else {
+                            ui.label(RichText::new("●").small().color(theme.info_amber));
+                        }
                         ui.label(
                             RichText::new(label)
                                 .small()

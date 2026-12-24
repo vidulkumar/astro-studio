@@ -11,6 +11,7 @@ import {
   launchAstroPage,
   saveShot,
   studioUrl,
+  waitForPipelineIdle,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
@@ -464,6 +465,7 @@ async function dropAndWaitReady(page, name, buf) {
   const last = observed[observed.length - 1];
   assert(last && last.state === "ready" && last.loadedName === name, `Timed out loading ${name}: ${JSON.stringify(last)}`);
   await page.waitForTimeout(350);
+  await waitForPipelineIdle(page, 30000);
   return observed;
 }
 
@@ -472,6 +474,7 @@ async function clickRect(page, rectKey) {
   assert(Array.isArray(rect), `Missing UI rect '${rectKey}'`);
   await page.mouse.click(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
   await page.waitForTimeout(280);
+  await waitForPipelineIdle(page, 30000);
 }
 
 async function tapRect(page, rectKey) {
@@ -479,6 +482,7 @@ async function tapRect(page, rectKey) {
   assert(Array.isArray(rect), `Missing mobile UI rect '${rectKey}'`);
   await page.touchscreen.tap(rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5);
   await page.waitForTimeout(280);
+  await waitForPipelineIdle(page, 30000);
 }
 
 async function verifyPwaAndBeginnerHome() {

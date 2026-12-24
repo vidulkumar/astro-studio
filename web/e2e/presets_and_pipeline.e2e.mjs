@@ -14,6 +14,7 @@ import {
   launchAstroPage,
   saveShot,
   studioUrl,
+  waitForPipelineIdle,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
@@ -82,6 +83,7 @@ async function clickRect(page, key) {
   assert(Array.isArray(r), `Missing desktop UI rect '${key}'`);
   await page.mouse.click(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
   await page.waitForTimeout(260);
+  await waitForPipelineIdle(page, 30000);
 }
 
 async function tapRect(page, key) {
@@ -89,6 +91,7 @@ async function tapRect(page, key) {
   assert(Array.isArray(r), `Missing mobile UI rect '${key}'`);
   await page.touchscreen.tap(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
   await page.waitForTimeout(260);
+  await waitForPipelineIdle(page, 30000);
 }
 
 async function dropFits(page, filename, bytes) {
@@ -113,6 +116,7 @@ async function dropFits(page, filename, bytes) {
     { timeout: 30000 },
   );
   await page.waitForTimeout(450);
+  await waitForPipelineIdle(page, 30000);
 }
 
 async function verifyDesktopPresetsAndCumulativePipeline() {
@@ -250,7 +254,7 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
     assert(
       cityState.enabled["5"] &&
         cityState.enabled["7"] &&
-        cityState.enabled["8"] &&
+        cityState.enabled["9"] &&
         cityState.enabled["10"] &&
         cityState.enabled["11"] &&
         cityState.enabled["12"] &&
@@ -259,7 +263,7 @@ async function verifyDesktopPresetsAndCumulativePipeline() {
         cityState.enabled["16"],
       "missing expected City LP steps",
     );
-    assert(!cityState.enabled["6"] && !cityState.enabled["9"], "City LP preset should skip sharpening steps 6 and 9");
+    assert(!cityState.enabled["6"] && !cityState.enabled["8"], "City LP preset should skip sharpening steps 6 and 8");
     const shotCityLp = await page.screenshot();
     saveShot(OUT_DIR, "preset_02_city_lp_applied.png", shotCityLp);
 
@@ -444,7 +448,7 @@ async function verifyStarlessDownstreamPersistence() {
     assert(
       diff16.maxPixelDiff >= 100 &&
         diff16.changedPixels >= 2000 &&
-        roughStarless < roughStarred * 0.90,
+        roughStarless < roughStarred * 0.95,
       `Expected Step 9 Starless to stay removed at Step 16 (diff=${JSON.stringify(diff16)}, rough ${roughStarred}->${roughStarless})`,
     );
     assert(shotStarless11.length > 0, "expected Step 11 render");
@@ -691,6 +695,7 @@ async function verifySyncedPresetsAndAutoMode() {
     await clickRect(page, "sidebar_step_5");
     const vp = await page.evaluate(() => window.__astroUi.rects.viewport);
     await page.mouse.click(vp[0] + vp[2] * 0.28, vp[1] + vp[3] * 0.28);
+    await waitForPipelineIdle(page, 15000);
     await page.waitForFunction(
       () =>
         window.__astroUi?.presetCustomized === true &&

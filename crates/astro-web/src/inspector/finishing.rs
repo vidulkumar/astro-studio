@@ -13,13 +13,12 @@ use super::{TipContext, control_hint_line};
 fn handle_gpu_slider(
     resp: &egui::Response,
     ctx: &egui::Context,
-    live_gpu: bool,
     live_changed: &mut bool,
     commit_dag: &mut bool,
 ) {
     if resp.changed() {
         *live_changed = true;
-        if !live_gpu && !ctx.input(|i| i.pointer.any_down()) {
+        if !ctx.input(|i| i.pointer.any_down()) {
             *commit_dag = true;
         }
     }
@@ -31,7 +30,6 @@ fn handle_gpu_slider(
 pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let theme = app.theme();
     let ctx = ui.ctx().clone();
-    let live_gpu = app.active_live_finishing;
     let mut live_changed = false;
     let mut commit_dag = false;
     let scnr = &mut app.params.scnr;
@@ -75,10 +73,10 @@ pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext
     }
 
     let r_amt = tips.slider(ui, egui::Slider::new(&mut scnr.amount, 0.0..=1.0).text("Amount").fixed_decimals(2), "scnr_amount");
-    handle_gpu_slider(&r_amt, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_amt, &ctx, &mut live_changed, &mut commit_dag);
 
     let r_sh = tips.slider(ui, egui::Slider::new(&mut scnr.shadow_only, 0.0..=1.0).text("Shadows / Sky Only").fixed_decimals(2), "scnr_shadow");
-    handle_gpu_slider(&r_sh, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_sh, &ctx, &mut live_changed, &mut commit_dag);
 
     if ui.button("Reset SCNR").clicked() {
         let enabled = scnr.enabled;
@@ -112,7 +110,6 @@ pub fn render_scnr(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext
 
 pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipContext) -> bool {
     let ctx = ui.ctx().clone();
-    let live_gpu = app.active_live_finishing;
     let mut live_changed = false;
     let mut commit_dag = false;
     let vib = &mut app.params.vibrance;
@@ -120,19 +117,19 @@ pub fn render_vibrance(app: &mut AstroStudioApp, ui: &mut egui::Ui, tips: TipCon
     commit_dag |= tips.checkbox(ui, &mut vib.protect_shadows, "Protect Dark Sky Shadows", "vib_shadows").changed();
 
     let r_v = tips.slider(ui, egui::Slider::new(&mut vib.vibrance, -0.5..=1.2).text("Vibrance").fixed_decimals(2), "vib_vibrance");
-    handle_gpu_slider(&r_v, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_v, &ctx, &mut live_changed, &mut commit_dag);
 
     let r_s = tips.slider(ui, egui::Slider::new(&mut vib.saturation, -0.5..=0.8).text("Saturation").fixed_decimals(2), "vib_sat");
-    handle_gpu_slider(&r_s, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_s, &ctx, &mut live_changed, &mut commit_dag);
 
     let r_c = tips.slider(ui, egui::Slider::new(&mut vib.cool_boost, -0.3..=0.8).text("Blue Reflection").fixed_decimals(2), "vib_cool");
-    handle_gpu_slider(&r_c, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_c, &ctx, &mut live_changed, &mut commit_dag);
 
     let r_w = tips.slider(ui, egui::Slider::new(&mut vib.warm_boost, -0.3..=0.8).text("Warm Dust").fixed_decimals(2), "vib_warm");
-    handle_gpu_slider(&r_w, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_w, &ctx, &mut live_changed, &mut commit_dag);
 
     let r_pg = tips.slider(ui, egui::Slider::new(&mut vib.pollution_guard, 0.0..=1.0).text("Polluted Edge Guard").fixed_decimals(2), "vib_pollution");
-    handle_gpu_slider(&r_pg, &ctx, live_gpu, &mut live_changed, &mut commit_dag);
+    handle_gpu_slider(&r_pg, &ctx, &mut live_changed, &mut commit_dag);
 
     if ui.button("Reset Vibrance").clicked() {
         let enabled = vib.enabled;
@@ -155,7 +152,6 @@ pub fn render_final_adjust(
     tips: TipContext,
 ) -> bool {
     let theme = app.theme();
-    let live_gpu = app.active_live_finishing;
     let mut lut_dirty = false;
     let mut commit_dag = false;
 
@@ -178,13 +174,13 @@ pub fn render_final_adjust(
     let fa = &mut app.params.final_adjust;
     let mut live_levels = false;
     let r_b = tips.slider(ui, egui::Slider::new(&mut fa.black_clip, 0.0..=0.25).text("Black Clip").fixed_decimals(3), "fin_black");
-    handle_gpu_slider(&r_b, ctx, live_gpu, &mut live_levels, &mut commit_dag);
+    handle_gpu_slider(&r_b, ctx, &mut live_levels, &mut commit_dag);
 
     let r_w = tips.slider(ui, egui::Slider::new(&mut fa.white_clip, 0.65..=1.0).text("White Clip").fixed_decimals(3), "fin_white");
-    handle_gpu_slider(&r_w, ctx, live_gpu, &mut live_levels, &mut commit_dag);
+    handle_gpu_slider(&r_w, ctx, &mut live_levels, &mut commit_dag);
 
     let r_g = tips.slider(ui, egui::Slider::new(&mut fa.gamma, 0.60..=1.60).text("Mid Gamma").fixed_decimals(2), "fin_gamma");
-    handle_gpu_slider(&r_g, ctx, live_gpu, &mut live_levels, &mut commit_dag);
+    handle_gpu_slider(&r_g, ctx, &mut live_levels, &mut commit_dag);
 
     ui.separator();
     ui.label(RichText::new("Crop & Rotate").small().strong().color(theme.text_secondary));

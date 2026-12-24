@@ -49,10 +49,6 @@ impl AstroStudioApp {
         self.pending_auto_ghs = false;
     }
 
-    pub fn live_finishing_enabled_for_current_view(&self) -> bool {
-        self.active_live_finishing
-    }
-
     pub fn can_live_preview_vibrance(&self) -> bool {
         if !self.active_live_finishing {
             return false;
@@ -71,11 +67,7 @@ impl AstroStudioApp {
         !has_pollution_vib && self.params.final_adjust.crop_rotate.is_identity()
     }
 
-    pub fn live_finishing_config(&self) -> LiveFinishingConfig {
-        if !self.active_live_finishing {
-            return LiveFinishingConfig::default();
-        }
-        let step = self.effective_eval_step();
+    fn build_live_finishing_config(&self, step: PipelineStep) -> LiveFinishingConfig {
         let vib = &self.params.vibrance;
         let scnr = &self.params.scnr;
         let fa = &self.params.final_adjust;
@@ -101,8 +93,19 @@ impl AstroStudioApp {
         }
     }
 
+    pub fn live_finishing_config(&self) -> LiveFinishingConfig {
+        if !self.active_live_finishing {
+            return LiveFinishingConfig::default();
+        }
+        let step = self.effective_eval_step();
+        if self.pipeline_job.is_some() || self.active_live_finishing_step != Some(step) {
+            return self.synced_live_finishing_cfg;
+        }
+        self.build_live_finishing_config(step)
+    }
+
     pub fn should_apply_stf_on_gpu(&self) -> bool {
-        DagPipelineCache::should_apply_stf_view(self.effective_eval_step(), &self.params)
+        self.active_gpu_stf
     }
 
     /// Zero-cost GPU-only STF parameter update: recomputes STF curves from cached stats
@@ -113,6 +116,7 @@ impl AstroStudioApp {
         if let Some(stats) = &self.active_stats {
             self.active_stf_params = compute_auto_stf(stats, &stf_cfg);
         }
+        self.active_gpu_stf = DagPipelineCache::should_apply_stf_view(eval_step, &self.params);
         if self.before_is_original {
             if let Some(src_stats) = &self.source_stats_cache {
                 self.before_stf_params = compute_auto_stf(src_stats, &self.params.stf);
@@ -145,27 +149,69 @@ impl AstroStudioApp {
         self.thumbnails_dirty = true;
     }
 
-    /// Evaluates synchronously if clean/cached, or schedules a non-blocking `PipelineJob`
-    /// with a loader when one or more DAG stages are dirty.
+    /// Evaluates synchronously if clean/cached (or GPU-live finishing), or schedules a non-blocking
+    /// `PipelineJob` with a loader when one or more *active* DAG stages are dirty.
     pub fn enqueue_or_sync_active_stage(
         &mut self,
         mark_thumbnails_dirty: bool,
         dirty_from_step: u8,
     ) {
+        if self.pipeline_job.is_some() {
+            return;
+        }
         let eval_step = self.effective_eval_step();
         if self.proxy_dag.is_none() {
             return;
         }
-        let dirty = self
+        let dirty_active = self
             .proxy_dag
             .as_ref()
-            .map(|d| d.dirty_steps_up_to(&self.params, eval_step))
+            .map(|d| d.dirty_active_steps_up_to(&self.params, eval_step))
             .unwrap_or_default();
-        if dirty.is_empty() && !(eval_step.is_non_linear() && self.params.ghs.enabled && self.pending_auto_ghs) {
+        if dirty_active.is_empty()
+            && !(eval_step.is_non_linear() && self.params.ghs.enabled && self.pending_auto_ghs)
+        {
+            if let Some(dag) = &mut self.proxy_dag
+                && !dag.dirty_steps_up_to(&self.params, eval_step).is_empty()
+            {
+                dag.ensure_up_to(&self.params, eval_step);
+            }
             self.sync_active_stage_from_cache(mark_thumbnails_dirty, dirty_from_step);
             return;
         }
-        let first = dirty.first().copied().unwrap_or(eval_step);
+        let has_pollution_vib = self.params.background.enabled
+            && self.params.vibrance.pollution_guard > 1e-4
+            && self
+                .proxy_dag
+                .as_ref()
+                .and_then(|d| d.active_pollution_mask(&self.params))
+                .is_some_and(|m| m.is_active());
+        let still_live_finishing = match eval_step {
+            PipelineStep::ColourNeutralization => true,
+            PipelineStep::Vibrance | PipelineStep::FinalAdjustment => !has_pollution_vib,
+            _ => false,
+        };
+        let gpu_live_only = self.active_live_finishing
+            && self.active_live_finishing_step == Some(eval_step)
+            && still_live_finishing
+            && self.params.final_adjust.crop_rotate.is_identity()
+            && !(eval_step.is_non_linear() && self.params.ghs.enabled && self.pending_auto_ghs)
+            && dirty_active.iter().all(|s| {
+                matches!(
+                    s,
+                    PipelineStep::ColourNeutralization
+                        | PipelineStep::Vibrance
+                        | PipelineStep::FinalAdjustment
+                )
+            });
+        if gpu_live_only {
+            if let Some(dag) = &mut self.proxy_dag {
+                dag.ensure_up_to(&self.params, eval_step);
+            }
+            self.sync_active_stage_from_cache(mark_thumbnails_dirty, dirty_from_step);
+            return;
+        }
+        let first = dirty_active.first().copied().unwrap_or(eval_step);
         let label = format!("Applying Step {}: {}…", first.number(), first.short_name());
         self.pipeline_job = Some(PipelineJob::new(
             PipelineJobKind::Refresh {
@@ -173,7 +219,7 @@ impl AstroStudioApp {
                 dirty_from_step,
                 mark_thumbnails_dirty,
             },
-            dirty.len().max(1),
+            dirty_active.len().max(1),
             label,
         ));
     }
@@ -290,7 +336,14 @@ impl AstroStudioApp {
             self.active_upload_gen = self.active_upload_gen.saturating_add(1);
             self.active_cached_gen = tex_gen;
         }
+        self.active_gpu_stf = gpu_stf;
         self.active_live_finishing = live_finishing;
+        self.active_live_finishing_step = live_finishing.then_some(eval_step);
+        self.synced_live_finishing_cfg = if live_finishing {
+            self.build_live_finishing_config(eval_step)
+        } else {
+            LiveFinishingConfig::default()
+        };
         self.active_stats = Some(stats_clone);
         self.active_stf_params = stf_params;
         if mark_thumbnails_dirty {
@@ -299,8 +352,9 @@ impl AstroStudioApp {
     }
 
     /// Incrementally warms up OPFS checkpoints and visible step thumbnails after initial paint.
-    /// Pauses while user interacts or while a `PipelineJob` / pending commit is active, and skips
-    /// thumbnail rendering altogether when both the filmstrip and Journey Grid are hidden.
+    /// Pauses while user interacts or while a `PipelineJob` / pending commit is active, never
+    /// runs blocking `ensure_up_to`, and defers heavy downstream thumbnails beyond the viewed step
+    /// until Journey Grid or Final Output is requested.
     pub fn step_background_warmup(&mut self, ctx: &egui::Context, is_compact: bool) {
         if self.full_image.is_none() || self.proxy_dag.is_none() || self.upload_job.is_some() {
             return;
@@ -308,25 +362,54 @@ impl AstroStudioApp {
         if self.pipeline_job.is_some() || self.pending_commit.is_some() {
             return;
         }
+        if self.stf_thumbnails_pending && !ctx.input(|i| i.pointer.any_down()) {
+            self.stf_thumbnails_pending = false;
+            self.mark_thumbnails_dirty_from(1);
+        }
 
         let thumbs_visible = !self.filmstrip_collapsed
             || self.workspace_mode == WorkspaceMode::JourneyGrid
             || (is_compact && self.mobile_tab == MobileTab::Journey);
+        let want_all_stages = self.workspace_mode == WorkspaceMode::JourneyGrid
+            || (is_compact && self.mobile_tab == MobileTab::Journey)
+            || self.view_mode == crate::state::PipelineViewMode::FinalOutput;
+        let eval_num = self.effective_eval_step().number();
+
+        if thumbs_visible
+            && let Some(def_from) = self.deferred_thumbnails_from_step
+            && (want_all_stages || def_from <= eval_num)
+        {
+            self.deferred_thumbnails_from_step = None;
+            self.mark_thumbnails_dirty_from(def_from);
+        }
 
         if self.thumbnails_dirty && thumbs_visible {
             let min_step = self.dirty_thumbnails_from_step.unwrap_or(1);
-            let mut queue: Vec<PipelineStep> = PipelineStep::ACTIVE_CURRENT
-                .iter()
-                .copied()
-                .filter(|s| {
-                    let n = s.number();
-                    if min_step <= 3 {
-                        true
-                    } else {
-                        n >= min_step
+            let mut deferred_min: Option<u8> = None;
+            let mut queue = Vec::new();
+            for &s in &PipelineStep::ACTIVE_CURRENT {
+                let n = s.number();
+                if min_step > 3 && n < min_step {
+                    continue;
+                }
+                if !want_all_stages && n > eval_num {
+                    let has_dirty_active = self
+                        .proxy_dag
+                        .as_ref()
+                        .is_some_and(|d| !d.dirty_active_steps_up_to(&self.params, s).is_empty());
+                    if has_dirty_active {
+                        deferred_min = Some(deferred_min.map_or(n, |prev| prev.min(n)));
+                        continue;
                     }
-                })
-                .collect();
+                }
+                queue.push(s);
+            }
+            if let Some(def) = deferred_min {
+                self.deferred_thumbnails_from_step = Some(
+                    self.deferred_thumbnails_from_step
+                        .map_or(def, |prev| prev.min(def)),
+                );
+            }
             queue.reverse();
             self.warmup_total_steps = queue.len();
             self.warmup_started_sec = Some(now_sec());
@@ -378,12 +461,38 @@ impl AstroStudioApp {
         }
 
         let thumb_edge = if is_compact { 220 } else { 300 };
-        if let Some(step) = self.pending_thumbnails.pop() {
-            if step.is_non_linear() && self.params.ghs.enabled {
+        let t0 = now_sec();
+        if let Some(&step) = self.pending_thumbnails.last() {
+            if step.is_non_linear() && self.params.ghs.enabled && self.pending_auto_ghs {
+                let prog = self
+                    .proxy_dag
+                    .as_mut()
+                    .map(|d| d.step_towards(&self.params, PipelineStep::Denoise, 1, 1))
+                    .unwrap_or(astro_core::DagStepProgress::Done);
+                if prog != astro_core::DagStepProgress::Done {
+                    ctx.request_repaint();
+                    return;
+                }
                 self.ensure_auto_ghs_computed();
+                if (now_sec() - t0) >= 0.010 {
+                    ctx.request_repaint();
+                    return;
+                }
             }
-            if let Some(dag) = &mut self.proxy_dag {
-                let (w, h, rgb) = dag.render_thumbnail_rgb8(&self.params, step, thumb_edge);
+
+            let step_prog = self
+                .proxy_dag
+                .as_mut()
+                .map(|d| d.step_towards(&self.params, step, 1, 1))
+                .unwrap_or(astro_core::DagStepProgress::Done);
+            if step_prog != astro_core::DagStepProgress::Done {
+                ctx.request_repaint();
+                return;
+            }
+
+            self.pending_thumbnails.pop();
+            if let Some(dag) = &self.proxy_dag {
+                let (w, h, rgb) = dag.render_thumbnail_cached_rgb8(&self.params, step, thumb_edge);
                 let color_img = egui::ColorImage::from_rgb([w as usize, h as usize], &rgb);
                 let name = format!("step_{}_thumb", step.number());
                 if let Some(existing) = self.thumbnails.get_mut(&step) {

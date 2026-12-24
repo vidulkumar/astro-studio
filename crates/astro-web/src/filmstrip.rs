@@ -54,24 +54,27 @@ pub fn render_progression_filmstrip(app: &mut AstroStudioApp, ui: &mut egui::Ui)
             egui::ScrollArea::horizontal()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        let steps: &[PipelineStep] = if app.show_all_filmstrip_steps {
-                            &PipelineStep::ALL
-                        } else {
-                            &PipelineStep::ACTIVE_CURRENT
-                        };
+                    let busy = app.is_pipeline_busy();
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            let steps: &[PipelineStep] = if app.show_all_filmstrip_steps {
+                                &PipelineStep::ALL
+                            } else {
+                                &PipelineStep::ACTIVE_CURRENT
+                            };
 
-                        for (idx, &step) in steps.iter().enumerate() {
-                            if idx > 0 {
-                                ui.label(RichText::new("›").small().color(theme.text_muted));
+                            for (idx, &step) in steps.iter().enumerate() {
+                                if idx > 0 {
+                                    ui.label(RichText::new("›").small().color(theme.text_muted));
+                                }
+                                let (clicked, card_rect) = draw_filmstrip_card(app, ui, step);
+                                card_rects.push((step.number(), card_rect));
+                                if clicked {
+                                    next_step = Some(step);
+                                }
                             }
-                            let (clicked, card_rect) = draw_filmstrip_card(app, ui, step);
-                            card_rects.push((step.number(), card_rect));
-                            if clicked {
-                                next_step = Some(step);
-                            }
-                        }
+                        });
                     });
                 });
 

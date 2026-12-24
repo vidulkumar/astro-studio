@@ -55,6 +55,8 @@ struct ProbeSnapshot<'a> {
     gpu_stf_active: bool,
     live_finishing: bool,
     active_live_finishing: bool,
+    pipeline_busy: bool,
+    pending_commit: bool,
     render_frame: u64,
     ready: bool,
     enabled: BTreeMap<String, bool>,
@@ -81,6 +83,11 @@ impl UiProbe {
             key.into(),
             [rect.min.x, rect.min.y, rect.width(), rect.height()],
         );
+    }
+
+    #[cfg(test)]
+    pub fn rect(&self, key: &str) -> Option<[f32; 4]> {
+        self.rects.get(key).copied()
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -212,6 +219,8 @@ impl UiProbe {
             gpu_stf_active: app.should_apply_stf_on_gpu(),
             live_finishing: app.active_live_finishing,
             active_live_finishing: app.active_live_finishing,
+            pipeline_busy: app.is_pipeline_busy(),
+            pending_commit: app.pending_commit.is_some(),
             render_frame: app.frame_counter,
             ready: app.ready_notified,
             enabled,

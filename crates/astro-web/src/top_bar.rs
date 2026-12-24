@@ -218,7 +218,8 @@ pub fn render_top_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     }
 
                     if app.available_saved_recipe.is_some() {
-                        let restore_resp = ui.add(
+                        let restore_resp = ui.add_enabled(
+                            !busy,
                             egui::Button::new(
                                 RichText::new("Restore Edits")
                                     .small()

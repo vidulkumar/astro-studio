@@ -269,9 +269,11 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                                 .wrap(),
                             );
                         });
+                        let busy = app.is_pipeline_busy();
                         if has_saved
                             && ui
-                                .add(
+                                .add_enabled(
+                                    !busy,
                                     egui::Button::new(
                                         RichText::new("Restore Edits")
                                             .small()
@@ -298,7 +300,7 @@ fn render_upload_banner(app: &mut AstroStudioApp, ui: &egui::Ui, rect: Rect) {
                             )
                             .fill(theme.bg_card)
                             .stroke(Stroke::new(1.0, theme.border_active));
-                            let b_resp = ui.add(r_btn).on_hover_text(&rec.reason);
+                            let b_resp = ui.add_enabled(!busy, r_btn).on_hover_text(&rec.reason);
                             app.ui_probe
                                 .record_rect("banner_apply_recommended", b_resp.rect);
                             if b_resp.clicked() {
@@ -354,7 +356,7 @@ fn handle_background_sample_clicks(
     if left_click {
         app.params.background.manual_samples.push([nx, ny]);
         app.mark_step_edited(PipelineStep::BackgroundExtraction);
-        app.schedule_debounced_commit(PipelineStep::BackgroundExtraction, 0.0, true);
+        app.schedule_debounced_commit(PipelineStep::BackgroundExtraction, 0.0, true, false);
         app.status_message = format!("Added manual sky sample at ({nx:.2}, {ny:.2})");
     } else if right_click {
         if let Some((idx, _)) = app
@@ -377,7 +379,7 @@ fn handle_background_sample_clicks(
             app.params.background.removed_auto_points.push([nx, ny]);
         }
         app.mark_step_edited(PipelineStep::BackgroundExtraction);
-        app.schedule_debounced_commit(PipelineStep::BackgroundExtraction, 0.0, true);
+        app.schedule_debounced_commit(PipelineStep::BackgroundExtraction, 0.0, true, false);
     }
 }
 

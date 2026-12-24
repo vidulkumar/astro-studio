@@ -116,6 +116,21 @@ impl<C: PartialEq + Clone, R> CachedNode<C, R> {
     }
 }
 
+type DeconvCacheKey = (DeconvolutionConfig, Option<u32>);
+type StarRemovalCacheKey = (StarRemovalConfig, u64, Option<u32>);
+
+struct ActiveDeconvJob {
+    input_sig: u64,
+    key: DeconvCacheKey,
+    job: IncrementalDeconvolution,
+}
+
+struct ActiveStarRemovalJob {
+    input_sig: u64,
+    key: StarRemovalCacheKey,
+    job: IncrementalStarRemoval,
+}
+
 /// Non-destructive branching DAG cache:
 /// `1..8 -> 9 (Star Removal Fork: starless + stars_only) -> 10..13 (Starless) -> 14 (Merge) -> 15..17`
 pub struct DagPipelineCache {
@@ -131,8 +146,8 @@ pub struct DagPipelineCache {
     bg: CachedNode<BackgroundConfig, BackgroundResult>,
     stars: CachedNode<StarCorrectionConfig, StarCorrectionResult>,
     cc: CachedNode<ColorCalConfig, ColorCalResult>,
-    deconv: CachedNode<(DeconvolutionConfig, Option<u32>), DeconvolutionResult>,
-    removal: CachedNode<(StarRemovalConfig, u64, Option<u32>), StarRemovalResult>,
+    deconv: CachedNode<DeconvCacheKey, DeconvolutionResult>,
+    removal: CachedNode<StarRemovalCacheKey, StarRemovalResult>,
     denoise: CachedNode<(DenoiseConfig, u64), DenoiseResult>,
     ghs: CachedNode<GhsConfig, AstroImage>,
     chroma_cln: CachedNode<ChromaCleanupConfig, ChromaCleanupResult>,
@@ -147,8 +162,8 @@ pub struct DagPipelineCache {
     cached_stats_gen: u64,
     cached_stats: Option<ImageStats>,
 
-    active_deconv: Option<(u64, (DeconvolutionConfig, Option<u32>), IncrementalDeconvolution)>,
-    active_star_removal: Option<(u64, (StarRemovalConfig, u64, Option<u32>), IncrementalStarRemoval)>,
+    active_deconv: Option<ActiveDeconvJob>,
+    active_star_removal: Option<ActiveStarRemovalJob>,
 }
 
 impl DagPipelineCache {
@@ -591,12 +606,57 @@ impl DagPipelineCache {
         }
     }
 
-    /// Returns the list of stages in `4..=target_step` that would recompute if `ensure_up_to` were called,
-    /// without mutating the cache or running any image processing.
-    pub fn dirty_steps_up_to(
+    /// Returns `true` when `step` performs non-trivial image processing under `params`
+    /// (as opposed to a disabled pass-through clone).
+    pub fn is_stage_active_compute(step: PipelineStep, params: &PipelineParams) -> bool {
+        match step {
+            PipelineStep::LinearCrop => {
+                params.linear_crop.enabled && !params.linear_crop.is_identity()
+            }
+            PipelineStep::BackgroundExtraction => {
+                params.background.enabled
+                    || params.background.show_model_only
+                    || params.background.show_pollution_map
+            }
+            PipelineStep::StarCorrection => {
+                params.star_correction.enabled
+                    && (params.star_correction.strength > 1e-4
+                        || params.star_correction.star_reduction > 1e-4)
+            }
+            PipelineStep::ColourCalibration => params.color_cal.enabled,
+            PipelineStep::Deconvolution => {
+                params.deconvolution.enabled
+                    && params.deconvolution.amount > 1e-4
+                    && params.deconvolution.iterations > 0
+            }
+            PipelineStep::StarRemoval => params.star_removal.enabled,
+            PipelineStep::Denoise => params.denoise.enabled && params.denoise.strength > 1e-4,
+            PipelineStep::StretchGhs => params.ghs.enabled,
+            PipelineStep::ChromaCleanup => {
+                params.chroma_cleanup.enabled
+                    && (params.chroma_cleanup.strength > 1e-4
+                        || params.chroma_cleanup.luma_denoise > 1e-4)
+            }
+            PipelineStep::LocalContrast => {
+                params.local_contrast.enabled && params.local_contrast.amount > 1e-4
+            }
+            PipelineStep::StarRecomposition => params.star_recompose.enabled,
+            PipelineStep::ColourNeutralization => {
+                params.scnr.enabled && params.scnr.amount > 1e-5
+            }
+            PipelineStep::Vibrance => params.vibrance.enabled,
+            PipelineStep::FinalAdjustment => params.final_adjust.enabled,
+            PipelineStep::SingleExposure
+            | PipelineStep::Stacking
+            | PipelineStep::AutoStretch => false,
+        }
+    }
+
+    fn collect_dirty_steps_up_to(
         &self,
         params: &PipelineParams,
         target_step: PipelineStep,
+        active_only: bool,
     ) -> Vec<PipelineStep> {
         let step_num = target_step.number();
         let mut dirty = Vec::new();
@@ -609,7 +669,9 @@ impl DagPipelineCache {
                      dirty: &mut Vec<PipelineStep>| {
             if needed && (*cascade || stale) {
                 *cascade = true;
-                dirty.push(step);
+                if !active_only || Self::is_stage_active_compute(step, params) {
+                    dirty.push(step);
+                }
             }
         };
 
@@ -789,6 +851,26 @@ impl DagPipelineCache {
         dirty
     }
 
+    /// Returns the list of stages in `4..=target_step` that would recompute if `ensure_up_to` were called,
+    /// without mutating the cache or running any image processing.
+    pub fn dirty_steps_up_to(
+        &self,
+        params: &PipelineParams,
+        target_step: PipelineStep,
+    ) -> Vec<PipelineStep> {
+        self.collect_dirty_steps_up_to(params, target_step, false)
+    }
+
+    /// Returns only the *active* (non-pass-through) stale stages in `4..=target_step`, while still
+    /// propagating staleness cascades through disabled upstream nodes.
+    pub fn dirty_active_steps_up_to(
+        &self,
+        params: &PipelineParams,
+        target_step: PipelineStep,
+    ) -> Vec<PipelineStep> {
+        self.collect_dirty_steps_up_to(params, target_step, true)
+    }
+
     /// Executes at most one stale stage (or one chunk of Deconvolution / Star Removal) towards
     /// `target_step`, yielding back to the caller between frames so the UI never freezes.
     pub fn step_towards(
@@ -806,15 +888,17 @@ impl DagPipelineCache {
             self.crop
                 .store(self.source_gen, &params.linear_crop, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 4 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::LinearCrop,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::LinearCrop, params) {
+                return if step_num == 4 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::LinearCrop,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let crop_gen = self.crop.output_gen;
 
@@ -825,15 +909,17 @@ impl DagPipelineCache {
             let res = extract_background(crop_img, &params.background);
             self.bg.store(crop_gen, &bg_key, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 5 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::BackgroundExtraction,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::BackgroundExtraction, params) {
+                return if step_num == 5 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::BackgroundExtraction,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let bg_gen = self.bg.output_gen;
         let mask_sig = if params.background.enabled {
@@ -850,15 +936,17 @@ impl DagPipelineCache {
             self.stars
                 .store(bg_gen, &params.star_correction, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 6 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::StarCorrection,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::StarCorrection, params) {
+                return if step_num == 6 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::StarCorrection,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let stars_gen = self.stars.output_gen;
 
@@ -871,15 +959,17 @@ impl DagPipelineCache {
             self.cc
                 .store(stars_gen, &params.color_cal, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 7 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::ColourCalibration,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::ColourCalibration, params) {
+                return if step_num == 7 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::ColourCalibration,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let cc_gen = self.cc.output_gen;
 
@@ -899,42 +989,54 @@ impl DagPipelineCache {
             let star_img = self.stars.res.as_ref().map(|r| &r.image).unwrap_or(bg_img);
             let cc_img = self.cc.res.as_ref().map(|r| &r.image).unwrap_or(star_img);
 
-            let matches = self
-                .active_deconv
-                .as_ref()
-                .is_some_and(|(sig, k, _)| *sig == cc_gen && *k == dec_key);
-            if !matches {
-                let job = IncrementalDeconvolution::start(
-                    cc_img.clone(),
-                    params.deconvolution.clone(),
-                    measured_fwhm,
-                );
-                self.active_deconv = Some((cc_gen, dec_key.clone(), job));
-            }
-            let (_, _, mut job) = self.active_deconv.take().expect("active_deconv present");
-            let more = job.step_iterations(max_deconv_iters);
-            if more {
-                let (sub_done, sub_total) = job.progress();
-                self.active_deconv = Some((cc_gen, dec_key, job));
-                return DagStepProgress::InProgress {
-                    step: PipelineStep::Deconvolution,
-                    sub_done,
-                    sub_total,
+            if !Self::is_stage_active_compute(PipelineStep::Deconvolution, params) {
+                self.active_deconv = None;
+                let res = deconvolve_rl_with_psf(cc_img, &params.deconvolution, measured_fwhm);
+                self.deconv
+                    .store(cc_gen, &dec_key, res, &mut self.next_gen);
+                self.cached_stats_step = None;
+            } else {
+                let matches = self
+                    .active_deconv
+                    .as_ref()
+                    .is_some_and(|a| a.input_sig == cc_gen && a.key == dec_key);
+                if !matches {
+                    let job = IncrementalDeconvolution::start(
+                        cc_img.clone(),
+                        params.deconvolution.clone(),
+                        measured_fwhm,
+                    );
+                    self.active_deconv = Some(ActiveDeconvJob {
+                        input_sig: cc_gen,
+                        key: dec_key.clone(),
+                        job,
+                    });
+                }
+                let mut active = self.active_deconv.take().expect("active_deconv present");
+                let more = active.job.step_iterations(max_deconv_iters);
+                if more {
+                    let (sub_done, sub_total) = active.job.progress();
+                    self.active_deconv = Some(active);
+                    return DagStepProgress::InProgress {
+                        step: PipelineStep::Deconvolution,
+                        sub_done,
+                        sub_total,
+                    };
+                }
+                let res = active.job.finish();
+                self.deconv
+                    .store(cc_gen, &dec_key, res, &mut self.next_gen);
+                self.cached_stats_step = None;
+                return if step_num == 8 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::Deconvolution,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
                 };
             }
-            let res = job.finish();
-            self.deconv
-                .store(cc_gen, &dec_key, res, &mut self.next_gen);
-            self.cached_stats_step = None;
-            return if step_num == 8 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::Deconvolution,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
         }
         let dec_gen = self.deconv.output_gen;
 
@@ -953,41 +1055,95 @@ impl DagPipelineCache {
             let cc_img = self.cc.res.as_ref().map(|r| &r.image).unwrap_or(star_img);
             let deconv_img = self.deconv.res.as_ref().map(|r| &r.image).unwrap_or(cc_img);
 
-            let use_external = params.star_removal.enabled
-                && params.star_removal.engine == StarRemovalEngine::CustomOnnx
-                && self
-                    .external_starless
-                    .as_ref()
-                    .is_some_and(|ext| ext.width == deconv_img.width && ext.height == deconv_img.height);
-
-            if use_external {
+            if !Self::is_stage_active_compute(PipelineStep::StarRemoval, params) {
                 self.active_star_removal = None;
-                let ext = self.external_starless.as_ref().expect("checked");
-                let n = deconv_img.pixel_count();
-                let mut sr = Vec::with_capacity(n);
-                let mut sg = Vec::with_capacity(n);
-                let mut sb = Vec::with_capacity(n);
-                for i in 0..n {
-                    sr.push((deconv_img.r[i] - ext.r[i]).clamp(0.0, 1.0));
-                    sg.push((deconv_img.g[i] - ext.g[i]).clamp(0.0, 1.0));
-                    sb.push((deconv_img.b[i] - ext.b[i]).clamp(0.0, 1.0));
+                let res = remove_stars_with_psf(deconv_img, &params.star_removal, measured_fwhm);
+                self.removal
+                    .store(dec_gen, &rem_key, res, &mut self.next_gen);
+                self.cached_stats_step = None;
+            } else {
+                let use_external = params.star_removal.enabled
+                    && params.star_removal.engine == StarRemovalEngine::CustomOnnx
+                    && self
+                        .external_starless
+                        .as_ref()
+                        .is_some_and(|ext| {
+                            ext.width == deconv_img.width && ext.height == deconv_img.height
+                        });
+
+                if use_external {
+                    self.active_star_removal = None;
+                    let ext = self.external_starless.as_ref().expect("checked");
+                    let n = deconv_img.pixel_count();
+                    let mut sr = Vec::with_capacity(n);
+                    let mut sg = Vec::with_capacity(n);
+                    let mut sb = Vec::with_capacity(n);
+                    for i in 0..n {
+                        sr.push((deconv_img.r[i] - ext.r[i]).clamp(0.0, 1.0));
+                        sg.push((deconv_img.g[i] - ext.g[i]).clamp(0.0, 1.0));
+                        sb.push((deconv_img.b[i] - ext.b[i]).clamp(0.0, 1.0));
+                    }
+                    let stars_only = AstroImage::from_planes(
+                        deconv_img.width,
+                        deconv_img.height,
+                        sr,
+                        sg,
+                        sb,
+                        deconv_img.color_space,
+                        deconv_img.metadata.clone(),
+                    )
+                    .expect("external stars_only valid");
+                    let res = StarRemovalResult {
+                        starless: ext.clone(),
+                        stars_only,
+                        star_pixel_ratio: 0.05,
+                        tiles_processed: 1,
+                    };
+                    self.removal
+                        .store(dec_gen, &rem_key, res, &mut self.next_gen);
+                    self.cached_stats_step = None;
+                    return if step_num == 9 {
+                        DagStepProgress::Done
+                    } else {
+                        DagStepProgress::InProgress {
+                            step: PipelineStep::StarRemoval,
+                            sub_done: 1,
+                            sub_total: 1,
+                        }
+                    };
                 }
-                let stars_only = AstroImage::from_planes(
-                    deconv_img.width,
-                    deconv_img.height,
-                    sr,
-                    sg,
-                    sb,
-                    deconv_img.color_space,
-                    deconv_img.metadata.clone(),
-                )
-                .expect("external stars_only valid");
-                let res = StarRemovalResult {
-                    starless: ext.clone(),
-                    stars_only,
-                    star_pixel_ratio: 0.05,
-                    tiles_processed: 1,
-                };
+
+                let matches = self
+                    .active_star_removal
+                    .as_ref()
+                    .is_some_and(|a| a.input_sig == dec_gen && a.key == rem_key);
+                if !matches {
+                    let job = IncrementalStarRemoval::start_with_psf(
+                        deconv_img.clone(),
+                        params.star_removal.clone(),
+                        measured_fwhm,
+                    );
+                    self.active_star_removal = Some(ActiveStarRemovalJob {
+                        input_sig: dec_gen,
+                        key: rem_key.clone(),
+                        job,
+                    });
+                }
+                let mut active = self
+                    .active_star_removal
+                    .take()
+                    .expect("active_star_removal present");
+                let more = active.job.step_tiles(max_star_tiles);
+                if more {
+                    let (sub_done, sub_total) = active.job.progress();
+                    self.active_star_removal = Some(active);
+                    return DagStepProgress::InProgress {
+                        step: PipelineStep::StarRemoval,
+                        sub_done: sub_done as u32,
+                        sub_total: sub_total as u32,
+                    };
+                }
+                let res = active.job.finish();
                 self.removal
                     .store(dec_gen, &rem_key, res, &mut self.next_gen);
                 self.cached_stats_step = None;
@@ -1001,46 +1157,6 @@ impl DagPipelineCache {
                     }
                 };
             }
-
-            let matches = self
-                .active_star_removal
-                .as_ref()
-                .is_some_and(|(sig, k, _)| *sig == dec_gen && *k == rem_key);
-            if !matches {
-                let job = IncrementalStarRemoval::start_with_psf(
-                    deconv_img.clone(),
-                    params.star_removal.clone(),
-                    measured_fwhm,
-                );
-                self.active_star_removal = Some((dec_gen, rem_key.clone(), job));
-            }
-            let (_, _, mut job) = self
-                .active_star_removal
-                .take()
-                .expect("active_star_removal present");
-            let more = job.step_tiles(max_star_tiles);
-            if more {
-                let (sub_done, sub_total) = job.progress();
-                self.active_star_removal = Some((dec_gen, rem_key, job));
-                return DagStepProgress::InProgress {
-                    step: PipelineStep::StarRemoval,
-                    sub_done: sub_done as u32,
-                    sub_total: sub_total as u32,
-                };
-            }
-            let res = job.finish();
-            self.removal
-                .store(dec_gen, &rem_key, res, &mut self.next_gen);
-            self.cached_stats_step = None;
-            return if step_num == 9 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::StarRemoval,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
         }
         let rem_gen = self.removal.output_gen;
 
@@ -1081,15 +1197,17 @@ impl DagPipelineCache {
             self.denoise
                 .store(dn_sig, &dn_key, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 10 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::Denoise,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::Denoise, params) {
+                return if step_num == 10 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::Denoise,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let dn_gen = self.denoise.output_gen;
 
@@ -1122,15 +1240,17 @@ impl DagPipelineCache {
             self.ghs
                 .store(ghs_sig, &params.ghs, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 11 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::StretchGhs,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::StretchGhs, params) {
+                return if step_num == 11 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::StretchGhs,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let ghs_gen = self.ghs.output_gen;
 
@@ -1164,15 +1284,17 @@ impl DagPipelineCache {
             self.chroma_cln
                 .store(chr_sig, &params.chroma_cleanup, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 12 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::ChromaCleanup,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::ChromaCleanup, params) {
+                return if step_num == 12 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::ChromaCleanup,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let chr_gen = self.chroma_cln.output_gen;
 
@@ -1205,15 +1327,17 @@ impl DagPipelineCache {
             );
             self.lc.store(chr_gen, &lc_key, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 13 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::LocalContrast,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::LocalContrast, params) {
+                return if step_num == 13 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::LocalContrast,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let lc_gen = self.lc.output_gen;
 
@@ -1286,15 +1410,17 @@ impl DagPipelineCache {
             self.recompose
                 .store(rec_sig, &rec_key, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 14 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::StarRecomposition,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::StarRecomposition, params) {
+                return if step_num == 14 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::StarRecomposition,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let rec_gen = self.recompose.output_gen;
 
@@ -1325,15 +1451,17 @@ impl DagPipelineCache {
             self.scnr
                 .store(rec_gen, &params.scnr, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 15 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::ColourNeutralization,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::ColourNeutralization, params) {
+                return if step_num == 15 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::ColourNeutralization,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let scnr_gen = self.scnr.output_gen;
 
@@ -1376,15 +1504,17 @@ impl DagPipelineCache {
             self.vib
                 .store(vib_sig, &params.vibrance, res, &mut self.next_gen);
             self.cached_stats_step = None;
-            return if step_num == 16 {
-                DagStepProgress::Done
-            } else {
-                DagStepProgress::InProgress {
-                    step: PipelineStep::Vibrance,
-                    sub_done: 1,
-                    sub_total: 1,
-                }
-            };
+            if Self::is_stage_active_compute(PipelineStep::Vibrance, params) {
+                return if step_num == 16 {
+                    DagStepProgress::Done
+                } else {
+                    DagStepProgress::InProgress {
+                        step: PipelineStep::Vibrance,
+                        sub_done: 1,
+                        sub_total: 1,
+                    }
+                };
+            }
         }
         let vib_gen = self.vib.output_gen;
 
@@ -1704,13 +1834,13 @@ impl DagPipelineCache {
         params.stf.enabled
     }
 
-    pub fn render_thumbnail_rgb8(
-        &mut self,
+    /// Renders a thumbnail strictly from already-cached DAG outputs without forcing any evaluation.
+    pub fn render_thumbnail_cached_rgb8(
+        &self,
         params: &PipelineParams,
         step: PipelineStep,
         max_long_edge: u32,
     ) -> (u32, u32, Vec<u8>) {
-        self.ensure_up_to(params, step);
         let apply_stf = Self::should_apply_stf_view(step, params);
 
         let full = self
@@ -1735,6 +1865,16 @@ impl DagPipelineCache {
             rgb.push((p[2].clamp(0.0, 1.0) * 255.0).round() as u8);
         }
         (full.width, full.height, rgb)
+    }
+
+    pub fn render_thumbnail_rgb8(
+        &mut self,
+        params: &PipelineParams,
+        step: PipelineStep,
+        max_long_edge: u32,
+    ) -> (u32, u32, Vec<u8>) {
+        self.ensure_up_to(params, step);
+        self.render_thumbnail_cached_rgb8(params, step, max_long_edge)
     }
 
     pub fn stage_metrics(&mut self, params: &PipelineParams) -> Vec<StageMetric> {
@@ -2339,5 +2479,72 @@ mod tests {
         assert_eq!(got.r, expected.r);
         assert_eq!(got.g, expected.g);
         assert_eq!(got.b, expected.b);
+    }
+
+    #[test]
+    fn dirty_active_steps_and_pass_through_step_towards_skip_disabled_stages() {
+        let rho = generate_sample_target(SampleTarget::RhoOphiuchi, 96, 64);
+        let mut clean = PipelineParams::clean_start(true);
+        let mut dag = DagPipelineCache::new(rho.clone(), 1);
+
+        // Clean Start has zero active compute stages even before evaluating nodes.
+        assert!(dag.dirty_active_steps_up_to(&clean, PipelineStep::FinalAdjustment).is_empty());
+        assert_eq!(
+            dag.step_towards(&clean, PipelineStep::FinalAdjustment, 2, 1),
+            DagStepProgress::Done,
+            "pass-through disabled stages must zip through in a single step_towards call"
+        );
+
+        // Enabling only Step 11 reports only StretchGhs as active dirty work.
+        clean.set_step_enabled(PipelineStep::StretchGhs, true);
+        assert_eq!(
+            dag.dirty_active_steps_up_to(&clean, PipelineStep::FinalAdjustment),
+            vec![PipelineStep::StretchGhs]
+        );
+        dag.ensure_up_to(&clean, PipelineStep::FinalAdjustment);
+        assert!(dag.dirty_active_steps_up_to(&clean, PipelineStep::FinalAdjustment).is_empty());
+
+        // Enabling Step 5 cascades staleness to Step 11 (enabled), while skipping disabled 6..=10 and 12..=17.
+        clean.set_step_enabled(PipelineStep::BackgroundExtraction, true);
+        assert_eq!(
+            dag.dirty_active_steps_up_to(&clean, PipelineStep::FinalAdjustment),
+            vec![
+                PipelineStep::BackgroundExtraction,
+                PipelineStep::StretchGhs
+            ]
+        );
+
+        // Turning Step 5 back OFF still cascades to dirty Step 11 (which is enabled).
+        dag.ensure_up_to(&clean, PipelineStep::FinalAdjustment);
+        clean.set_step_enabled(PipelineStep::BackgroundExtraction, false);
+        assert_eq!(
+            dag.dirty_active_steps_up_to(&clean, PipelineStep::FinalAdjustment),
+            vec![PipelineStep::StretchGhs]
+        );
+
+        // Cached thumbnail matches full render_thumbnail_rgb8 once computed and never triggers uncached stages.
+        dag.ensure_up_to(&clean, PipelineStep::StretchGhs);
+        let cached = dag.render_thumbnail_cached_rgb8(&clean, PipelineStep::StretchGhs, 64);
+        let full = dag.render_thumbnail_rgb8(&clean, PipelineStep::StretchGhs, 64);
+        assert_eq!(cached, full);
+        assert!(dag.deconvolution_result().is_some()); // pass-through node cached, not active
+        assert_eq!(dag.deconvolution_result().unwrap().iterations_run, 0);
+        assert_eq!(dag.deconvolution_result().unwrap().sharpness_before, 0.0);
+        let _ = dag.render_thumbnail_cached_rgb8(&clean, PipelineStep::FinalAdjustment, 64);
+        assert!(dag.dirty_active_steps_up_to(&clean, PipelineStep::FinalAdjustment).is_empty());
+
+        // Verify uncached active downstream stage is NOT evaluated by render_thumbnail_cached_rgb8.
+        let mut active_params = clean.clone();
+        active_params.set_step_enabled(PipelineStep::LocalContrast, true);
+        assert_eq!(
+            dag.dirty_active_steps_up_to(&active_params, PipelineStep::LocalContrast),
+            vec![PipelineStep::LocalContrast]
+        );
+        let _ = dag.render_thumbnail_cached_rgb8(&active_params, PipelineStep::LocalContrast, 64);
+        assert_eq!(
+            dag.dirty_active_steps_up_to(&active_params, PipelineStep::LocalContrast),
+            vec![PipelineStep::LocalContrast],
+            "render_thumbnail_cached_rgb8 must never force uncached evaluation"
+        );
     }
 }

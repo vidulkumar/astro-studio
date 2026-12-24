@@ -24,11 +24,18 @@ pub fn render_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(4.0);
-                ui.heading(format!(
-                    "{}. {}",
-                    app.active_step.number(),
-                    app.active_step.name()
-                ));
+                ui.horizontal(|ui| {
+                    ui.heading(format!(
+                        "{}. {}",
+                        app.active_step.number(),
+                        app.active_step.name()
+                    ));
+                    if app.is_pipeline_busy() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spinner();
+                        });
+                    }
+                });
                 ui.label(
                     RichText::new(format!(
                         "{} | {}",
@@ -67,30 +74,6 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     let step = app.active_step;
     let busy = app.is_pipeline_busy();
 
-    if let Some(job) = &app.pipeline_job {
-        let (_frac, lbl, _elapsed) = job.progress_info();
-        egui::Frame::NONE
-            .fill(theme.bg_card)
-            .stroke(Stroke::new(1.0, theme.border_active))
-            .corner_radius(egui::CornerRadius::same(5))
-            .inner_margin(egui::Margin::symmetric(8, 5))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new(lbl).small().strong().color(theme.info_amber));
-                });
-            });
-        ui.add_space(4.0);
-    } else if app.pending_commit.is_some() {
-        let msg = if ctx.input(|i| i.pointer.any_down()) {
-            "Release slider to apply changes…"
-        } else {
-            "Pending update…"
-        };
-        ui.label(RichText::new(msg).small().color(theme.info_amber));
-        ui.add_space(2.0);
-    }
-
     if !step.is_active_current() {
         render_upcoming_step_card(app, ui);
         ui.separator();
@@ -108,7 +91,10 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
             .inner;
         if stf_changed {
             app.refresh_stf_only();
-            if !ctx.input(|i| i.pointer.any_down()) {
+            if ctx.input(|i| i.pointer.any_down()) {
+                app.stf_thumbnails_pending = true;
+            } else {
+                app.stf_thumbnails_pending = false;
                 app.mark_thumbnails_dirty_from(1);
             }
         }
@@ -118,34 +104,34 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
     let mut auto_clicked = false;
     let mut reset_clicked = false;
     let mut toggled = false;
-    ui.add_enabled_ui(!busy, |ui| {
-        ui.horizontal(|ui| {
-            if step.number() >= 3 {
-                let mut enabled = app.params.is_step_enabled(step);
-                let label = format!("Apply Step {}", step.number());
-                let chk = ui.checkbox(&mut enabled, label);
-                app.ui_probe.record_rect("step_enable_chk", chk.rect);
-                toggled = chk.changed();
-            } else {
-                ui.label(
-                    RichText::new("Step 1 Source")
-                        .small()
-                        .strong()
-                        .color(theme.text_secondary),
-                );
+    ui.horizontal(|ui| {
+        if step.number() >= 3 {
+            let mut enabled = app.params.is_step_enabled(step);
+            let label = format!("Apply Step {}", step.number());
+            let chk = ui.add_enabled(!busy, egui::Checkbox::new(&mut enabled, label));
+            app.ui_probe.record_rect("step_enable_chk", chk.rect);
+            toggled = chk.changed();
+        } else {
+            ui.label(
+                RichText::new("Step 1 Source")
+                    .small()
+                    .strong()
+                    .color(theme.text_secondary),
+            );
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let tips_btn = ui
+                .selectable_label(app.show_control_tips, RichText::new("Tips").small())
+                .on_hover_text("Show plain-English notes directly beneath every control");
+            app.ui_probe.record_rect("control_tips_toggle", tips_btn.rect);
+            if tips_btn.clicked() {
+                app.show_control_tips = !app.show_control_tips;
             }
 
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                let tips_btn = ui
-                    .selectable_label(app.show_control_tips, RichText::new("Tips").small())
-                    .on_hover_text("Show plain-English notes directly beneath every control");
-                app.ui_probe.record_rect("control_tips_toggle", tips_btn.rect);
-                if tips_btn.clicked() {
-                    app.show_control_tips = !app.show_control_tips;
-                }
-
-                if step.number() >= 3 {
+            if step.number() >= 3 {
+                ui.add_enabled_ui(!busy, |ui| {
                     let reset_resp = ui
                         .small_button("Reset")
                         .on_hover_text("Reset parameters for this step back to defaults");
@@ -186,8 +172,8 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
                     if auto_btn.clicked() {
                         auto_clicked = true;
                     }
-                }
-            });
+                });
+            }
         });
     });
 
@@ -277,25 +263,20 @@ pub fn render_step_controls(app: &mut AstroStudioApp, ui: &mut egui::Ui, ctx: &e
                 app.enqueue_or_sync_active_stage(false, 255);
             }
             ControlChange::ParamsEdited => {
+                let pointer_down = ctx.input(|i| i.pointer.any_down());
                 if step == PipelineStep::AutoStretch || step == PipelineStep::SingleExposure {
                     app.refresh_stf_only();
-                    if !ctx.input(|i| i.pointer.any_down()) {
+                    if pointer_down {
+                        app.stf_thumbnails_pending = true;
+                    } else {
+                        app.stf_thumbnails_pending = false;
                         app.mark_thumbnails_dirty_from(1);
                     }
                 } else {
                     app.mark_step_edited(step);
-                    let debounce = if matches!(
-                        step,
-                        PipelineStep::ColourNeutralization
-                            | PipelineStep::Vibrance
-                            | PipelineStep::FinalAdjustment
-                    ) && app.live_finishing_enabled_for_current_view()
-                    {
-                        0.0
-                    } else {
-                        0.15
-                    };
-                    app.schedule_debounced_commit(step, debounce, true);
+                    let keyboard_edit = ctx.egui_wants_keyboard_input();
+                    let debounce = if keyboard_edit { 0.12 } else { 0.0 };
+                    app.schedule_debounced_commit(step, debounce, true, pointer_down);
                 }
             }
         }

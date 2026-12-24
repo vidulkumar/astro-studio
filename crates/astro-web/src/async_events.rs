@@ -220,6 +220,8 @@ impl AstroStudioApp {
         self.pending_opfs_checkpoint = self.opfs.available && image.pixel_count() <= 4_000_000;
         self.warmup_frames_seen = 0;
         self.dirty_thumbnails_from_step = Some(1);
+        self.deferred_thumbnails_from_step = None;
+        self.stf_thumbnails_pending = false;
         self.ready_notified = false;
         set_body_ready_flag(false);
 

@@ -9,6 +9,7 @@ import {
   saveShot,
   studioUrl,
   waitForFrames,
+  waitForPipelineIdle,
 } from "./helpers.mjs";
 
 const E2E_URL = DEFAULT_E2E_URL;
@@ -123,13 +124,30 @@ async function verifyDesktopStudioRedesign() {
     );
 
     await clickRect(page, "beginner_auto_match_btn");
+    await waitForPipelineIdle(page, 25000);
     await page.waitForFunction(
       () => (window.__astroUi?.enabledCount ?? 0) >= 8,
       undefined,
-      { timeout: 10000 },
+      { timeout: 25000 },
     );
     await waitForFrames(page, 2);
-    const begCount = await page.evaluate(() => window.__astroUi.enabledCount);
+    const begAutoState = await page.evaluate(() => ({
+      enabledCount: window.__astroUi.enabledCount,
+      presetCustomized: window.__astroUi.presetCustomized,
+      historyLen: window.__astroUi.historyLen,
+      pipelineBusy: window.__astroUi.pipelineBusy,
+      pendingCommit: window.__astroUi.pendingCommit,
+    }));
+    console.log("Beginner Auto Match settled:", JSON.stringify(begAutoState));
+    assert(
+      begAutoState.presetCustomized === false,
+      `Expected presetCustomized===false after Auto Match, got ${JSON.stringify(begAutoState)}`,
+    );
+    assert(
+      begAutoState.historyLen === 1,
+      `Expected historyLen===1 after Auto Match, got ${JSON.stringify(begAutoState)}`,
+    );
+    const begCount = begAutoState.enabledCount;
     saveShot(OUT_DIR, "redesign_04_studio_beginner.png", await page.screenshot());
 
     // Verify Protect Cores slider polarity in Beginner Mode (dragging right lowers highlightProtection).
@@ -142,7 +160,7 @@ async function verifyDesktopStudioRedesign() {
     await page.mouse.down();
     await page.mouse.move(protectRect[0] + protectRect[2] * 0.75, pCy, { steps: 8 });
     await page.mouse.up();
-    await waitForFrames(page, 2);
+    await waitForPipelineIdle(page, 20000);
     const hpAfter = await page.evaluate(() => window.__astroUi?.ghsHighlightProtection);
     console.log("Beginner Protect Cores HP:", hpBefore, "->", hpAfter);
     assert(
@@ -154,14 +172,14 @@ async function verifyDesktopStudioRedesign() {
     const shotBeforeMap = await page.screenshot();
     await clickRect(page, "beginner_pollution_map");
     await page.waitForFunction(() => window.__astroUi?.pollutionMapOn === true, undefined, { timeout: 6000 });
-    await waitForFrames(page, 2);
+    await waitForPipelineIdle(page, 15000);
     const shotAfterMap = await page.screenshot();
     const begMapDiff = cropMeanAbsDiff(shotBeforeMap, shotAfterMap, bvx + 20, bvy + 20, bvx + bvw - 20, bvy + bvh - 20);
     console.log("Beginner Pollution Map diff:", begMapDiff.toFixed(2));
     assert(begMapDiff > 3.0, `Expected Beginner Pollution Map visible overlay, diff=${begMapDiff}`);
     await clickRect(page, "beginner_pollution_map");
     await page.waitForFunction(() => window.__astroUi?.pollutionMapOn === false, undefined, { timeout: 6000 });
-    await waitForFrames(page, 2);
+    await waitForPipelineIdle(page, 15000);
 
     // Switch Beginner -> Advanced seamlessly and verify edits preserved.
     await clickRect(page, "mode_advanced_btn");
@@ -173,7 +191,7 @@ async function verifyDesktopStudioRedesign() {
       begCount,
       { timeout: 8000 },
     );
-    await waitForFrames(page, 2);
+    await waitForPipelineIdle(page, 15000);
     saveShot(OUT_DIR, "redesign_05_studio_advanced.png", await page.screenshot());
 
     // Test Undo / Redo using Ctrl+Z / Ctrl+Shift+Z on Step 16 toggle with pixel checks.
@@ -182,6 +200,7 @@ async function verifyDesktopStudioRedesign() {
     const before16 = await page.evaluate(() => Boolean(window.__astroUi?.enabled?.["16"]));
     const shotBeforeToggle = await page.screenshot();
     await clickRect(page, "sidebar_chk_16");
+    await waitForPipelineIdle(page, 15000);
     await page.waitForFunction(
       (prev) =>
         Boolean(window.__astroUi?.enabled?.["16"]) === !prev && window.__astroUi?.canUndo === true,
@@ -195,6 +214,7 @@ async function verifyDesktopStudioRedesign() {
     assert(togglePxDiff > 0.5, `Expected Step 16 toggle to change canvas pixels, diff=${togglePxDiff}`);
 
     await page.keyboard.press("Control+z");
+    await waitForPipelineIdle(page, 15000);
     await page.waitForFunction(
       (prev) =>
         Boolean(window.__astroUi?.enabled?.["16"]) === prev && window.__astroUi?.canRedo === true,
@@ -208,6 +228,7 @@ async function verifyDesktopStudioRedesign() {
     assert(undoPxDiff < 1.0, `Expected Ctrl+Z to restore pre-toggle pixels, diff=${undoPxDiff}`);
 
     await page.keyboard.press("Control+Shift+z");
+    await waitForPipelineIdle(page, 15000);
     await page.waitForFunction(
       (prev) => Boolean(window.__astroUi?.enabled?.["16"]) === !prev,
       before16,
@@ -259,10 +280,11 @@ async function verifyDesktopStudioRedesign() {
       { timeout: 60000 },
     );
     await clickRect(page, "top_restore_edits_btn");
+    await waitForPipelineIdle(page, 25000);
     await page.waitForFunction(
       (c) => window.__astroUi?.enabledCount === c,
       savedEnabledCount,
-      { timeout: 10000 },
+      { timeout: 25000 },
     );
     await waitForFrames(page, 2);
     const shotRestored = await page.screenshot();
@@ -302,7 +324,8 @@ async function verifyMobileStudioRedesign() {
       { timeout: 6000 },
     );
     await tapRect(page, "beginner_auto_match_btn");
-    await page.waitForFunction(() => (window.__astroUi?.enabledCount ?? 0) >= 6, undefined, { timeout: 10000 });
+    await waitForPipelineIdle(page, 25000);
+    await page.waitForFunction(() => (window.__astroUi?.enabledCount ?? 0) >= 6, undefined, { timeout: 25000 });
     await page.waitForTimeout(350);
     saveShot(OUT_DIR, "redesign_07_mobile_beginner.png", await page.screenshot());
 

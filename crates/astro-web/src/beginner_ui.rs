@@ -45,7 +45,6 @@ const BEGINNER_SCENES: [(PresetId, &str, &str); 6] = [
 
 pub fn render_beginner_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
-    let theme = app.theme();
     let busy = app.is_pipeline_busy();
     egui::Panel::left("beginner_sidebar")
         .resizable(true)
@@ -56,30 +55,6 @@ pub fn render_beginner_sidebar(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
             ui.add_space(4.0);
             render_mode_segmented_toggle(app, ui, "");
             ui.separator();
-
-            if let Some(job) = &app.pipeline_job {
-                let (_frac, lbl, _elapsed) = job.progress_info();
-                egui::Frame::NONE
-                    .fill(theme.bg_card)
-                    .stroke(Stroke::new(1.0, theme.border_active))
-                    .corner_radius(egui::CornerRadius::same(5))
-                    .inner_margin(egui::Margin::symmetric(8, 5))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(RichText::new(lbl).small().strong().color(theme.info_amber));
-                        });
-                    });
-                ui.add_space(4.0);
-            } else if app.pending_commit.is_some() {
-                let msg = if ctx.input(|i| i.pointer.any_down()) {
-                    "Release slider to apply…"
-                } else {
-                    "Pending update…"
-                };
-                ui.label(RichText::new(msg).small().color(theme.info_amber));
-                ui.add_space(2.0);
-            }
 
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -200,7 +175,10 @@ pub fn render_beginner_inspector(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
                     );
                     ui.add_space(4.0);
                     if ui
-                        .button("Switch to Full 17-Step Advanced Mode →")
+                        .add_enabled(
+                            !app.is_pipeline_busy(),
+                            egui::Button::new("Switch to Full 17-Step Advanced Mode →"),
+                        )
                         .clicked()
                     {
                         switch_to_adv = true;
@@ -225,12 +203,19 @@ pub fn render_beginner_mobile_adjust(app: &mut AstroStudioApp, ui: &mut egui::Ui
 
 fn render_beginner_scene_section(app: &mut AstroStudioApp, ui: &mut egui::Ui) {
     let theme = app.theme();
-    ui.label(
-        RichText::new("1. CHOOSE PHOTO TYPE")
-            .small()
-            .strong()
-            .color(theme.info_amber),
-    );
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("1. CHOOSE PHOTO TYPE")
+                .small()
+                .strong()
+                .color(theme.info_amber),
+        );
+        if app.is_pipeline_busy() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spinner();
+            });
+        }
+    });
     ui.add_space(3.0);
 
     let am_btn = egui::Button::new(
@@ -374,7 +359,12 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     let orig_sky_d = app.params.ghs.stretch_factor;
     let mut sky_d = orig_sky_d;
     if ui
-        .add(egui::Slider::new(&mut sky_d, 0.0..=9.0).text("Sky Brightness").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut sky_d, 0.0..=9.0)
+                .text("Sky Brightness")
+                .fixed_decimals(2)
+                .clamping(egui::SliderClamping::Edits),
+        )
         .on_hover_text("Lifts faint nebulae and galaxies out of dark sky shadows")
         .changed()
         && (sky_d - orig_sky_d).abs() > 1e-4
@@ -393,7 +383,12 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     let orig_protect = (1.0 - app.params.ghs.highlight_protection).clamp(0.0, 0.50);
     let mut protect = orig_protect;
     let protect_resp = ui
-        .add(egui::Slider::new(&mut protect, 0.0..=0.50).text("Protect Cores").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut protect, 0.0..=0.50)
+                .text("Protect Cores")
+                .fixed_decimals(2)
+                .clamping(egui::SliderClamping::Edits),
+        )
         .on_hover_text("Higher values pull back bright nebula and galaxy cores so they do not clip to pure white");
     app.ui_probe
         .record_rect("beginner_protect_cores", protect_resp.rect);
@@ -411,7 +406,12 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     let orig_smooth = app.params.chroma_cleanup.strength.max(app.params.denoise.strength);
     let mut smooth = orig_smooth;
     if ui
-        .add(egui::Slider::new(&mut smooth, 0.0..=1.0).text("Smooth Noise").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut smooth, 0.0..=1.0)
+                .text("Smooth Noise")
+                .fixed_decimals(2)
+                .clamping(egui::SliderClamping::Edits),
+        )
         .on_hover_text("Calms grainy background sky and purple/green color blotches")
         .changed()
         && (smooth - orig_smooth).abs() > 1e-4
@@ -426,7 +426,12 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     let orig_depth = app.params.local_contrast.amount;
     let mut depth = orig_depth;
     if ui
-        .add(egui::Slider::new(&mut depth, 0.0..=0.80).text("Dust Depth").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut depth, 0.0..=0.80)
+                .text("Dust Depth")
+                .fixed_decimals(2)
+                .clamping(egui::SliderClamping::Edits),
+        )
         .on_hover_text("Separates dark dust lanes and bright cloud filaments")
         .changed()
         && (depth - orig_depth).abs() > 1e-4
@@ -439,7 +444,12 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     let orig_stars = app.params.star_recompose.opacity;
     let mut stars = orig_stars;
     if ui
-        .add(egui::Slider::new(&mut stars, 0.0..=1.0).text("Star Presence").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut stars, 0.0..=1.0)
+                .text("Star Presence")
+                .fixed_decimals(2)
+                .clamping(egui::SliderClamping::Edits),
+        )
         .on_hover_text("Adjusts how bright stars sit in front of faint gas clouds")
         .changed()
         && (stars - orig_stars).abs() > 1e-4
@@ -453,7 +463,12 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
     let orig_vib = app.params.vibrance.vibrance;
     let mut vib = orig_vib;
     let vib_resp = ui
-        .add(egui::Slider::new(&mut vib, -0.15..=0.85).text("Color Vibrance").fixed_decimals(2))
+        .add(
+            egui::Slider::new(&mut vib, -0.15..=0.85)
+                .text("Color Vibrance")
+                .fixed_decimals(2)
+                .clamping(egui::SliderClamping::Edits),
+        )
         .on_hover_text("Brings out blue reflection dust and hydrogen reds without oversaturating empty sky");
     if vib_resp.changed() && (vib - orig_vib).abs() > 1e-4 {
         app.params.vibrance.vibrance = vib;
@@ -473,21 +488,25 @@ fn render_beginner_sliders(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_mobil
 
     if !edited_steps.is_empty() {
         let mut min_step = PipelineStep::FinalAdjustment;
+        let prev_ghs_enabled = app.params.ghs.enabled;
         for s in edited_steps {
             if s.number() < min_step.number() {
                 min_step = s;
             }
             app.mark_step_edited(s);
         }
-        let debounce = if !needs_ghs_init && min_step == PipelineStep::Vibrance && can_live_vib {
-            0.0
-        } else {
-            0.15
-        };
+        if needs_ghs_init {
+            app.params.ghs.enabled = prev_ghs_enabled;
+            app.ghs_initialized = false;
+        }
+        let pointer_down = ctx.input(|i| i.pointer.any_down());
+        let keyboard_edit = ctx.egui_wants_keyboard_input();
+        let debounce = if keyboard_edit { 0.12 } else { 0.0 };
         app.schedule_debounced_commit_with_ghs_init(
             min_step,
             debounce,
             true,
+            pointer_down,
             needs_ghs_init,
             user_d,
             user_hp,

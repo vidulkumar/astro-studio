@@ -64,33 +64,36 @@ pub fn render_mode_segmented_toggle(
     let total_w = ui.available_width().max(150.0);
     let btn_w = ((total_w - 6.0) * 0.5).max(70.0);
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (mode, label, suffix) in [
-            (EditorExperience::Beginner, "Beginner", "mode_beginner"),
-            (EditorExperience::Advanced, "Advanced", "mode_advanced"),
-        ] {
-            let active = app.editor_mode == mode;
-            let (fill, txt, stroke) = if active {
-                (theme.primary_cta, theme.primary_cta_text, theme.primary_cta)
-            } else {
-                (theme.bg_card, theme.text_secondary, theme.border_subtle)
-            };
-            let btn = egui::Button::new(RichText::new(label).small().strong().color(txt))
-                .fill(fill)
-                .stroke(Stroke::new(1.0, stroke))
-                .min_size(Vec2::new(btn_w, 24.0));
-            let resp = ui.add(btn);
-            let key = if probe_prefix.is_empty() {
-                format!("{suffix}_btn")
-            } else {
-                format!("{probe_prefix}{suffix}")
-            };
-            app.ui_probe.record_rect(key, resp.rect);
-            if resp.clicked() && !active {
-                target_mode = Some(mode);
+    let busy = app.is_pipeline_busy();
+    ui.add_enabled_ui(!busy, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (mode, label, suffix) in [
+                (EditorExperience::Beginner, "Beginner", "mode_beginner"),
+                (EditorExperience::Advanced, "Advanced", "mode_advanced"),
+            ] {
+                let active = app.editor_mode == mode;
+                let (fill, txt, stroke) = if active {
+                    (theme.primary_cta, theme.primary_cta_text, theme.primary_cta)
+                } else {
+                    (theme.bg_card, theme.text_secondary, theme.border_subtle)
+                };
+                let btn = egui::Button::new(RichText::new(label).small().strong().color(txt))
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0, stroke))
+                    .min_size(Vec2::new(btn_w, 24.0));
+                let resp = ui.add(btn);
+                let key = if probe_prefix.is_empty() {
+                    format!("{suffix}_btn")
+                } else {
+                    format!("{probe_prefix}{suffix}")
+                };
+                app.ui_probe.record_rect(key, resp.rect);
+                if resp.clicked() && !active {
+                    target_mode = Some(mode);
+                }
             }
-        }
+        });
     });
 
     if let Some(m) = target_mode {
@@ -488,6 +491,7 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
                     ui.separator();
                 }
 
+                let busy = app.is_pipeline_busy();
                 let active_label = if enabled_steps.is_empty() {
                     if app.params.stf.enabled {
                         "Preview only (Steps 04–17 OFF)".to_owned()
@@ -528,31 +532,33 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
                             .floor()
                             .clamp(2.0, 5.0) as usize
                     };
-                    for (idx, &step) in enabled_steps.iter().take(show_max).enumerate() {
-                        if idx > 0 {
-                            ui.label(RichText::new("›").small().color(theme.text_muted));
+                    ui.add_enabled_ui(!busy, |ui| {
+                        for (idx, &step) in enabled_steps.iter().take(show_max).enumerate() {
+                            if idx > 0 {
+                                ui.label(RichText::new("›").small().color(theme.text_muted));
+                            }
+                            let applied_here = step.number() <= eval_num;
+                            let selected = step == app.active_step;
+                            let tag = if is_compact {
+                                format!("{:02}", step.number())
+                            } else {
+                                format!("{:02} {}", step.number(), step.short_name())
+                            };
+                            let col = if selected {
+                                theme.info_amber
+                            } else if applied_here {
+                                theme.text_primary
+                            } else {
+                                theme.text_muted
+                            };
+                            if ui
+                                .selectable_label(selected, RichText::new(tag).small().color(col))
+                                .clicked()
+                            {
+                                jump_to = Some(step);
+                            }
                         }
-                        let applied_here = step.number() <= eval_num;
-                        let selected = step == app.active_step;
-                        let tag = if is_compact {
-                            format!("{:02}", step.number())
-                        } else {
-                            format!("{:02} {}", step.number(), step.short_name())
-                        };
-                        let col = if selected {
-                            theme.info_amber
-                        } else if applied_here {
-                            theme.text_primary
-                        } else {
-                            theme.text_muted
-                        };
-                        if ui
-                            .selectable_label(selected, RichText::new(tag).small().color(col))
-                            .clicked()
-                        {
-                            jump_to = Some(step);
-                        }
-                    }
+                    });
                     if enabled_steps.len() > show_max {
                         ui.label(
                             RichText::new(format!("+{}", enabled_steps.len() - show_max))
@@ -564,43 +570,45 @@ pub fn render_active_chain_bar(app: &mut AstroStudioApp, ui: &mut egui::Ui, is_c
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    if !is_compact {
-                        let cmp_lbl = match app.compare_ref {
-                            CompareReference::Original => "Before: Raw",
-                            CompareReference::PreviousStep => "Before: Prev Step",
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if !is_compact {
+                            let cmp_lbl = match app.compare_ref {
+                                CompareReference::Original => "Before: Raw",
+                                CompareReference::PreviousStep => "Before: Prev Step",
+                            };
+                            let cmp_resp = ui.selectable_label(
+                                app.compare_ref == CompareReference::PreviousStep,
+                                RichText::new(cmp_lbl).small(),
+                            );
+                            app.ui_probe
+                                .record_rect("compare_ref_toggle", cmp_resp.rect);
+                            if cmp_resp.clicked() {
+                                app.compare_ref = match app.compare_ref {
+                                    CompareReference::Original => CompareReference::PreviousStep,
+                                    CompareReference::PreviousStep => CompareReference::Original,
+                                };
+                                refresh = true;
+                            }
+                        }
+
+                        let view_lbl = match app.view_mode {
+                            PipelineViewMode::UpToSelected => "View: Through Step",
+                            PipelineViewMode::FinalOutput => "View: Final Output",
                         };
-                        let cmp_resp = ui.selectable_label(
-                            app.compare_ref == CompareReference::PreviousStep,
-                            RichText::new(cmp_lbl).small(),
+                        let view_resp = ui.selectable_label(
+                            app.view_mode == PipelineViewMode::FinalOutput,
+                            RichText::new(view_lbl).small(),
                         );
                         app.ui_probe
-                            .record_rect("compare_ref_toggle", cmp_resp.rect);
-                        if cmp_resp.clicked() {
-                            app.compare_ref = match app.compare_ref {
-                                CompareReference::Original => CompareReference::PreviousStep,
-                                CompareReference::PreviousStep => CompareReference::Original,
+                            .record_rect("view_mode_toggle", view_resp.rect);
+                        if view_resp.clicked() {
+                            app.view_mode = match app.view_mode {
+                                PipelineViewMode::UpToSelected => PipelineViewMode::FinalOutput,
+                                PipelineViewMode::FinalOutput => PipelineViewMode::UpToSelected,
                             };
                             refresh = true;
                         }
-                    }
-
-                    let view_lbl = match app.view_mode {
-                        PipelineViewMode::UpToSelected => "View: Through Step",
-                        PipelineViewMode::FinalOutput => "View: Final Output",
-                    };
-                    let view_resp = ui.selectable_label(
-                        app.view_mode == PipelineViewMode::FinalOutput,
-                        RichText::new(view_lbl).small(),
-                    );
-                    app.ui_probe
-                        .record_rect("view_mode_toggle", view_resp.rect);
-                    if view_resp.clicked() {
-                        app.view_mode = match app.view_mode {
-                            PipelineViewMode::UpToSelected => PipelineViewMode::FinalOutput,
-                            PipelineViewMode::FinalOutput => PipelineViewMode::UpToSelected,
-                        };
-                        refresh = true;
-                    }
+                    });
                 });
             });
         });
