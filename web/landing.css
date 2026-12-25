@@ -2453,8 +2453,99 @@ code {
 }
 
 /* ================================================================ */
+/* /TOOLS CURATED RESOURCE LIBRARY                                  */
+/* ================================================================ */
+.tools-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.tool-card {
+  position: relative;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.tool-card:hover {
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+}
+
+.tool-card:has(.tool-title-link:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tool-badge {
+  color: var(--accent);
+  border-color: var(--border-copper);
+  align-self: flex-start;
+}
+
+.tool-card h3 {
+  line-height: 1.3;
+}
+
+.tool-title-link {
+  display: inline;
+  font: inherit;
+  color: var(--text);
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+
+/* Stretch the title link over the whole card so the card is one target. */
+.tool-title-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.tool-title-link:focus-visible {
+  outline: none;
+}
+
+.tool-card:hover .tool-title-link {
+  color: var(--accent);
+}
+
+.tool-ext-icon {
+  display: inline-block;
+  margin-left: 4px;
+  vertical-align: -1px;
+  color: var(--dim);
+  transition: color 140ms ease;
+}
+
+.tool-card:hover .tool-ext-icon {
+  color: var(--accent);
+}
+
+.tool-summary {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.tool-url {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+/* ================================================================ */
 /* RESPONSIVE BREAKPOINTS                                           */
 /* ================================================================ */
+@media (max-width: 1120px) {
+  .nav-links {
+    gap: 13px;
+  }
+
+  .theme-btn {
+    padding: 0 7px;
+  }
+}
+
 @media (max-width: 1020px) {
   .hero-top,
   .step-detail-grid,

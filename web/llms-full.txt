@@ -5,6 +5,7 @@
 - **URL:** https://astro.orosant.com/
 - **Workspace:** https://astro.orosant.com/studio
 - **Guides & Glossary:** https://astro.orosant.com/learn
+- **Curated Astronomy Tools:** https://astro.orosant.com/tools
 - **Repository:** https://github.com/vidulkumar/astro-studio
 - **Version:** 0.8.0
 - **License:** MIT OR Apache-2.0

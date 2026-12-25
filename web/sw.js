@@ -1,10 +1,13 @@
-const CACHE_NAME = "astrophoto-studio-v6";
+const CACHE_NAME = "astrophoto-studio-v7";
 const PRECACHE_URLS = [
   "/",
   "/learn",
+  "/tools",
   "/studio",
   "/landing.css",
   "/landing.js",
+  "/tools-data.js",
+  "/tools.js",
   "/file_bridge.js",
   "/opfs.js",
   "/ai_onnx.js",
@@ -107,6 +110,8 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/" ||
     url.pathname === "/learn" ||
     url.pathname === "/learn.html" ||
+    url.pathname === "/tools" ||
+    url.pathname === "/tools.html" ||
     url.pathname === "/studio" ||
     url.pathname === "/studio.html" ||
     /\.(html|js|css|webmanifest)$/.test(url.pathname)

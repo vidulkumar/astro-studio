@@ -18,6 +18,8 @@
     "test:e2e:presets": "node e2e/presets_and_pipeline.e2e.mjs",
     "test:e2e:redesign": "node e2e/redesign_ux.e2e.mjs",
     "test:e2e:perf": "node e2e/perf_mobile.mjs",
+    "test:e2e:tools": "node e2e/tools.e2e.mjs",
+    "test:tools-data": "node --test e2e/tools_data.test.mjs",
     "deploy:dry-run": "wrangler deploy --dry-run",
     "deploy": "wrangler deploy"
   },

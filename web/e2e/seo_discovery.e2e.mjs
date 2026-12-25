@@ -42,6 +42,7 @@ async function main() {
     "https://astro.orosant.com/",
     "https://astro.orosant.com/studio",
     "https://astro.orosant.com/learn",
+    "https://astro.orosant.com/tools",
   ]) {
     assert(sitemapText.includes(`<loc>${loc}</loc>`), `sitemap.xml missing ${loc}`);
   }
@@ -121,6 +122,20 @@ async function main() {
   assert(lGraph.some((n) => n["@type"] === "FAQPage"), "/learn JSON-LD missing FAQPage");
   assert(learnHtml.includes("Learn astrophotography editing"), "/learn missing learning heading");
   assert(learnHtml.includes("<search class=\"glossary-toolbar\""), "/learn missing <search> landmark");
+
+  // 8. Tools page metadata, JSON-LD, and discovery
+  const toolsRes = await fetchCheck("/tools");
+  const toolsHtml = await toolsRes.text();
+  const toolsLd = extractJsonLdBlocks(toolsHtml, "/tools");
+  const tGraph = toolsLd[0]["@graph"] || [];
+  assert(tGraph.some((n) => n["@type"] === "WebPage"), "/tools JSON-LD missing WebPage");
+  assert(tGraph.some((n) => n["@type"] === "BreadcrumbList"), "/tools JSON-LD missing BreadcrumbList");
+  const toolsList = tGraph.find((n) => n["@type"] === "ItemList");
+  assert(toolsList && Array.isArray(toolsList.itemListElement) && toolsList.itemListElement.length === 3, "/tools JSON-LD expected 3 ItemList entries");
+  assert(toolsHtml.includes('rel="canonical" href="https://astro.orosant.com/tools"'), "/tools missing canonical");
+  assert(toolsHtml.includes("Planispheres &amp; Star Wheels"), "/tools missing planisphere category heading");
+  assert(toolsHtml.includes("/tools.js"), "/tools missing tools renderer script");
+  assert(llmsText.includes("https://astro.orosant.com/tools"), "llms.txt missing /tools link");
 
   console.log("ALL SEO, LLM, AND REAL SAMPLE DISCOVERY CHECKS PASSED");
 }

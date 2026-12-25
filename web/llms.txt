@@ -31,6 +31,7 @@ Current version: 0.8.0
 - [Home & Interactive Comparison](https://astro.orosant.com/): Before/after wipe comparison using real NASA/ESA Hubble Heritage FITS datasets, Bortle sky selector, interactive 00–17 stage explorer, and local drag-and-drop entry.
 - [Interactive Darkroom Workspace](https://astro.orosant.com/studio): Rust/WASM + WebGPU/WebGL2 editor supporting URL launch parameters (`mode`, `target`, `preset`, `step`, `enable`).
 - [Learn & Reference Hub](https://astro.orosant.com/learn): Plain-English rules, target recipes, 11 troubleshooting guides, interactive filter advisor with 380–720 nm spectrum chart, 11 free practice data archives, 14 companion software tools, and 12-term glossary.
+- [Curated Astronomy Tools](https://astro.orosant.com/tools): Hand-picked planisphere generators and star-wheel tools, grouped by category, including printable PDF/SVG kits, open-source generator scripts, and 3D-printable STL models.
 - [Full Technical Reference for LLMs](https://astro.orosant.com/llms-full.txt): Complete pipeline stages, formats, limits, URL parameters, sample dataset provenance, and disambiguation details.
 
 ## Built-In Real Observatory Sample Datasets
