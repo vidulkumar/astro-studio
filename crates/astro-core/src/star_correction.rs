@@ -1,4 +1,4 @@
-//! Step 5: Star Detection, 2D Second-Moment PSF Estimation & Masked Star Correction (Linear).
+//! Step 6: Star Detection, 2D Second-Moment PSF Estimation & Masked Star Correction (Linear).
 
 use serde::{Deserialize, Serialize};
 

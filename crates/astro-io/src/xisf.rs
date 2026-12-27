@@ -137,7 +137,11 @@ pub fn decode_xisf_with_limit(
 
 /// Encodes a planar RGB image as an uncompressed Float32 planar XISF (PixInsight-native).
 pub fn encode_xisf_f32(image: &AstroImage) -> Vec<u8> {
-    let channels = if image.metadata.is_mono_source { 1 } else { 3 };
+    let channels = if image.metadata.is_mono_source && image.r == image.g && image.g == image.b {
+        1
+    } else {
+        3
+    };
     let planes: Vec<&[f32]> = [&image.r[..], &image.g[..], &image.b[..]]
         .into_iter()
         .take(channels)
@@ -344,12 +348,27 @@ fn read_payload(bytes: &[u8], header: &ImageHeader) -> Result<Vec<u8>, IoError> 
     let Some(compression) = &header.compression else {
         return Ok(block.to_vec());
     };
+    if compression.uncompressed_size > crate::MAX_DECOMPRESSED_BYTES {
+        return Err(xisf_err(format!(
+            "compressed image declares {} bytes uncompressed (exceeds {} byte limit)",
+            compression.uncompressed_size,
+            crate::MAX_DECOMPRESSED_BYTES
+        )));
+    }
     let out = match compression.codec.as_str() {
         "zlib" => {
-            let mut buf = Vec::with_capacity(compression.uncompressed_size);
+            let cap = compression.uncompressed_size.min(16 * 1024 * 1024);
+            let mut buf = Vec::with_capacity(cap);
             ZlibDecoder::new(block)
+                .take(crate::MAX_DECOMPRESSED_BYTES as u64 + 1)
                 .read_to_end(&mut buf)
                 .map_err(|err| xisf_err(format!("zlib inflate failed: {err}")))?;
+            if buf.len() > crate::MAX_DECOMPRESSED_BYTES {
+                return Err(xisf_err(format!(
+                    "zlib stream exceeds {} byte uncompressed limit",
+                    crate::MAX_DECOMPRESSED_BYTES
+                )));
+            }
             buf
         }
         "lz4" | "lz4hc" => lz4_flex::block::decompress(block, compression.uncompressed_size)

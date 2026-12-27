@@ -141,7 +141,7 @@ pub const STEP_GUIDES: [StepSoftwareMap; 17] = [
     StepSoftwareMap {
         step: PipelineStep::ChromaCleanup,
         goal: "Smooth lingering post-stretch CIELAB a*/b* color mottling in dark dust and polluted edges.",
-        aim_for: "Large 10–30px magenta/cyan sky blotches vanish while L* brightness detail stays 100% crisp.",
+        aim_for: "Large 10–30px magenta/cyan sky blotches vanish while optional sky-masked L* denoising (default 0.35) calms empty-sky grain and nebula edges stay crisp.",
         pixinsight: "MLT Chrominance (Mask-Guided)",
         siril: "Banding / Chroma Denoise",
         photoshop_gimp: "Color-Mode Blurred Noise Layer",
@@ -157,12 +157,12 @@ pub const STEP_GUIDES: [StepSoftwareMap; 17] = [
         siril: "CLAHE (Local Contrast)",
         photoshop_gimp: "Clarity / High-Radius Unsharp Mask",
         other_tools: "Darktable Local Contrast",
-        when_to_use: "After stretching when bright cores (M42/M31) look flat. Keep 'Protect Stars' ON if skipping Step 8.",
+        when_to_use: "After stretching when bright cores (M42/M31) look flat. Keep 'Protect Stars' ON if skipping Step 9.",
         watch_out: "Keep Blend Amount between 0.25 and 0.50; higher values accentuate noise.",
     },
     StepSoftwareMap {
         step: PipelineStep::StarRecomposition,
-        goal: "Stretch Stars-Only gently with Arcsinh to preserve star color, then Screen-blend back.",
+        goal: "Recombine Stars-Only via matched-curve GHS unscreen/screen recomposition (or Arcsinh star stretch fallback), merged with Screen or Add blend.",
         aim_for: "Crisp golden, orange, and blue stars framing your nebula without stealing focus or clipping white.",
         pixinsight: "PixelMath Screen (~(~starless * ~stars))",
         siril: "Star Recomposition (Arcsinh + Screen)",
@@ -300,7 +300,7 @@ pub fn control_hint(key: &str) -> &'static str {
         "rec_opacity" => "Master star presence (0.80–1.00); dial slightly lower to showcase wispy starless nebulae.",
         // Step 15 SCNR Cast Cleanup
         "scnr_channel" => "Green fixes Bayer green haze; Magenta (inverted green SCNR) wipes purple/magenta corners & mottling.",
-        "scnr_method" => "Average Neutral gives strong natural cast cleanup; Max Neutral is gentler on teal OIII clouds.",
+        "scnr_method" => "Average Neutral gives strong natural cast cleanup; Maximum Neutral is gentler on teal OIII clouds; Minimum Neutral is the most conservative clamp.",
         "scnr_amount" => "Controls how strongly excess green or magenta cast is clamped toward neutral.",
         "scnr_lightness" => "Keeps nebula brightness unchanged when removing an unwanted color channel.",
         "scnr_shadow" => "Restricts SCNR toward dark sky/shadows so genuine red/teal bright nebula cores stay untouched.",

@@ -1,4 +1,4 @@
-//! Step 16: Adaptive CIELAB/HSL Vibrance & Selective Cosmic Hue Boost with Pollution Guard (Non-Linear).
+//! Step 16: Adaptive HSL Vibrance & Selective Cosmic Hue Boost with Pollution Guard (Non-Linear).
 
 use serde::{Deserialize, Serialize};
 

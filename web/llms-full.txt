@@ -55,20 +55,20 @@ Astrophoto Studio exposes 18 numbered stages (`00`–`17`). Stage `00` is the ra
 | Step | Name | Status | Summary | Equivalent Tools |
 | :--- | :--- | :--- | :--- | :--- |
 | `00` | Raw Camera | View only | Displays unstretched raw sensor values linearly (normally near-black). | PixInsight Blink, FITS Liberator |
-| `01` | Single Exposure | Active | Opens a single exposure or pre-stacked master and applies Bayer CFA demosaicing (RGGB/BGGR/GRBG/GBRG). | PixInsight Debayer, Siril Conversion |
+| `01` | Single Exposure | Active | Opens a single exposure or pre-stacked master and applies 5×5 Malvar-He-Cutler Bayer CFA demosaicing (with 2×2 superpixel mode; RGGB/BGGR/GRBG/GBRG). | PixInsight Debayer, Siril Conversion |
 | `02` | Calibration & Stacking | **Planned (not implemented)** | Multi-frame dark/flat/bias calibration, registration, and stacking. Use Siril, DeepSkyStacker, or ASTAP externally. | PixInsight WBPP, Siril Stacking |
 | `03` | Auto-STF | Active | Non-destructive Screen Transfer Function display boost (linked or unlinked RGB). Never mutates underlying linear pixels. | PixInsight STF, Siril AutoStretch |
 | `04` | Linear Border Trim | Active | Crops dark zero-overlap rims left by dithering/stacking so background models do not dip at borders. | PixInsight DynamicCrop (Linear) |
 | `05` | Background Extraction | Active | Builds a sigma-clipped Pollution & Signal Mask; two-pass Vignette + Glow division and Thin-Plate RBF spline subtraction. | PixInsight DBE/ABE, Siril RBF, GraXpert |
-| `06` | Star Correction | Active | Fits unsaturated star Moffat PSF profiles to tighten soft seeing blur or slight tracking elongation. | BlurXTerminator, Siril PSF |
+| `06` | Star Correction | Active | Fits 2D second-moment PSF profiles on unsaturated stars to tighten soft seeing blur or slight tracking elongation. | BlurXTerminator, Siril PSF |
 | `07` | Color Calibration | Active | Background neutralization and star-based white-point balancing while data is linear. | PixInsight BN/SPCC, Siril PCC |
 | `08` | Deconvolution | Active | Regularized Richardson-Lucy deconvolution with auto-fitted Moffat PSF and TV regularization, run **before** star separation. | PixInsight RL Deconvolution, Siril RL |
 | `09` | Star Removal (Fork) | Active | Forks the DAG into independent **Starless** (gas/dust/galaxies) and **Stars-Only** tracks merged later at Step `14`. | StarXTerminator, StarNet++ v2 |
-| `10` | Linear Denoise | Active | Edge-aware guided and up to 6-scale wavelet denoising weighted by the Pollution Mask before stretching. | PixInsight MLT, GraXpert Denoise |
+| `10` | Linear Denoise | Active | 4–6 scale B3-spline À Trous wavelet denoising weighted by blurred inverse luminance and the Pollution Mask before stretching. | PixInsight MLT, GraXpert Denoise |
 | `11` | Stretch (GHS) | Active | Generalized Hyperbolic Stretch anchored at Symmetry Point (SP) with Highlight Protection (HP) and polluted-edge roll-off. | PixInsight GHS, Siril GHS |
-| `12` | Chroma Blotch Cleanup | Active | Post-stretch CIELAB (`a*`/`b*`) 4–6 scale wavelet chrominance smoothing preserving luminance sharpness. | PixInsight MLT (Chrominance) |
+| `12` | Chroma Blotch Cleanup | Active | Post-stretch CIELAB (`a*`/`b*`) 4–6 scale wavelet chrominance smoothing plus optional sky-masked `L*` denoising (default `luma_denoise = 0.35`) keeping nebula edges crisp. | PixInsight MLT (Chrominance) |
 | `13` | Local Contrast | Active | Multi-scale CIELAB `L*` CLAHE with optional DoG star protection to separate bright ridges and dark dust lanes. | PixInsight LHE, Siril CLAHE |
-| `14` | Star Recomposition | Active | Stretches the isolated Stars-Only track with color-safe Arcsinh math and merges onto the starless track via Screen blend. | PixelMath Screen, Siril Star Recomposition |
+| `14` | Star Recomposition | Active | Recombines the isolated Stars-Only track using matched-curve GHS unscreen/screen recomposition (`recompose_stars_matched`), with color-safe Arcsinh star stretch fallback, merged via Screen/Add blend. | PixelMath Screen, Siril Star Recomposition |
 | `15` | SCNR Cast Cleanup | Active | Suppresses residual green Bayer casts or inverted magenta light-pollution casts before boosting color. | PixInsight SCNR, Siril Remove Green Noise |
 | `16` | Vibrance | Active | Adaptive HSL vibrance with shadow and polluted-edge guards to enrich true nebula and galaxy hues. | PixInsight ColorSaturation |
 | `17` | Final Adjustment | Active | Spline RGB/Luminance curves, fine crop/rotation, clipping overlay, wipe/side-by-side compare, and full-res export. | CurvesTransformation + DynamicCrop |

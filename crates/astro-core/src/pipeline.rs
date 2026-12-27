@@ -315,19 +315,19 @@ impl PipelineStep {
                 "Generalized Hyperbolic Stretch with optional polluted-edge saturation and stretch roll-off."
             }
             Self::ChromaCleanup => {
-                "Post-stretch mask-guided CIELAB a*/b* multi-scale wavelet chroma cleanup leaving luminance untouched."
+                "Post-stretch mask-guided CIELAB a*/b* multi-scale wavelet chroma cleanup plus optional sky-masked L* denoising (default luma_denoise = 0.35)."
             }
             Self::LocalContrast => {
                 "Multi-scale CLAHE / Local Histogram Equalization on CIELAB L* with star protection."
             }
             Self::StarRecomposition => {
-                "Independent Arcsinh/GHS star stretch merged back via Screen Blend."
+                "Matched-curve GHS unscreen/screen star recomposition with Arcsinh stretch fallback and Screen/Add blend."
             }
             Self::ColourNeutralization => {
                 "Subtractive Chromatic Noise Reduction clamping green or magenta cast before boosting vibrance."
             }
             Self::Vibrance => {
-                "CIELAB/HSL adaptive saturation inversely weighted by existing chroma and pollution mask."
+                "HSL adaptive saturation inversely weighted by existing chroma and pollution mask."
             }
             Self::FinalAdjustment => {
                 "Cubic-spline RGB/L curves, crop/rotate, Before/After wipe, and 16-bit export."

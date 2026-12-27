@@ -155,10 +155,14 @@ impl AstroStudioApp {
             self.pending_edit_label = None;
             self.recipe_autosave_dirty = false;
             self.recipe_saved_label = None;
-            self.available_saved_recipe =
-                crate::storage::load_recipe(&image.metadata.name).filter(|r| {
-                    !r.params.enabled_processing_steps().is_empty()
-                        && (r.image_dims == [0, 0] || r.image_dims == [image.width, image.height])
+            self.available_saved_recipe = crate::storage::load_recipe(&image.metadata.name)
+                .filter(|r| {
+                    crate::storage::is_recipe_compatible(
+                        r,
+                        &image.metadata.name,
+                        image.width,
+                        image.height,
+                    )
                 });
             self.view_mode = PipelineViewMode::UpToSelected;
             self.compare_ref = CompareReference::Original;
@@ -241,11 +245,17 @@ impl AstroStudioApp {
         if eval_step.is_non_linear() && self.params.ghs.enabled {
             self.ensure_auto_ghs_computed();
         }
-        let proxy_edge = if is_compact_viewport() {
-            MOBILE_PROXY_MAX_LONG_EDGE
-        } else {
-            PROXY_MAX_LONG_EDGE
-        };
+        let proxy_edge = self
+            .proxy_dag
+            .as_ref()
+            .map(|d| d.source().width.max(d.source().height))
+            .unwrap_or_else(|| {
+                if is_compact_viewport() {
+                    MOBILE_PROXY_MAX_LONG_EDGE
+                } else {
+                    PROXY_MAX_LONG_EDGE
+                }
+            });
         let Some(full) = &self.full_image else {
             self.status_message = "No image loaded to export".to_owned();
             return;

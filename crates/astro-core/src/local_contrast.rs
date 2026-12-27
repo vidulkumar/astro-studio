@@ -55,7 +55,7 @@ pub fn apply_local_contrast(img: &AstroImage, cfg: &LocalContrastConfig) -> Loca
     apply_local_contrast_masked(img, cfg, false)
 }
 
-/// Applies Zuiderveld tiled bilinear CLAHE on CIELAB `L*`, shielding compact stars when Step 8 was skipped.
+/// Applies Zuiderveld tiled bilinear CLAHE on CIELAB `L*`, shielding compact stars when Step 9 was skipped.
 pub fn apply_local_contrast_masked(
     img: &AstroImage,
     cfg: &LocalContrastConfig,

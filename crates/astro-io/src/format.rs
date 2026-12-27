@@ -61,7 +61,7 @@ pub const FORMAT_CATALOG: &[FormatInfo] = &[
         format: ImageFormat::Jpeg,
         label: "JPEG",
         extensions: &["jpg", "jpeg"],
-        notes: "8-bit sRGB, linearized on load (lossy: for quick tests only)",
+        notes: "8-bit sRGB (non-linear; lossy: for quick tests only)",
     },
 ];
 

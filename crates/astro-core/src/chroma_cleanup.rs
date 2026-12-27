@@ -1,5 +1,5 @@
 //! Step 12: Post-Stretch CIELAB Chroma-Only Multi-Scale À Trous Wavelet Cleanup (Starless).
-//! Leaves `L*` luminance untouched while crushing 10–30px chromatic blotches in dark shadows & polluted zones.
+//! Crushes 10–30px chromatic blotches in dark shadows & polluted zones, with optional sky-masked `L*` denoising (default `luma_denoise = 0.35`).
 
 use serde::{Deserialize, Serialize};
 

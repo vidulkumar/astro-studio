@@ -7,11 +7,11 @@
 
 Non-destructive, GPU-accelerated astrophotography processing studio built as a shared Rust **Cargo Workspace** targeting both **WebAssembly (WebGPU / WebGL2)** and **Native Desktop**.
 
-See [`docs/MASTER_PLAN.md`](./docs/MASTER_PLAN.md) for the complete 5-phase architecture, memory budget, and 15-step DAG specification.
+See [`docs/MASTER_PLAN.md`](./docs/MASTER_PLAN.md) for the complete 5-phase architecture, memory budget, and 17-step (16 active) DAG specification.
 
 ## Workspace Layout
 
-- `crates/astro-core` — Planar `f32` `AstroImage` buffers, 2048px proxy downsampler, bilinear Bayer debayering, strided median/MAD statistics, Midtones Transfer Function (STF), internal test fixtures (`sample.rs`), and 16-active-stage DAG pipeline metadata (`01`, `03`–`17`; `02` Stacking planned).
+- `crates/astro-core` — Planar `f32` `AstroImage` buffers, 2048px proxy downsampler, 5×5 Malvar-He-Cutler Bayer debayering (with 2×2 superpixel mode), strided median/MAD statistics, Midtones Transfer Function (STF), internal test fixtures (`sample.rs`), and 16-active-stage DAG pipeline metadata (`01`, `03`–`17`; `02` Stacking planned).
 - `crates/astro-io` — Pure-Rust FITS/FITS.GZ (`BITPIX` 8/16/32/-32/-64, MEF extensions, `BSCALE`/`BZERO`, `ROWORDER`, `BAYERPAT`, provenance headers), XISF (zlib/lz4), Camera RAW (DNG, CR2, NEF, ARW, ORF, RW2, RAF, PEF; convert Canon CR3 to DNG first), 8/16/32-bit int & float TIFF, PNG, and JPEG decoders + 16-bit TIFF/PNG, 32-bit XISF, and JPEG writers.
 - `crates/astro-gpu` — `wgpu` `Rgba32Float` pan/zoom display renderer with manual 4-tap bilinear filtering and real-time Step 3 Auto-Stretch (STF) WGSL fragment shader.
 - `crates/astro-ai` — `512x512` midpoint-Hann tiled inference foundation (Phase 4 ONNX / Burn integration).

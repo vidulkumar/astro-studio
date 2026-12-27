@@ -151,12 +151,22 @@ pub fn save_recipe(recipe: &SavedRecipe) -> Result<(), String> {
     }
 }
 
+pub fn is_recipe_compatible(recipe: &SavedRecipe, image_name: &str, width: u32, height: u32) -> bool {
+    recipe.schema_version == RECIPE_SCHEMA_VERSION
+        && recipe.image_name == image_name
+        && !recipe.params.enabled_processing_steps().is_empty()
+        && (recipe.image_dims == [0, 0] || recipe.image_dims == [width, height])
+}
+
 pub fn load_recipe(image_name: &str) -> Option<SavedRecipe> {
     #[cfg(target_arch = "wasm32")]
     {
         let st = local_storage()?;
         let raw = st.get_item(&recipe_key(image_name)).ok().flatten()?;
         let mut recipe = serde_json::from_str::<SavedRecipe>(&raw).ok()?;
+        if recipe.schema_version != RECIPE_SCHEMA_VERSION {
+            return None;
+        }
         if !recipe.auto_synced_steps_list.is_empty() {
             recipe.auto_synced_steps = [false; 18];
             for &idx in &recipe.auto_synced_steps_list {
@@ -181,4 +191,51 @@ pub fn clear_recipe(image_name: &str) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = image_name;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_recipe(image_name: &str, dims: [u32; 2]) -> SavedRecipe {
+        let mut params = PipelineParams::clean_start(true);
+        params.scnr.enabled = true;
+        SavedRecipe {
+            schema_version: RECIPE_SCHEMA_VERSION,
+            image_name: image_name.to_owned(),
+            image_dims: dims,
+            params,
+            ..SavedRecipe::default()
+        }
+    }
+
+    #[test]
+    fn recipe_compatibility_checks_schema_name_dims_and_enabled_steps() {
+        let long_prefix = "a".repeat(72);
+        let name_a = format!("{long_prefix}_frame_A.fits");
+        let name_b = format!("{long_prefix}_frame_B.fits");
+
+        let valid = sample_recipe(&name_a, [2000, 1000]);
+        assert!(is_recipe_compatible(&valid, &name_a, 2000, 1000));
+
+        // Legacy/unspecified [0, 0] dims remain compatible when schema/name/steps match.
+        let any_dims = sample_recipe(&name_a, [0, 0]);
+        assert!(is_recipe_compatible(&any_dims, &name_a, 2000, 1000));
+
+        // schema_version mismatch rejected.
+        let mut wrong_schema = valid.clone();
+        wrong_schema.schema_version = RECIPE_SCHEMA_VERSION - 1;
+        assert!(!is_recipe_compatible(&wrong_schema, &name_a, 2000, 1000));
+
+        // image_name collision past the 72-char key prefix rejected.
+        assert!(!is_recipe_compatible(&valid, &name_b, 2000, 1000));
+
+        // Dimensions mismatch rejected.
+        assert!(!is_recipe_compatible(&valid, &name_a, 1920, 1080));
+
+        // Empty enabled processing steps rejected.
+        let mut no_steps = valid;
+        no_steps.params = PipelineParams::clean_start(true);
+        assert!(!is_recipe_compatible(&no_steps, &name_a, 2000, 1000));
+    }
 }

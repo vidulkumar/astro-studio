@@ -53,6 +53,21 @@ fn mix_sig(a: u64, b: u64) -> u64 {
     x.wrapping_mul(0x94d0_49bb_1331_11eb) ^ (x >> 31)
 }
 
+#[inline]
+fn sanitize_plane(plane: &mut [f32]) {
+    for v in plane {
+        *v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    }
+}
+
+#[inline]
+fn sanitize_image(mut img: AstroImage) -> AstroImage {
+    sanitize_plane(&mut img.r);
+    sanitize_plane(&mut img.g);
+    sanitize_plane(&mut img.b);
+    img
+}
+
 /// Content-addressed DAG cache node. Comparing `input_sig` + `cfg` against monotonic `output_gen`
 /// guarantees that enabling or editing ANY upstream node (such as Step 09 Star Removal) ALWAYS
 /// propagates cleanly down every downstream branch on subsequent evaluations.
@@ -169,6 +184,7 @@ pub struct DagPipelineCache {
 impl DagPipelineCache {
     pub fn new(source: AstroImage, source_gen: u64) -> Self {
         let base_gen = source_gen.max(1);
+        let source = sanitize_image(source);
         Self {
             source_gen: base_gen,
             next_gen: base_gen.saturating_add(1),
@@ -200,7 +216,7 @@ impl DagPipelineCache {
     }
 
     pub fn set_source(&mut self, source: AstroImage, source_gen: u64) {
-        self.source = source;
+        self.source = sanitize_image(source);
         self.source_gen = source_gen.max(self.next_gen + 1);
         self.next_gen = self.source_gen.saturating_add(1);
         self.external_starless = None;
@@ -228,7 +244,7 @@ impl DagPipelineCache {
 
     /// Injects an external ONNX-inferred starless output into Step 8 while preserving `stars_only = Orig - Starless`.
     pub fn set_external_starless(&mut self, starless: Option<AstroImage>) {
-        self.external_starless = starless;
+        self.external_starless = starless.map(sanitize_image);
         self.external_gen = self.external_gen.saturating_add(1);
         self.removal.invalidate();
         self.active_star_removal = None;
@@ -237,7 +253,7 @@ impl DagPipelineCache {
 
     /// Injects an external ONNX-inferred denoised output into Step 10 on the starless branch.
     pub fn set_external_denoised(&mut self, denoised: Option<AstroImage>) {
-        self.external_denoised = denoised;
+        self.external_denoised = denoised.map(sanitize_image);
         self.external_gen = self.external_gen.saturating_add(1);
         self.denoise.invalidate();
         self.cached_stats_step = None;
@@ -2121,7 +2137,7 @@ impl StreamingPipelineExport {
             })
             .collect();
         Self {
-            current: Some(source),
+            current: Some(sanitize_image(source)),
             stars_only: None,
             starless_linear: None,
             pollution_mask: None,
@@ -2140,8 +2156,8 @@ impl StreamingPipelineExport {
         ext_starless: Option<AstroImage>,
         ext_denoised: Option<AstroImage>,
     ) -> Self {
-        self.ext_starless = ext_starless;
-        self.ext_denoised = ext_denoised;
+        self.ext_starless = ext_starless.map(sanitize_image);
+        self.ext_denoised = ext_denoised.map(sanitize_image);
         self
     }
 

@@ -80,7 +80,7 @@
               { "@type": "DefinedTerm", "name": "Richardson-Lucy Deconvolution", "description": "Mathematically reverses mild atmospheric blur before star separation using a radial Moffat PSF (auto-fitted from Step 6) and TV regularization so background sky noise stays calm." },
               { "@type": "DefinedTerm", "name": "Starless Fork & Screen Blend", "description": "Separates stars onto a dedicated layer so you can stretch faint clouds deeply without bloating stars, then merges stars back via matched-curve Screen blend." },
               { "@type": "DefinedTerm", "name": "GHS (Generalized Hyperbolic Stretch)", "description": "Precision brightness stretch anchored at your dark sky peak (Symmetry Point SP) with dedicated Highlight Protection (HP) so bright cores never clip white." },
-              { "@type": "DefinedTerm", "name": "CIELAB Chroma Wavelet Cleanup", "description": "Separates lightness (L*) from color opponents (a*/b*) and smooths wide 16-32 pixel rainbow blotches strictly in the color channels while leaving fine brightness detail 100% sharp." },
+              { "@type": "DefinedTerm", "name": "CIELAB Chroma Wavelet Cleanup", "description": "Separates lightness (L*) from color opponents (a*/b*) and smooths wide 16-32 pixel rainbow blotches in the color channels, with optional sky-masked L* denoising (default luma_denoise = 0.35) while keeping nebula and edge luminance crisp." },
               { "@type": "DefinedTerm", "name": "CLAHE Local Contrast", "description": "Contrast-Limited Adaptive Histogram Equalization boosts local separation between dark dust veins and glowing nebula clouds with optional automatic star protection." },
               { "@type": "DefinedTerm", "name": "SCNR (Green & Magenta Cast Cleanup)", "description": "Clamps stray green pixels (from dual-green Bayer sensors) or inverted purple/magenta casts (from heavy light pollution) back toward neutral gray before final vibrance." },
               { "@type": "DefinedTerm", "name": "FITS, XISF, DNG & 16-Bit TIFF", "description": "Astronomical formats storing 16-bit integer or 32-bit floating-point values without JPEG compression loss. Export finished photos as 16-bit TIFF/PNG for printing or 95% JPEG for sharing." }
@@ -924,7 +924,7 @@
               <h3>RBF Background Extraction &amp; Pollution Mask &mdash; Step 05</h3>
               <p>Samples clean empty patches of sky while ignoring textured nebulae and stars, then fits a smooth Thin-Plate Spline surface to divide out corner vignetting and subtract streetlight glow.</p>
             </article>
-            <article class="glossary-card" data-term="psf moffat star correction fwhm elongation">
+            <article class="glossary-card" data-term="psf second moment star correction fwhm elongation">
               <h3>PSF &amp; FWHM (Star Correction) &mdash; Step 06</h3>
               <p>Point Spread Function describes how tightly your optics focus a pinpoint star. FWHM is the star's width in pixels; Step 06 measures stars and gently rounds mild seeing blur or tracking drift.</p>
             </article>
@@ -942,7 +942,7 @@
             </article>
             <article class="glossary-card" data-term="cielab chroma cleanup wavelet blotches noise mottling">
               <h3>CIELAB Chroma Wavelet Cleanup &mdash; Step 12</h3>
-              <p>Separates lightness (L*) from color opponents (a*/b*) and smooths wide 16&ndash;32 pixel rainbow blotches strictly in the color channels while leaving fine brightness detail 100% sharp.</p>
+              <p>Separates lightness (L*) from color opponents (a*/b*) and smooths wide 16&ndash;32 pixel rainbow blotches in the color channels, with optional sky-masked L* denoising (default <code>luma_denoise = 0.35</code>) while keeping nebula and edge luminance crisp.</p>
             </article>
             <article class="glossary-card" data-term="clahe local contrast histogram equalization">
               <h3>CLAHE Local Contrast &mdash; Step 13</h3>

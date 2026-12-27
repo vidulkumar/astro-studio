@@ -19,13 +19,26 @@ pub struct ImageStats {
     pub sample_count: usize,
 }
 
-/// Computes the sample median in place via O(n) selection.
+/// Computes the sample median in place via O(n) selection, ignoring non-finite values.
 pub fn median_in_place(vals: &mut [f32]) -> f32 {
     if vals.is_empty() {
         return 0.0;
     }
-    let mid = vals.len() / 2;
-    let (_, med, _) = vals.select_nth_unstable_by(mid, f32::total_cmp);
+    let mut finite_len = 0usize;
+    for i in 0..vals.len() {
+        if vals[i].is_finite() {
+            if finite_len != i {
+                vals.swap(finite_len, i);
+            }
+            finite_len += 1;
+        }
+    }
+    if finite_len == 0 {
+        return 0.0;
+    }
+    let finite = &mut vals[..finite_len];
+    let mid = finite.len() / 2;
+    let (_, med, _) = finite.select_nth_unstable_by(mid, f32::total_cmp);
     *med
 }
 
@@ -61,9 +74,11 @@ pub fn strided_mad(vals: &[f32], max_samples: usize) -> f32 {
     }
     let med = median_in_place(&mut sample);
     for v in &mut sample {
-        *v = (*v - med).abs();
+        let d = (*v - med).abs();
+        *v = if d.is_finite() { d } else { 0.0 };
     }
-    median_in_place(&mut sample) * MAD_SCALE
+    let mad = median_in_place(&mut sample) * MAD_SCALE;
+    if mad.is_finite() { mad } else { 0.0 }
 }
 
 fn channel_stats(plane: &[f32], stride: usize) -> (ChannelStats, [u32; 256], usize) {
@@ -95,9 +110,11 @@ fn channel_stats(plane: &[f32], stride: usize) -> (ChannelStats, [u32; 256], usi
     let count = samples.len();
     let median = median_in_place(&mut samples);
     for v in &mut samples {
-        *v = (*v - median).abs();
+        let d = (*v - median).abs();
+        *v = if d.is_finite() { d } else { 0.0 };
     }
-    let mad = median_in_place(&mut samples) * MAD_SCALE;
+    let raw_mad = median_in_place(&mut samples) * MAD_SCALE;
+    let mad = if raw_mad.is_finite() { raw_mad } else { 0.0 };
 
     (
         ChannelStats {
@@ -152,5 +169,45 @@ mod tests {
         assert!((stats.channels[0].mad - 0.01 * MAD_SCALE).abs() < 1e-6);
         assert_eq!(stats.channels[1].mad, 0.0);
         assert!((stats.channels[2].median - 0.30).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hostile_non_finite_stats_never_panic_or_return_nan() {
+        let mut all_bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        assert_eq!(median_in_place(&mut all_bad), 0.0);
+
+        let mut mixed = [f32::NAN, 0.1, f32::INFINITY, 0.3, f32::NEG_INFINITY, 0.5];
+        assert!((median_in_place(&mut mixed) - 0.3).abs() < 1e-6);
+
+        assert!((strided_median(&[f32::NAN, 0.2, 0.4, f32::INFINITY], 16) - 0.4).abs() < 1e-6);
+        assert_eq!(strided_median(&[f32::NAN, f32::INFINITY], 16), 0.0);
+
+        let mad = strided_mad(&[f32::NAN, 0.1, 0.2, 0.3, f32::NEG_INFINITY], 16);
+        assert!((mad - 0.1 * MAD_SCALE).abs() < 1e-6);
+        assert_eq!(strided_mad(&[f32::NAN, f32::INFINITY], 16), 0.0);
+
+        let overflow_mad = strided_mad(&[-f32::MAX, f32::MAX, f32::MAX], 16);
+        assert!(overflow_mad.is_finite());
+
+        let img = AstroImage::from_planes(
+            4,
+            1,
+            vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::NAN],
+            vec![f32::NAN, 0.1, 0.2, 0.3],
+            vec![-f32::MAX, f32::MAX, f32::MAX, 0.0],
+            ColorSpace::Linear,
+            ImageMetadata::default(),
+        )
+        .unwrap();
+        let stats = compute_stats(&img);
+        for ch in &stats.channels {
+            assert!(ch.min.is_finite());
+            assert!(ch.max.is_finite());
+            assert!(ch.median.is_finite());
+            assert!(ch.mad.is_finite());
+        }
+        assert_eq!(stats.sample_count, 0);
+        assert!((stats.channels[1].median - 0.2).abs() < 1e-6);
+        assert!((stats.channels[1].mad - 0.1 * MAD_SCALE).abs() < 1e-6);
     }
 }

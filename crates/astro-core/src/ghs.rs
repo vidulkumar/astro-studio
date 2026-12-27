@@ -45,40 +45,77 @@ impl Default for GhsConfig {
 }
 
 #[inline]
+fn sanitize_unit_or(v: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        fallback
+    }
+}
+
+#[inline]
 fn ghs_shape(t: f64, d: f64, b: f64) -> f64 {
     if t <= 0.0 {
         return 0.0;
     }
-    if b.abs() < 1e-4 {
+    let val = if b.abs() < 1e-4 {
         1.0 - (-d * t).exp()
     } else if b > 0.0 {
-        1.0 - (1.0 + b * d * t).powf(-1.0 / b)
+        let base = 1.0 + b * d * t;
+        if base.is_finite() && base >= 1.0 {
+            1.0 - base.powf(-1.0 / b)
+        } else {
+            1.0
+        }
     } else if (b + 1.0).abs() < 1e-4 {
-        (1.0 + d * t).ln()
+        let base = 1.0 + d * t;
+        if base.is_finite() && base >= 1.0 {
+            base.ln()
+        } else {
+            0.0
+        }
     } else {
         let abs_b = -b;
         let exp = 1.0 + 1.0 / b;
-        ((1.0 + abs_b * d * t).powf(exp) - 1.0) / (abs_b * exp)
-    }
+        let base = 1.0 + abs_b * d * t;
+        let denom = abs_b * exp;
+        if base.is_finite() && base >= 1.0 && denom.abs() > 1e-12 {
+            (base.powf(exp) - 1.0) / denom
+        } else {
+            0.0
+        }
+    };
+    if val.is_finite() { val } else { 0.0 }
 }
 
 #[inline]
 fn ghs_slope(t: f64, d: f64, b: f64) -> f64 {
     if t <= 0.0 {
-        return d;
+        return if d.is_finite() { d } else { 0.0 };
     }
-    if b.abs() < 1e-4 {
+    let val = if b.abs() < 1e-4 {
         d * (-d * t).exp()
     } else if b > 0.0 {
-        d * (1.0 + b * d * t).powf(-1.0 - 1.0 / b)
+        let base = 1.0 + b * d * t;
+        if base.is_finite() && base >= 1.0 {
+            d * base.powf(-1.0 - 1.0 / b)
+        } else {
+            0.0
+        }
     } else {
         let abs_b = -b;
-        d * (1.0 + abs_b * d * t).powf(1.0 / b)
-    }
+        let base = 1.0 + abs_b * d * t;
+        if base.is_finite() && base >= 1.0 {
+            d * base.powf(1.0 / b)
+        } else {
+            0.0
+        }
+    };
+    if val.is_finite() { val } else { 0.0 }
 }
 
 fn eval_unnormalized_ghs(x: f64, d: f64, b: f64, sp: f64, lp: f64, hp: f64) -> f64 {
-    if x < lp {
+    let val = if x < lp {
         let t_lp = sp - lp;
         let val_lp = -ghs_shape(t_lp, d, b);
         let slope_lp = ghs_slope(t_lp, d, b);
@@ -92,7 +129,8 @@ fn eval_unnormalized_ghs(x: f64, d: f64, b: f64, sp: f64, lp: f64, hp: f64) -> f
         let val_hp = ghs_shape(t_hp, d, b);
         let slope_hp = ghs_slope(t_hp, d, b);
         val_hp + slope_hp * (x - hp)
-    }
+    };
+    if val.is_finite() { val } else { 0.0 }
 }
 
 #[inline]
@@ -107,27 +145,38 @@ fn ghs_scalar_post_bp(
     y0: f64,
     inv_span: f64,
 ) -> f32 {
-    ((eval_unnormalized_ghs(x_bp, d, b, sp, lp, hp) - y0) * inv_span).clamp(0.0, 1.0) as f32
+    let y = (eval_unnormalized_ghs(x_bp, d, b, sp, lp, hp) - y0) * inv_span;
+    if y.is_finite() {
+        y.clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    }
 }
 
 /// Evaluates the normalized C¹ Generalized Hyperbolic Stretch transfer curve at `x in [0, 1]`.
 pub fn ghs_scalar(x: f32, cfg: &GhsConfig) -> f32 {
-    let bp = cfg.black_point.clamp(0.0, 0.5);
-    let x_bp = ((x - bp) / (1.0 - bp).max(1e-6)).clamp(0.0, 1.0) as f64;
-    let raw_d = cfg.stretch_factor.max(0.0) as f64;
+    let bp = sanitize_unit_or(cfg.black_point, 0.0, 0.0, 0.5);
+    let x_safe = if x.is_finite() { x } else { 0.0 };
+    let x_bp = ((x_safe - bp) / (1.0 - bp).max(1e-6)).clamp(0.0, 1.0) as f64;
+    let raw_d = sanitize_unit_or(cfg.stretch_factor, 0.0, 0.0, 20.0) as f64;
     if raw_d < 1e-5 {
         return x_bp as f32;
     }
     let d = (raw_d * 1.15).exp() - 1.0;
 
-    let b = cfg.local_intensity.clamp(-5.0, 15.0) as f64;
-    let sp = cfg.symmetry_point.clamp(1e-5, 0.999) as f64;
-    let lp = (cfg.shadow_protection as f64).clamp(0.0, sp);
-    let hp = (cfg.highlight_protection as f64).clamp(sp, 1.0);
+    let b = sanitize_unit_or(cfg.local_intensity, 0.0, -5.0, 15.0) as f64;
+    let sp = sanitize_unit_or(cfg.symmetry_point, 0.015, 1e-5, 0.999) as f64;
+    let lp = sanitize_unit_or(cfg.shadow_protection, 0.0, 0.0, sp as f32) as f64;
+    let hp = sanitize_unit_or(cfg.highlight_protection, 1.0, sp as f32, 1.0) as f64;
 
     let y0 = eval_unnormalized_ghs(0.0, d, b, sp, lp, hp);
     let y1 = eval_unnormalized_ghs(1.0, d, b, sp, lp, hp);
-    let inv_span = 1.0 / (y1 - y0).max(1e-9);
+    let span = y1 - y0;
+    let inv_span = if span.is_finite() && span > 1e-9 {
+        1.0 / span
+    } else {
+        0.0
+    };
     ghs_scalar_post_bp(x_bp, d, b, sp, lp, hp, y0, inv_span)
 }
 
@@ -273,19 +322,19 @@ pub fn apply_ghs_with_mask(
         return img.clone();
     }
 
-    let bp = cfg.black_point.clamp(0.0, 0.5);
+    let bp = sanitize_unit_or(cfg.black_point, 0.0, 0.0, 0.5);
     let inv_bp_span = 1.0 / (1.0 - bp).max(1e-6);
-    let raw_d = cfg.stretch_factor.max(0.0) as f64;
+    let raw_d = sanitize_unit_or(cfg.stretch_factor, 0.0, 0.0, 20.0) as f64;
     let is_identity = raw_d < 1e-5;
     let d = if is_identity {
         0.0
     } else {
         (raw_d * 1.15).exp() - 1.0
     };
-    let b_param = cfg.local_intensity.clamp(-5.0, 15.0) as f64;
-    let sp = cfg.symmetry_point.clamp(1e-5, 0.999) as f64;
-    let lp = (cfg.shadow_protection as f64).clamp(0.0, sp);
-    let hp = (cfg.highlight_protection as f64).clamp(sp, 1.0);
+    let b_param = sanitize_unit_or(cfg.local_intensity, 0.0, -5.0, 15.0) as f64;
+    let sp = sanitize_unit_or(cfg.symmetry_point, 0.015, 1e-5, 0.999) as f64;
+    let lp = sanitize_unit_or(cfg.shadow_protection, 0.0, 0.0, sp as f32) as f64;
+    let hp = sanitize_unit_or(cfg.highlight_protection, 1.0, sp as f32, 1.0) as f64;
     let y0 = if is_identity {
         0.0
     } else {
@@ -296,7 +345,12 @@ pub fn apply_ghs_with_mask(
     } else {
         eval_unnormalized_ghs(1.0, d, b_param, sp, lp, hp)
     };
-    let inv_span = 1.0 / (y1 - y0).max(1e-9);
+    let span = y1 - y0;
+    let inv_span = if span.is_finite() && span > 1e-9 {
+        1.0 / span
+    } else {
+        0.0
+    };
 
     const LUT_SIZE: usize = 16_384;
     let mut lut = vec![0.0_f32; LUT_SIZE];
@@ -311,15 +365,16 @@ pub fn apply_ghs_with_mask(
     }
 
     let lookup = |x: f32| -> f32 {
-        let x_bp = ((x - bp) * inv_bp_span).clamp(0.0, 1.0);
+        let x_safe = if x.is_finite() { x } else { 0.0 };
+        let x_bp = ((x_safe - bp) * inv_bp_span).clamp(0.0, 1.0);
         let pos = x_bp.sqrt() * (LUT_SIZE - 1) as f32;
         let idx = (pos as usize).min(LUT_SIZE - 2);
         let frac = pos - idx as f32;
         lut[idx] + (lut[idx + 1] - lut[idx]) * frac
     };
 
-    let blend = cfg.color_blend.clamp(0.0, 1.0);
-    let rolloff = cfg.pollution_rolloff.clamp(0.0, 1.0);
+    let blend = sanitize_unit_or(cfg.color_blend, 0.0, 0.0, 1.0);
+    let rolloff = sanitize_unit_or(cfg.pollution_rolloff, 0.0, 0.0, 1.0);
     let active_mask = (rolloff > 1e-4)
         .then(|| mask.filter(|m| m.is_active()))
         .flatten();
@@ -338,9 +393,9 @@ pub fn apply_ghs_with_mask(
         let row = y * w;
         for x in 0..w {
             let i = row + x;
-            let rv = img.r[i];
-            let gv = img.g[i];
-            let bv = img.b[i];
+            let rv = if img.r[i].is_finite() { img.r[i] } else { 0.0 };
+            let gv = if img.g[i].is_finite() { img.g[i] } else { 0.0 };
+            let bv = if img.b[i].is_finite() { img.b[i] } else { 0.0 };
 
             let r_ind = lookup(rv);
             let g_ind = lookup(gv);
@@ -356,11 +411,20 @@ pub fn apply_ghs_with_mask(
                 let (r_lum, g_lum, b_lum) = if lum_sub > 1e-7 {
                     let lum_out = lookup(bp + lum_sub);
                     let gain = lum_out / lum_sub;
-                    (
-                        (r_sub * gain).clamp(0.0, 1.0),
-                        (g_sub * gain).clamp(0.0, 1.0),
-                        (b_sub * gain).clamp(0.0, 1.0),
-                    )
+                    let r_s = r_sub * gain;
+                    let g_s = g_sub * gain;
+                    let b_s = b_sub * gain;
+                    let max_s = r_s.max(g_s).max(b_s);
+                    if max_s > 1.0 {
+                        let t = ((1.0 - lum_out) / (max_s - lum_out).max(1e-6)).clamp(0.0, 1.0);
+                        (
+                            (lum_out + (r_s - lum_out) * t).clamp(0.0, 1.0),
+                            (lum_out + (g_s - lum_out) * t).clamp(0.0, 1.0),
+                            (lum_out + (b_s - lum_out) * t).clamp(0.0, 1.0),
+                        )
+                    } else {
+                        (r_s.clamp(0.0, 1.0), g_s.clamp(0.0, 1.0), b_s.clamp(0.0, 1.0))
+                    }
                 } else {
                     (0.0, 0.0, 0.0)
                 };
