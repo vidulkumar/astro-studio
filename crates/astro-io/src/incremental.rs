@@ -217,7 +217,9 @@ impl IncrementalDecodeJob {
                     ImageFormat::Xisf => {
                         decode_xisf_with_limit(&bytes, &inner_name, self.max_pixels)?
                     }
-                    ImageFormat::CameraRaw => decode_camera_raw_non_dng(&bytes, &inner_name)?,
+                    ImageFormat::CameraRaw => {
+                        decode_camera_raw_non_dng(&bytes, &inner_name, self.max_pixels)?
+                    }
                     ImageFormat::Tiff => {
                         decode_tiff_with_limit(&bytes, &inner_name, self.max_pixels)?.into()
                     }

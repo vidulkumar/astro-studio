@@ -211,7 +211,7 @@
     }
   }
 
-  async function decodeBrowserImage(bytesInput, filename) {
+  async function decodeBrowserImage(bytesInput, filename, maxPixels) {
     try {
       const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
       const blob = new Blob([bytes]);
@@ -237,6 +237,26 @@
         let targetH = decoded.height;
         if (!targetW || !targetH) {
           return { error: `Zero-sized image in ${filename}` };
+        }
+        if (
+          typeof maxPixels === "number" &&
+          maxPixels > 0 &&
+          decoded.width * decoded.height > maxPixels
+        ) {
+          return {
+            error:
+              filename +
+              " " +
+              decoded.width +
+              "x" +
+              decoded.height +
+              " (" +
+              ((decoded.width * decoded.height) / 1_000_000).toFixed(1) +
+              " MP) exceeds browser cap (" +
+              (maxPixels / 1_000_000).toFixed(1) +
+              " MP) — use desktop/CLI or resize first",
+            pixelCapExceeded: true,
+          };
         }
         const maxEdge = Math.max(targetW, targetH);
         if (maxEdge > MAX_BROWSER_RASTER_EDGE) {
@@ -267,7 +287,10 @@
             imgData.data.byteOffset,
             imgData.data.byteLength,
           ),
-          formatLabel: `${ext} (8-bit sRGB)`,
+          formatLabel:
+            maxEdge > MAX_BROWSER_RASTER_EDGE
+              ? `${ext} (8-bit sRGB, resized from ${decoded.width}x${decoded.height})`
+              : `${ext} (8-bit sRGB)`,
         };
       } finally {
         decoded.close();

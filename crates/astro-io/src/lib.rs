@@ -127,12 +127,20 @@ fn load_image_from_bytes_inner(
 }
 
 #[cfg(feature = "camera-raw")]
-pub(crate) fn decode_camera_raw_non_dng(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
-    camera_raw::decode_camera_raw_via_rawloader(bytes, filename)
+pub(crate) fn decode_camera_raw_non_dng(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
+    camera_raw::decode_camera_raw_via_rawloader_with_limit(bytes, filename, max_pixels)
 }
 
 #[cfg(not(feature = "camera-raw"))]
-pub(crate) fn decode_camera_raw_non_dng(_bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+pub(crate) fn decode_camera_raw_non_dng(
+    _bytes: &[u8],
+    filename: &str,
+    _max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
     Err(IoError::UnsupportedFormat(format!(
         "{filename} (camera RAW support is disabled in this build)"
     )))
@@ -150,7 +158,7 @@ fn decode_camera_raw_with_limit(
     {
         return decode_dng(bytes, filename, max_pixels);
     }
-    decode_camera_raw_non_dng(bytes, filename)
+    decode_camera_raw_non_dng(bytes, filename, max_pixels)
 }
 
 #[cfg(test)]

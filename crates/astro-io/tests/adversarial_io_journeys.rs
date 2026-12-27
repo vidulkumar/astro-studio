@@ -6,8 +6,8 @@ use std::io::Write;
 
 use astro_core::{AstroImage, BayerPattern, ColorSpace, ImageMetadata, debayer_bilinear};
 use astro_io::{
-    ImageFormat, detect_format, encode_fits_u16, encode_jpeg_u8, encode_png_u16, encode_tiff_u16,
-    encode_xisf_f32, load_image_from_bytes, load_image_from_bytes_with_limit,
+    ImageFormat, IoError, detect_format, encode_fits_u16, encode_jpeg_u8, encode_png_u16,
+    encode_tiff_u16, encode_xisf_f32, load_image_from_bytes, load_image_from_bytes_with_limit,
 };
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -276,4 +276,286 @@ fn xisf_colorized_mono_source_preserves_rgb_channels() {
     assert_eq!(decoded.r, img.r);
     assert_eq!(decoded.g, img.g);
     assert_eq!(decoded.b, img.b);
+}
+
+// ============================================================================
+// Minimal TIFF/DNG builders for adversarial pixel-cap & JXL preview tests
+// ============================================================================
+
+struct IfdField {
+    tag: u16,
+    ty: u16,
+    count: u32,
+    bytes: Vec<u8>,
+}
+
+impl IfdField {
+    fn short(tag: u16, v: u16) -> Self {
+        Self { tag, ty: 3, count: 1, bytes: v.to_le_bytes().to_vec() }
+    }
+    fn shorts(tag: u16, vals: &[u16]) -> Self {
+        let mut bytes = Vec::with_capacity(vals.len() * 2);
+        for &v in vals {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        Self { tag, ty: 3, count: vals.len() as u32, bytes }
+    }
+    fn long(tag: u16, v: u32) -> Self {
+        Self { tag, ty: 4, count: 1, bytes: v.to_le_bytes().to_vec() }
+    }
+    fn u8s(tag: u16, vals: &[u8]) -> Self {
+        Self { tag, ty: 1, count: vals.len() as u32, bytes: vals.to_vec() }
+    }
+}
+
+fn write_tiff_with_ifd(
+    fields: &mut [IfdField],
+    payload_blocks: &[Vec<u8>],
+    patch_tag: u16,
+) -> Vec<u8> {
+    fields.sort_by_key(|f| f.tag);
+    let ifd_off = 8usize;
+    let ifd_size = 2 + fields.len() * 12 + 4;
+    let mut data_cursor = ifd_off + ifd_size;
+    let mut ool_blobs = Vec::new();
+    for f in fields.iter() {
+        if f.bytes.len() > 4 {
+            data_cursor += f.bytes.len() + (f.bytes.len() & 1);
+        }
+    }
+
+    let mut payload_offs = Vec::with_capacity(payload_blocks.len());
+    for blk in payload_blocks {
+        payload_offs.push(data_cursor as u32);
+        data_cursor += blk.len() + (blk.len() & 1);
+    }
+
+    if let Some(target) = fields.iter_mut().find(|f| f.tag == patch_tag) {
+        let mut b = Vec::with_capacity(payload_offs.len() * 4);
+        for &o in &payload_offs {
+            b.extend_from_slice(&o.to_le_bytes());
+        }
+        target.bytes = b;
+    }
+
+    let mut ool_cursor = ifd_off + ifd_size;
+    let mut buf = vec![0_u8; data_cursor];
+    buf[0..4].copy_from_slice(b"II*\0");
+    buf[4..8].copy_from_slice(&(ifd_off as u32).to_le_bytes());
+    buf[ifd_off..ifd_off + 2].copy_from_slice(&(fields.len() as u16).to_le_bytes());
+
+    for (idx, f) in fields.iter().enumerate() {
+        let eo = ifd_off + 2 + idx * 12;
+        buf[eo..eo + 2].copy_from_slice(&f.tag.to_le_bytes());
+        buf[eo + 2..eo + 4].copy_from_slice(&f.ty.to_le_bytes());
+        buf[eo + 4..eo + 8].copy_from_slice(&f.count.to_le_bytes());
+        if f.bytes.len() <= 4 {
+            buf[eo + 8..eo + 8 + f.bytes.len()].copy_from_slice(&f.bytes);
+        } else {
+            buf[eo + 8..eo + 12].copy_from_slice(&(ool_cursor as u32).to_le_bytes());
+            ool_blobs.push((ool_cursor, f.bytes.clone()));
+            ool_cursor += f.bytes.len() + (f.bytes.len() & 1);
+        }
+    }
+    for (pos, bytes) in ool_blobs {
+        buf[pos..pos + bytes.len()].copy_from_slice(&bytes);
+    }
+    for (blk, &off) in payload_blocks.iter().zip(payload_offs.iter()) {
+        let p = off as usize;
+        buf[p..p + blk.len()].copy_from_slice(blk);
+    }
+    buf
+}
+
+fn write_inline_ifd(buf: &mut [u8], base: usize, entries: &[IfdField], next: u32) {
+    buf[base..base + 2].copy_from_slice(&(entries.len() as u16).to_le_bytes());
+    for (i, f) in entries.iter().enumerate() {
+        let eo = base + 2 + i * 12;
+        buf[eo..eo + 2].copy_from_slice(&f.tag.to_le_bytes());
+        buf[eo + 2..eo + 4].copy_from_slice(&f.ty.to_le_bytes());
+        buf[eo + 4..eo + 8].copy_from_slice(&f.count.to_le_bytes());
+        buf[eo + 8..eo + 8 + f.bytes.len().min(4)].copy_from_slice(&f.bytes[..f.bytes.len().min(4)]);
+    }
+    let next_pos = base + 2 + entries.len() * 12;
+    buf[next_pos..next_pos + 4].copy_from_slice(&next.to_le_bytes());
+}
+
+#[test]
+fn dng_non_cfa_rgb_and_mono_enforce_max_pixels() {
+    let (w, h) = (16_u32, 12_u32); // 192 pixels
+    let cap = 100_usize;
+
+    // LinearRaw RGB (samples_per_pixel = 3, photometric = 34892)
+    let rgb_payload = vec![0_u8; (w * h * 3 * 2) as usize];
+    let rgb_dng = write_tiff_with_ifd(
+        &mut [
+            IfdField::long(256, w),
+            IfdField::long(257, h),
+            IfdField::shorts(258, &[16, 16, 16]),
+            IfdField::short(259, 1),     // Uncompressed
+            IfdField::short(262, 34892), // LinearRaw
+            IfdField::long(273, 0),
+            IfdField::short(277, 3),     // SamplesPerPixel = 3
+            IfdField::long(278, h),
+            IfdField::long(279, rgb_payload.len() as u32),
+            IfdField::u8s(50706, &[1, 4, 0, 0]), // DNGVersion
+            IfdField::long(50717, 65535),
+        ],
+        &[rgb_payload],
+        273,
+    );
+    let rgb_err = load_image_from_bytes_with_limit("linear_rgb.dng", &rgb_dng, Some(cap))
+        .expect_err("non-CFA RGB DNG above cap must fail")
+        .to_string();
+    assert!(
+        rgb_err.contains("exceeds browser cap") && rgb_err.contains("DNG"),
+        "expected DNG exceeds browser cap error for RGB, got: {rgb_err}"
+    );
+    assert!(
+        load_image_from_bytes_with_limit("linear_rgb.dng", &rgb_dng, Some((w * h) as usize)).is_ok(),
+        "non-CFA RGB DNG within cap should succeed"
+    );
+
+    // LinearRaw Mono (samples_per_pixel = 1, photometric = 34892)
+    let mono_payload = vec![0_u8; (w * h * 2) as usize];
+    let mono_dng = write_tiff_with_ifd(
+        &mut [
+            IfdField::long(256, w),
+            IfdField::long(257, h),
+            IfdField::short(258, 16),
+            IfdField::short(259, 1),     // Uncompressed
+            IfdField::short(262, 34892), // LinearRaw
+            IfdField::long(273, 0),
+            IfdField::short(277, 1),     // SamplesPerPixel = 1
+            IfdField::long(278, h),
+            IfdField::long(279, mono_payload.len() as u32),
+            IfdField::u8s(50706, &[1, 4, 0, 0]), // DNGVersion
+            IfdField::long(50717, 65535),
+        ],
+        &[mono_payload],
+        273,
+    );
+    let mono_err = load_image_from_bytes_with_limit("linear_mono.dng", &mono_dng, Some(cap))
+        .expect_err("non-CFA Mono DNG above cap must fail")
+        .to_string();
+    assert!(
+        mono_err.contains("exceeds browser cap") && mono_err.contains("DNG"),
+        "expected DNG exceeds browser cap error for Mono, got: {mono_err}"
+    );
+    assert!(
+        load_image_from_bytes_with_limit("linear_mono.dng", &mono_dng, Some((w * h) as usize))
+            .is_ok(),
+        "non-CFA Mono DNG within cap should succeed"
+    );
+}
+
+#[test]
+fn dng_jxl_preview_enforces_max_pixels() {
+    let (w, h) = (16_u32, 12_u32);
+    let preview_img = sample_gradient(w, h);
+    let jpeg_tile = encode_jpeg_u8(&preview_img, 90).expect("encode preview jpeg");
+
+    let mut ifd0 = [
+        IfdField::long(254, 1), // Reduced-res preview
+        IfdField::long(256, w),
+        IfdField::long(257, h),
+        IfdField::short(259, 6), // JPEG preview
+        IfdField::long(513, 0),
+        IfdField::long(514, jpeg_tile.len() as u32),
+    ];
+    let mut ifd1 = [
+        IfdField::long(254, 0),
+        IfdField::long(256, w),
+        IfdField::long(257, h),
+        IfdField::short(259, 52546), // JPEG-XL
+        IfdField::short(262, 32803),
+        IfdField::long(273, 0),
+        IfdField::long(279, 4),
+        IfdField::u8s(50706, &[1, 7, 0, 0]),
+    ];
+    ifd0.sort_by_key(|f| f.tag);
+    ifd1.sort_by_key(|f| f.tag);
+
+    let ifd0_off = 8usize;
+    let ifd0_size = 2 + ifd0.len() * 12 + 4;
+    let preview_off = ifd0_off + ifd0_size;
+    let ifd1_off = preview_off + jpeg_tile.len() + (jpeg_tile.len() & 1);
+    let ifd1_size = 2 + ifd1.len() * 12 + 4;
+    let dummy_off = ifd1_off + ifd1_size;
+
+    let mut jxl_prev_buf = vec![0_u8; dummy_off + 4];
+    jxl_prev_buf[0..4].copy_from_slice(b"II*\0");
+    jxl_prev_buf[4..8].copy_from_slice(&(ifd0_off as u32).to_le_bytes());
+
+    if let Some(f) = ifd0.iter_mut().find(|f| f.tag == 513) {
+        f.bytes = (preview_off as u32).to_le_bytes().to_vec();
+    }
+    if let Some(f) = ifd1.iter_mut().find(|f| f.tag == 273) {
+        f.bytes = (dummy_off as u32).to_le_bytes().to_vec();
+    }
+    write_inline_ifd(&mut jxl_prev_buf, ifd0_off, &ifd0, ifd1_off as u32);
+    jxl_prev_buf[preview_off..preview_off + jpeg_tile.len()].copy_from_slice(&jpeg_tile);
+    write_inline_ifd(&mut jxl_prev_buf, ifd1_off, &ifd1, 0);
+
+    let err = load_image_from_bytes_with_limit("jxl_preview_cap.dng", &jxl_prev_buf, Some(1))
+        .expect_err("JXL preview exceeding max_pixels must fail");
+    let msg = err.to_string();
+    assert!(
+        matches!(err, IoError::UnsupportedPixelLayout(_)),
+        "expected IoError::UnsupportedPixelLayout, got: {err:?}"
+    );
+    assert!(
+        msg.contains("exceeds browser cap") && !msg.contains("without an embedded preview"),
+        "expected pixel-cap error rather than missing-preview error, got: {msg}"
+    );
+}
+
+#[test]
+fn xisf_checked_arithmetic_and_lz4_cap_reject_cleanly() {
+    let wrap_xisf = |xml: &str, total_len: usize| -> Vec<u8> {
+        let mut bytes = b"XISF0100".to_vec();
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&0_u32.to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        if bytes.len() < total_len {
+            bytes.resize(total_len, 0);
+        }
+        bytes
+    };
+
+    // 1. Attachment offset overflow (pos + len overflows usize).
+    let overflow_att_xml = "<xisf version=\"1.0\"><Image geometry=\"2:2:1\" sampleFormat=\"UInt8\" \
+         location=\"attachment:18446744073709551615:16\"></Image></xisf>";
+    let overflow_att = wrap_xisf(overflow_att_xml, 256);
+    assert!(
+        load_image_from_bytes("att_overflow.xisf", &overflow_att).is_err(),
+        "attachment offset overflow must return Err"
+    );
+
+    // 2. 1x1 image declaring huge LZ4 uncompressed_size (must fail without allocating 10 MB).
+    let lz4_cap_xml = "<xisf version=\"1.0\"><Image geometry=\"1:1:1\" sampleFormat=\"UInt8\" \
+         location=\"attachment:256:4\" compression=\"lz4:10000000\"></Image></xisf>";
+    let lz4_cap = wrap_xisf(lz4_cap_xml, 260);
+    assert!(
+        load_image_from_bytes("lz4_1x1_bomb.xisf", &lz4_cap).is_err(),
+        "1x1 image with huge LZ4 uncompressed_size must return Err"
+    );
+
+    // 3. Geometry overflow (width * height * channels overflows).
+    let geom_overflow_xml = "<xisf version=\"1.0\"><Image geometry=\"4294967295:4294967295:3\" \
+         sampleFormat=\"Float32\" location=\"attachment:256:16\"></Image></xisf>";
+    let geom_overflow = wrap_xisf(geom_overflow_xml, 272);
+    assert!(
+        load_image_from_bytes("geom_overflow.xisf", &geom_overflow).is_err(),
+        "geometry overflow must return Err"
+    );
+
+    // 4. Header length overflow (crafted 4-byte length = u32::MAX).
+    let mut header_overflow = b"XISF0100".to_vec();
+    header_overflow.extend_from_slice(&u32::MAX.to_le_bytes());
+    header_overflow.extend_from_slice(&0_u32.to_le_bytes());
+    assert!(
+        load_image_from_bytes("header_overflow.xisf", &header_overflow).is_err(),
+        "header length overflow must return Err"
+    );
 }

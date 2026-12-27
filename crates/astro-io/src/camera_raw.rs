@@ -40,10 +40,19 @@ pub fn decode_camera_raw(bytes: &[u8], filename: &str) -> Result<LoadedImage, Io
 }
 
 pub fn decode_camera_raw_via_rawloader(bytes: &[u8], filename: &str) -> Result<LoadedImage, IoError> {
+    decode_camera_raw_via_rawloader_with_limit(bytes, filename, None)
+}
+
+pub fn decode_camera_raw_via_rawloader_with_limit(
+    bytes: &[u8],
+    filename: &str,
+    max_pixels: Option<usize>,
+) -> Result<LoadedImage, IoError> {
     let raw = rawloader::decode(&mut Cursor::new(bytes))
         .map_err(|err| IoError::CameraRaw(err.to_string()))?;
 
     let crop = CropWindow::from_raw(&raw)?;
+    crate::check_pixel_limit(crop.width, crop.height, max_pixels, "Camera RAW")?;
     validate_raw_len(&raw)?;
     let mut metadata = raw_metadata(&raw, filename);
 

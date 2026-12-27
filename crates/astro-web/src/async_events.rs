@@ -421,6 +421,7 @@ impl AstroStudioApp {
                         filename,
                         bytes,
                         orig_err,
+                        max_decode_pixels,
                         self.file_tx.clone(),
                         ctx.clone(),
                     );

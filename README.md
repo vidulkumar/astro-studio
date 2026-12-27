@@ -28,7 +28,19 @@ See [`docs/MASTER_PLAN.md`](./docs/MASTER_PLAN.md) for the complete 5-phase arch
 - **Pan & Zoom:** Drag to pan, mouse wheel to zoom toward cursor, double-click or press `F` to fit, press `1` for `1:1`.
 - **Auto-Stretch (STF):** `A` toggles non-destructive view stretch; `L` toggles Linked vs. Unlinked RGB; adjust Target Background and Shadows Sigma in the right Inspector alongside the live RGB histogram.
 
-## Verification & Build Commands
+## Quick Start (One-Step `npm` Commands)
+
+From the repository root (requires Node.js, Rust with `wasm32-unknown-unknown`, and `trunk`):
+
+```bash
+npm install     # installs web/ dependencies and checks Rust/Trunk toolchain
+npm run build   # builds WASM bundle (web/dist/), generates wrangler types, typechecks
+npm run dev     # builds dev WASM bundle and starts local Wrangler dev server (alias: npm start)
+npm test        # runs Rust unit/integration tests and web data tests
+npm run lint    # runs native + WASM clippy (-D warnings) and TypeScript typecheck
+```
+
+## Verification & Build Commands (Direct Tools)
 
 ```powershell
 # Unit & integration tests for core, I/O, and tiling crates

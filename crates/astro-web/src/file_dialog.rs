@@ -339,6 +339,7 @@ pub fn trigger_browser_image_fallback(
     filename: String,
     bytes: Vec<u8>,
     orig_err: String,
+    max_pixels: Option<usize>,
     tx: Sender<PendingFileLoad>,
     ctx: egui::Context,
 ) {
@@ -368,7 +369,16 @@ pub fn trigger_browser_image_fallback(
                 return;
             };
             let js_arr = js_sys::Uint8Array::from(bytes.as_slice());
-            let Ok(p_val) = decode_fn.call2(&bridge, &js_arr.into(), &filename.clone().into()) else {
+            let max_pixels_js = match max_pixels {
+                Some(cap) => eframe::wasm_bindgen::JsValue::from_f64(cap as f64),
+                None => eframe::wasm_bindgen::JsValue::UNDEFINED,
+            };
+            let Ok(p_val) = decode_fn.call3(
+                &bridge,
+                &js_arr.into(),
+                &filename.clone().into(),
+                &max_pixels_js,
+            ) else {
                 let _ = tx.send(PendingFileLoad::Error { load_id, filename, message: orig_err });
                 ctx.request_repaint();
                 return;
@@ -384,11 +394,19 @@ pub fn trigger_browser_image_fallback(
                         .ok()
                         .and_then(|v| v.as_string())
                     {
-                        let _ = err_str;
+                        let cap_exceeded = js_sys::Reflect::get(&res, &"pixelCapExceeded".into())
+                            .ok()
+                            .is_some_and(|v| v.is_truthy());
+                        let message =
+                            if cap_exceeded || err_str.contains("exceeds browser cap") {
+                                err_str
+                            } else {
+                                orig_err
+                            };
                         PendingFileLoad::Error {
                             load_id,
                             filename,
-                            message: orig_err,
+                            message,
                         }
                     } else {
                         let w = js_sys::Reflect::get(&res, &"width".into())
@@ -439,7 +457,7 @@ pub fn trigger_browser_image_fallback(
 
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (bytes, ctx);
+        let _ = (bytes, ctx, max_pixels);
         let _ = tx.send(PendingFileLoad::Error {
             load_id,
             filename,

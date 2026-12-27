@@ -28,7 +28,6 @@ use self::unpack::{
 };
 use crate::LoadedImage;
 use crate::error::IoError;
-use crate::jpeg_io::decode_jpeg;
 
 pub enum DngStepOutcome {
     InProgress {
@@ -115,15 +114,25 @@ impl DngSession {
 
         // Compression 52546 = JPEG-XL (DNG 1.7). Use embedded JPEG preview if present.
         if compression == 52546 {
-            if let Some((poff, plen)) = doc.select_jpeg_preview_ifd(buf, raw_idx)
-                && let Ok(mut img) = decode_jpeg(&buf[poff..poff + plen], filename)
-            {
-                img.metadata.bit_depth_label = format!(
-                    "DNG Preview ({cam_label}, JPEG-XL RAW preview)"
-                );
-                img.metadata.fits_headers.push(("INSTRUME".to_owned(), cam_label));
-                img.metadata.fits_headers.push(("DNGCOMP".to_owned(), "JPEG-XL (52546 preview)".to_owned()));
-                return Ok(Self::from_preview_fallback(data, filename, doc.endian, img));
+            if let Some((poff, plen)) = doc.select_jpeg_preview_ifd(buf, raw_idx) {
+                match crate::decode_jpeg_with_limit(
+                    &buf[poff..poff + plen],
+                    filename,
+                    max_pixels,
+                ) {
+                    Ok(mut img) => {
+                        img.metadata.bit_depth_label = format!(
+                            "DNG Preview ({cam_label}, JPEG-XL RAW preview)"
+                        );
+                        img.metadata.fits_headers.push(("INSTRUME".to_owned(), cam_label));
+                        img.metadata
+                            .fits_headers
+                            .push(("DNGCOMP".to_owned(), "JPEG-XL (52546 preview)".to_owned()));
+                        return Ok(Self::from_preview_fallback(data, filename, doc.endian, img));
+                    }
+                    Err(err @ IoError::UnsupportedPixelLayout(_)) => return Err(err),
+                    Err(_) => {}
+                }
             }
             return Err(IoError::CameraRaw(format!(
                 "{filename} uses DNG 1.7 JPEG-XL compression (52546) without an embedded preview; convert to Lossless/Uncompressed DNG with Adobe DNG Converter or dnglab"
@@ -197,6 +206,14 @@ impl DngSession {
         };
 
         let storage = if is_cfa {
+            if use_superpixel {
+                crate::check_pixel_limit(
+                    (active.width / 2).max(1) as u32,
+                    (active.height / 2).max(1) as u32,
+                    max_pixels,
+                    "DNG (2x2 superpixel)",
+                )?;
+            }
             DngStorage::CfaMosaic {
                 mosaic: vec![0.0_f32; active_pixels],
                 rgb_out: None,
@@ -212,22 +229,30 @@ impl DngSession {
                 wb,
                 lin_lut,
             }
-        } else if cpp >= 3 {
-            DngStorage::PlanarRgb {
-                planes: [
-                    vec![0.0_f32; active_pixels],
-                    vec![0.0_f32; active_pixels],
-                    vec![0.0_f32; active_pixels],
-                ],
-                levels,
-                wb,
-                lin_lut,
-            }
         } else {
-            DngStorage::Mono {
-                mono: vec![0.0_f32; active_pixels],
-                levels,
-                lin_lut,
+            crate::check_pixel_limit(
+                active.width as u32,
+                active.height as u32,
+                max_pixels,
+                "DNG",
+            )?;
+            if cpp >= 3 {
+                DngStorage::PlanarRgb {
+                    planes: [
+                        vec![0.0_f32; active_pixels],
+                        vec![0.0_f32; active_pixels],
+                        vec![0.0_f32; active_pixels],
+                    ],
+                    levels,
+                    wb,
+                    lin_lut,
+                }
+            } else {
+                DngStorage::Mono {
+                    mono: vec![0.0_f32; active_pixels],
+                    levels,
+                    lin_lut,
+                }
             }
         };
 

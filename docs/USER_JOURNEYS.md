@@ -152,7 +152,7 @@ Exports use the final selected pipeline result, not merely the interactive proxy
 | N-13 | Inspection controls, Step Tour & double-click Fit | Studio canvas / toolbar | `RGB/R/G/B/L` channel view → `Through Step`/`Final Output` → `Original`/`Previous Step` → Step Tour playback → double-click Fit | Inspection switches expose individual channels, cumulative vs. final output, and step-by-step progression without mutating edits. | Channel filter changes display only; `Through Step` vs. `Final Output` honors active vs. full chain; double-click resets view to Fit. |
 | N-14 | Custom ONNX OPFS slot management | Studio Steps 09 & 10 | Upload local `.onnx` into OPFS slot → verify cached byte size → fallback note for built-in wavelet engine | Local ONNX models persist in OPFS per slot while built-in wavelet processing remains usable offline. | File cached locally in OPFS with reported MB; built-in wavelet engine remains active when no external pass is supplied; unavailable OPFS degrades gracefully. |
 | A-01 | Corrupt, truncated, and spoofed files | Upload | Wrong extension, valid magic in wrong container, truncation, mid-file syntax corruption, replacement during progress | Reject invalid data promptly with no panic, no stale success banner, and no partially rendered image. | No runtime errors; failed load does not replace a good image; error contains filename plus truncation/format hint. |
-| A-02 | Gzip and pixel-budget denial of service | Upload | Compressed bomb >512 MiB; oversized dimensions; mobile vs desktop caps; DNG superpixel path | Resource limits are enforced before unbounded allocation; failure is actionable and recoverable. | Decompression stops at 512 MiB; non-DNG over-cap rejected; DNG cap path bounded; app remains interactive and can load a subsequent valid file. |
+| A-02 | Gzip and pixel-budget denial of service | Upload | Compressed bomb >512 MiB; oversized dimensions; mobile vs desktop caps; DNG superpixel path | Resource limits are enforced before unbounded allocation; failure is actionable and recoverable. | Decompression stops at 512 MiB; non-DNG, non-DNG Camera RAW, non-CFA/JPEG-XL DNG, and browser raster over-cap paths rejected before allocation; DNG superpixel cap path bounded; browser raster downscale explicitly labelled (Iteration 2 fix; see Section 6); app remains interactive and can load a subsequent valid file. |
 | A-03 | Unsupported format and capability gaps | Upload | CR3, SER, AVI, X-Trans RAW, JPEG-XL DNG without preview, corrupt TIFF layout, WebP fallback | Unsupported content gets specific conversion guidance, not a generic crash or silent wrong decode. | CR3 names DNG conversion; SER/AVI names frame extraction; X-Trans names Linear DNG/TIFF; JPEG-XL DNG uses preview only if valid, else explains conversion. |
 | A-04 | Degenerate geometry and numeric planes | Upload / stage execution | 0×0, 1×1, extreme aspect ratios, NaN/Inf/negative, all-zero, all-saturated, mixed invalid planes | The system isolates invalid data or safely clamps it; it never propagates NaN into display, cache, or export. | No panic/OOM; every reachable output is finite and within [0,1]; tiny inputs preserve dimensions; invalid-only inputs produce a clear error or safe flat output. |
 | A-05 | Hostile or partial recipe JSON and corrupted storage | Recipe restore / serialization boundary | `{}`, missing sections, unknown fields, wrong types, extreme numbers, malformed JSON, oversized recipe, storage quota/denial | Compatible partial recipes load; incompatible or malicious content is ignored/rejected safely. | Missing fields default; unknown fields are ignored; malformed/wrong-type input does not crash; load failure falls back cleanly; no code execution or unbounded allocation. |
@@ -392,7 +392,7 @@ Exports use the final selected pipeline result, not merely the interactive proxy
 - Full-resolution export succeeds when resources permit; export failure produces a clear failure message and no misleading success status.
 - PWA/offline shells do not make network uploads or require an account.
 
-**Failure and recovery.** If the image exceeds the compact decode cap or memory is exhausted, the app reports the cap and format-specific conversion/resizing path instead of freezing or silently downscaling the source (note the browser raster fallback's `MAX_BROWSER_RASTER_EDGE = 4096` behavior documented in A-02).
+**Failure and recovery.** If the image exceeds the compact decode cap or memory is exhausted, the app reports the cap and format-specific conversion/resizing path instead of freezing or silently downscaling the source; browser raster fallbacks over `maxPixels` fail with an actionable cap error, and any `MAX_BROWSER_RASTER_EDGE = 4096` downscale is labelled explicitly as resized (see A-02).
 
 ---
 
@@ -559,16 +559,16 @@ Exports use the final selected pipeline result, not merely the interactive proxy
 **Expected flow.**
 
 1. Gzip streams decompress in bounded chunks and stop as soon as the decompressed payload exceeds 512 MiB. The error says the payload exceeds the limit.
-2. For non-DNG native raster/astro formats, declared pixel count is checked against the active browser cap before pixel buffers are allocated. The cap is 8,000,000 pixels below 780 CSS pixels and 24,000,000 pixels otherwise. Note: **open architectural gaps** (see Section 6) — non-DNG Camera RAW (`rawloader`) and non-CFA / JPEG-XL DNG paths do not uniformly enforce `max_pixels` before allocation.
-3. For DNG CFA sources, when active source pixels exceed the cap, the decoder switches to 2×2 superpixel debayering, with a hard active-dimension ceiling of 160,000,000 pixels. Any output allocation must still remain bounded and safe.
-4. On the browser Canvas raster fallback (`web/file_bridge.js`), images whose longest edge exceeds **`MAX_BROWSER_RASTER_EDGE = 4096`** are **silently downscaled** to fit 4096 px before RGBA extraction rather than rejected outright; over-cap dimensions still exceeding the WASM pixel cap are rejected.
+2. For non-DNG native raster/astro formats, declared pixel count is checked against the active browser cap before pixel buffers are allocated. The cap is 8,000,000 pixels below 780 CSS pixels and 24,000,000 pixels otherwise. Non-DNG Camera RAW (`rawloader`) enforces the same cap on the cropped sensor area before plane extraction or debayering, and non-CFA DNGs (`PlanarRgb`/`Mono`) enforce it before plane allocation (**FIXED**; see Section 6).
+3. For DNG CFA sources, when active source pixels exceed the cap, the decoder switches to 2×2 superpixel debayering, with a hard active-dimension ceiling of 160,000,000 pixels. The 2×2 superpixel output dimensions are also validated against `max_pixels` before allocation, and JPEG-XL DNG previews decode under the same cap (a cap error is surfaced directly rather than replaced by a missing-preview message) (**FIXED**; see Section 6).
+4. On the browser Canvas raster fallback (`web/file_bridge.js`), decoded dimensions are checked against the active `maxPixels` cap before canvas allocation and drawing; over-cap images return an actionable `pixelCapExceeded` error that Studio surfaces instead of the generic decode error. Images within the cap whose longest edge exceeds **`MAX_BROWSER_RASTER_EDGE = 4096`** are downscaled to fit 4096 px and explicitly labelled `resized from WxH` rather than silently downscaled (**FIXED**; see Section 6).
 5. The app remains responsive and accepts a subsequent valid file.
 
 **Acceptance criteria.**
 
 - Decompression attempts stop at or before the 512 MiB limit; no multi-gigabyte allocation occurs.
-- Over-cap TIFF/PNG/JPEG/XISF/FITS and non-superpixel DNG paths fail with a clear cap message before large allocation.
-- DNG superpixel mode is selected deterministically for over-cap CFA fixtures and output is finite.
+- Over-cap TIFF/PNG/JPEG/XISF/FITS, non-DNG Camera RAW, non-CFA DNG, JPEG-XL DNG preview, and browser raster fallback paths fail with a clear cap message before large allocation; any browser raster downscale is explicitly labelled.
+- DNG superpixel mode is selected deterministically for over-cap CFA fixtures, its output dimensions are capped, and output is finite.
 - The UI does not equate “decode still running” with a frozen page; progress/cancel/error remains responsive.
 - Viewport changes do not retroactively invalidate a loaded image or silently change its pixel dimensions.
 
@@ -947,7 +947,7 @@ Together, these criteria make the journeys testable at three levels: local file 
 
 ## 6. Tracked Code Gaps Discovered During Review
 
-The following implementation gaps were identified while reconciling this specification against the codebase. Five code gaps were resolved in Iteration 2; the browser/RAW pixel-cap coverage item remains open as an architectural gap.
+The following implementation gaps were identified while reconciling this specification against the codebase. All six code gaps were resolved in Iteration 2; no tracked code gaps remain open.
 
 ### Fixed in Iteration 2
 
@@ -956,7 +956,8 @@ The following implementation gaps were identified while reconciling this specifi
 3. **FIXED — Full-resolution export proxy reference edge (`crates/astro-web/src/async_events.rs`):** `export_current_full_res` derives `proxy_edge` from `self.proxy_dag.as_ref().map(|d| d.source().width.max(d.source().height))`, falling back to the viewport constant only when `self.proxy_dag` is `None`.
 4. **FIXED — XISF decompression bounds (`crates/astro-io/src/xisf.rs`):** `read_payload` rejects declared `uncompressed_size > crate::MAX_DECOMPRESSED_BYTES`, caps initial `zlib` buffer preallocation at 16 MiB, and bounds `ZlibDecoder` inflation with `.take(MAX_DECOMPRESSED_BYTES as u64 + 1)`.
 5. **FIXED — Mono-source colorized XISF export (`crates/astro-io/src/xisf.rs`):** `encode_xisf_f32` emits 1 channel only when `image.metadata.is_mono_source && image.r == image.g && image.g == image.b`; otherwise it promotes the export to 3-channel RGB so colorized edits are never silently dropped.
+6. **FIXED — Browser/RAW pixel-cap coverage (`crates/astro-io`, `crates/astro-web`, `web/file_bridge.js`):** non-DNG Camera RAW (`rawloader`) enforces `max_pixels` on the cropped active area via `decode_camera_raw_via_rawloader_with_limit` / `check_pixel_limit` before plane extraction or debayering; non-CFA DNG (`PlanarRgb`/`Mono`) and 2×2-superpixel DNG output paths enforce `max_pixels` before allocation; JPEG-XL DNG preview fallback decodes through `decode_jpeg_with_limit` and propagates cap errors instead of reporting a missing preview; browser raster fallback checks `maxPixels` before canvas allocation, returns an actionable `pixelCapExceeded` error, and explicitly labels `MAX_BROWSER_RASTER_EDGE = 4096` downscales as `resized from WxH`. XISF header/attachment/sample size arithmetic is checked and compressed sizes are bounded against the expected payload.
 
 ### Still Open (Architectural Gaps)
 
-6. **OPEN — Browser pixel-cap coverage (`crates/astro-io`, `web/file_bridge.js`):** non-DNG Camera RAW (`rawloader`) and non-CFA / JPEG-XL DNG paths do not uniformly enforce `max_pixels` before allocation; `web/file_bridge.js` silently downscales browser Canvas raster fallbacks beyond `MAX_BROWSER_RASTER_EDGE = 4096` before RGBA extraction.
+None.

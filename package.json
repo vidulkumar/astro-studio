@@ -1,0 +1,16 @@
+{
+  "name": "astro-studio",
+  "private": true,
+  "version": "0.8.0",
+  "type": "module",
+  "scripts": {
+    "postinstall": "node scripts/cli.mjs install",
+    "build": "node scripts/cli.mjs build",
+    "dev": "node scripts/cli.mjs dev",
+    "start": "node scripts/cli.mjs dev",
+    "test": "node scripts/cli.mjs test",
+    "lint": "node scripts/cli.mjs lint",
+    "deploy": "node scripts/cli.mjs deploy",
+    "deploy:dry-run": "node scripts/cli.mjs deploy:dry-run"
+  }
+}

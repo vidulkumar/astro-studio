@@ -178,7 +178,9 @@ fn header_xml(bytes: &[u8]) -> Result<&str, IoError> {
         return Err(xisf_err("missing XISF0100 signature".to_owned()));
     }
     let len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    let end = PREAMBLE_BYTES + len;
+    let end = PREAMBLE_BYTES
+        .checked_add(len)
+        .ok_or_else(|| xisf_err("XISF header length overflow".to_owned()))?;
     let raw = bytes.get(PREAMBLE_BYTES..end).ok_or(IoError::TruncatedData {
         expected: end,
         actual: bytes.len(),
@@ -341,17 +343,29 @@ fn parse_bounds(raw: Option<&str>, format: SampleFormat) -> (f64, f64) {
 
 fn read_payload(bytes: &[u8], header: &ImageHeader) -> Result<Vec<u8>, IoError> {
     let (pos, len) = header.attachment;
-    let block = bytes.get(pos..pos + len).ok_or(IoError::TruncatedData {
-        expected: pos + len,
+    let end = pos
+        .checked_add(len)
+        .ok_or_else(|| xisf_err("XISF attachment offset overflow".to_owned()))?;
+    let block = bytes.get(pos..end).ok_or(IoError::TruncatedData {
+        expected: end,
         actual: bytes.len(),
     })?;
     let Some(compression) = &header.compression else {
         return Ok(block.to_vec());
     };
-    if compression.uncompressed_size > crate::MAX_DECOMPRESSED_BYTES {
+    let expected_bytes = header
+        .width
+        .checked_mul(header.height)
+        .and_then(|n| n.checked_mul(header.channels))
+        .and_then(|n| n.checked_mul(header.format.bytes()))
+        .ok_or_else(|| xisf_err("XISF image payload size overflow".to_owned()))?;
+    if compression.uncompressed_size > crate::MAX_DECOMPRESSED_BYTES
+        || compression.uncompressed_size > expected_bytes.saturating_add(4096)
+    {
         return Err(xisf_err(format!(
-            "compressed image declares {} bytes uncompressed (exceeds {} byte limit)",
+            "compressed image declares {} bytes uncompressed (expected {} bytes, exceeds {} byte or expected-payload limit)",
             compression.uncompressed_size,
+            expected_bytes,
             crate::MAX_DECOMPRESSED_BYTES
         )));
     }
@@ -398,11 +412,18 @@ fn unshuffle(data: &[u8], item_size: usize) -> Vec<u8> {
 }
 
 fn decode_samples(payload: &[u8], header: &ImageHeader) -> Result<Vec<f32>, IoError> {
-    let count = header.width * header.height * header.channels;
+    let count = header
+        .width
+        .checked_mul(header.height)
+        .and_then(|n| n.checked_mul(header.channels))
+        .ok_or_else(|| xisf_err("XISF sample count overflow".to_owned()))?;
     let elem = header.format.bytes();
-    if payload.len() < count * elem {
+    let total_bytes = count
+        .checked_mul(elem)
+        .ok_or_else(|| xisf_err("XISF sample buffer size overflow".to_owned()))?;
+    if payload.len() < total_bytes {
         return Err(IoError::TruncatedData {
-            expected: count * elem,
+            expected: total_bytes,
             actual: payload.len(),
         });
     }
@@ -423,7 +444,7 @@ fn decode_samples(payload: &[u8], header: &ImageHeader) -> Result<Vec<f32>, IoEr
             SampleFormat::F64 => f64::from_le_bytes(buf),
         }
     };
-    Ok(payload[..count * elem]
+    Ok(payload[..total_bytes]
         .chunks_exact(elem)
         .map(|c| {
             let v = (read(c) - lo) * scale;

@@ -242,7 +242,7 @@ impl DagPipelineCache {
         self.active_star_removal = None;
     }
 
-    /// Injects an external ONNX-inferred starless output into Step 8 while preserving `stars_only = Orig - Starless`.
+    /// Injects an external ONNX-inferred starless output into Step 9 while preserving `stars_only = Orig - Starless`.
     pub fn set_external_starless(&mut self, starless: Option<AstroImage>) {
         self.external_starless = starless.map(sanitize_image);
         self.external_gen = self.external_gen.saturating_add(1);
@@ -2110,7 +2110,7 @@ pub fn process_pipeline(
 
 /// Move-only sequential executor for full-resolution export.
 /// Drops each completed stage's input buffer immediately so WASM RAM holds only the active
-/// working image (plus `stars_only` when both Step 8 and Step 14 are active).
+/// working image (plus `stars_only` when both Step 9 and Step 14 are active).
 pub struct StreamingPipelineExport {
     current: Option<AstroImage>,
     stars_only: Option<AstroImage>,
